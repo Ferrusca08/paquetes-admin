@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>PackTrack · Gafete de Visita</title>
+<title>UrbantIA · Gafete de Visita</title>
 <style>
   :root{
     --primary:#2563eb; --primary-d:#1d4ed8; --text:#0f172a; --muted:#64748b;
@@ -58,9 +58,9 @@
    which only grants access to getVisitBadge)
    ============================================================ */
 const CFG = {
-  graphql: "https://rm7ud7ae3nc4zpsl5s6wlxmtbq.appsync-api.us-east-1.amazonaws.com/graphql",
+  graphql: "https://nzv7wdptsncrbanlu2gfpkkkum.appsync-api.us-east-2.amazonaws.com/graphql",
   // Filled from `terraform output -raw appsync_public_api_key` after apply.
-  apiKey: "da2-jug235dthvcsbe2le4t56xffs4",
+  apiKey: "da2-ont5g3srhjdbph43jrt7oo4ahe",
 };
 
 const esc = s => (s==null?"":String(s)).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -101,7 +101,7 @@ function renderBadge(b){
         <div class="qr-hint">Muestra este código al guardia al salir para finalizar tu visita.</div>
       `}
     </div>
-    <div class="foot">PackTrack · Control de acceso</div>`;
+    <div class="foot">UrbantIA · Control de acceso</div>`;
 
   if(!ended){
     // Checkout QR encodes the raw token; the guard's app resolves it.

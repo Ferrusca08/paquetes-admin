@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>PackTrack · Admin</title>
+<title>UrbantIA · Admin</title>
 <style>
   :root{
     --bg:#0f172a; --bg2:#1e293b; --surface:#ffffff; --surface2:#f8fafc;
@@ -159,7 +159,7 @@
     <div id="loginErr" class="err" style="display:none"></div>
     <div class="field">
       <label>Correo</label>
-      <input type="email" id="email" placeholder="admin@packtrack.com" autocomplete="username" required />
+      <input type="email" id="email" placeholder="admin@urbantia.com" autocomplete="username" required />
     </div>
     <div class="field">
       <label>Contraseña</label>
@@ -186,7 +186,7 @@
         <div class="nav-item" data-view="documents"><span class="ico"></span> Documentos</div>
         <div class="nav-item" data-view="buildings"><span class="ico"></span> Edificios</div>
       </nav>
-      <div class="foot">PackTrack Admin · dev<br/>v1.0</div>
+      <div class="foot">UrbantIA Admin · dev<br/>v1.0</div>
     </aside>
     <div class="sidebar-overlay" id="sidebarOverlay"></div>
 
@@ -225,10 +225,10 @@
    CONFIG  (valores públicos de cliente — no secretos)
    ============================================================ */
 const CFG = {
-  region: "us-east-1",
-  clientId: "54mfccmv0tuaopput64vqj74pc",
-  cognito: "https://cognito-idp.us-east-1.amazonaws.com/",
-  graphql: "https://rm7ud7ae3nc4zpsl5s6wlxmtbq.appsync-api.us-east-1.amazonaws.com/graphql",
+  region: "us-east-2",
+  clientId: "6l6cvoi2mcvsq448bsa3gps9j3",
+  cognito: "https://cognito-idp.us-east-2.amazonaws.com/",
+  graphql: "https://nzv7wdptsncrbanlu2gfpkkkum.appsync-api.us-east-2.amazonaws.com/graphql",
 };
 const STATUSES = ["RECIBIDO","NOTIFICADO","ENTREGADO","DEVUELTO","EXPIRADO"];
 const STATUS_LABEL = {RECIBIDO:"Recibido",NOTIFICADO:"Notificado",ENTREGADO:"Entregado",DEVUELTO:"Devuelto",EXPIRADO:"Expirado"};
