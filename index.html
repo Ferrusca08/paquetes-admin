@@ -321,6 +321,42 @@
   tr.ov-cur td{background:#F5F8FF}
   @media (max-width:1100px){ .ov-grid{grid-template-columns:1fr} }
   @media (max-width:520px){ .ov-kpis{grid-template-columns:repeat(2,1fr)} .ov-fin{grid-template-columns:1fr 1fr} .ov-head .btn{display:none} }
+
+  /* ---------- FINANCE / RECEIPTS ---------- */
+  .nav-count{margin-left:auto;background:#F59E0B;color:#1F2937;font-size:11px;font-weight:800;border-radius:99px;padding:1px 7px;display:none}
+  .tab-count{display:inline-block;margin-left:6px;background:#F59E0B;color:#1F2937;font-size:11px;font-weight:800;border-radius:99px;padding:0 7px}
+  .rc-filters{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+  .chip{border:1.5px solid var(--border);background:#fff;border-radius:99px;padding:7px 14px;font-weight:600;font-size:13px;color:var(--slate);cursor:pointer;min-height:36px}
+  .chip span{color:var(--muted);margin-left:4px}
+  .chip.on{background:var(--ink);border-color:var(--ink);color:#fff}
+  .chip.on span{color:rgba(255,255,255,.7)}
+  .rc-group{margin-bottom:16px}
+  .rc-who{display:flex;align-items:center;gap:12px}
+  .rc-av{width:38px;height:38px;border-radius:12px;background:var(--primary-l);color:var(--primary);display:flex;align-items:center;justify-content:center;font-weight:800}
+  .rc-bal{font-size:13.5px;color:var(--muted)}
+  .rc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:14px;padding:16px 20px 20px}
+  .rc-tile{border:1px solid #EDF0F5;border-radius:14px;overflow:hidden;background:#fff;display:flex;flex-direction:column}
+  .rc-img{display:block;width:100%;aspect-ratio:4/3;background:#EEF1F6;padding:0;border:0;cursor:zoom-in;overflow:hidden}
+  .rc-img img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .2s}
+  .rc-img:hover img{transform:scale(1.03)}
+  .rc-img.broken img{display:none}
+  .rc-img.broken::after{content:"Imagen no disponible";display:flex;height:100%;align-items:center;justify-content:center;font-size:12px;color:var(--muted)}
+  .rc-info{padding:10px 12px 12px;display:flex;flex-direction:column;gap:3px;align-items:flex-start}
+  .rc-amt{font-weight:800;font-size:16px}
+  .rc-note{font-size:12px;color:#B42318;margin-top:2px}
+  .rc-badge{display:inline-block;margin-top:4px;padding:3px 9px;border-radius:99px;font-size:11.5px;font-weight:700}
+  .rc-pending{background:#FEF3C7;color:#92400E}.rc-ok{background:#DCFCE7;color:#166534}.rc-bad{background:#FDECEC;color:#B42318}
+  .modal.modal-wide{width:820px}
+  .rc-detail{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px;align-items:start}
+  .rc-big{display:block;border-radius:14px;overflow:hidden;background:#EEF1F6;cursor:zoom-in}
+  .rc-big img{width:100%;max-height:60vh;object-fit:contain;display:block}
+  .rc-meta{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .rc-meta div,.rc-form .field{display:flex;flex-direction:column;gap:3px}
+  .rc-meta span{font-size:12px;color:var(--muted);font-weight:600}
+  .rc-meta strong{font-size:14px}
+  .rc-full{grid-column:1/-1}
+  .rc-form{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px;padding-top:16px;border-top:1px solid #EEF1F6}
+  @media (max-width:768px){ .rc-detail,.rc-form{grid-template-columns:1fr} .rc-grid{grid-template-columns:repeat(2,minmax(0,1fr));padding:12px} }
 </style>
 </head>
 <body>
@@ -355,6 +391,7 @@
         <div class="nav-item" data-view="guards"><span class="ico"></span> Guardias</div>
         <div class="nav-item" data-view="amenities"><span class="ico"></span> Amenidades</div>
         <div class="nav-item" data-view="visits"><span class="ico"></span> Visitas</div>
+        <div class="nav-item" data-view="finance"><span class="ico"></span> Finanzas<span class="nav-count" id="rcptCount"></span></div>
         <div class="nav-item" data-view="operations"><span class="ico"></span> Operaciones</div>
         <div class="nav-item" data-view="announcements"><span class="ico"></span> Avisos</div>
         <div class="nav-item" data-view="reports"><span class="ico"></span> Incidencias</div>
@@ -538,10 +575,13 @@ const ICONS = {
   alert:'<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
   calendar:'<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
   tool:'<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+  card:'<rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/>',
+  check:'<polyline points="20 6 9 17 4 12"/>',
+  x:'<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
   clock:'<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
 };
 function icon(name, size){ size=size||18; return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-0.18em">${ICONS[name]||''}</svg>`; }
-const NAV_ICON = { overview:'overview', packages:'package', residents:'users', guards:'shield', amenities:'calendar', visits:'user', operations:'tool', announcements:'inbox', reports:'alert', documents:'upload', buildings:'home' };
+const NAV_ICON = { overview:'overview', packages:'package', residents:'users', guards:'shield', amenities:'calendar', visits:'user', finance:'card', operations:'tool', announcements:'inbox', reports:'alert', documents:'upload', buildings:'home' };
 document.querySelectorAll('.nav-item').forEach(n=>{ const ic=n.querySelector('.ico'); if(ic) ic.innerHTML=icon(NAV_ICON[n.dataset.view]||'package',18); });
 
 function fmtDate(d){ if(!d) return "—"; const x=new Date(d); return x.toLocaleDateString("es-MX",{day:"2-digit",month:"short",year:"numeric"}); }
@@ -552,7 +592,7 @@ function openModal(title, bodyHtml, footHtml){
   $("#modalTitle").textContent=title; $("#modalBody").innerHTML=bodyHtml;
   $("#modalFoot").innerHTML=footHtml; $("#modalBg").classList.add("show");
 }
-function closeModal(){ $("#modalBg").classList.remove("show"); }
+function closeModal(){ $("#modalBg").classList.remove("show"); const m=$(".modal"); if(m) m.classList.remove("modal-wide"); }
 $("#modalBg").addEventListener("click",e=>{ if(e.target.id==="modalBg") closeModal(); });
 
 /* ============================================================
@@ -595,6 +635,7 @@ async function render(){
   if(S.view==="guards") return renderGuards();
   if(S.view==="amenities") return renderAmenities();
   if(S.view==="visits") return renderVisits();
+  if(S.view==="finance") return renderFinance();
   if(S.view==="operations") return renderOperations();
   if(S.view==="announcements") return renderAnnouncements();
   if(S.view==="reports") return renderReports();
@@ -700,12 +741,12 @@ async function renderOverview(){
       ${kpi('user','Visitas',visits.length,'Dentro ahora','visits')}
       ${kpi('calendar','Reservas hoy',resToday.length,`${resNext.length} próximos 7 días`,'amenities')}
       ${kpi('alert','Incidencias',openRep.length, openRep.length?'Abiertas':'Sin pendientes','reports', openRep.length?'warn':'')}
-      ${kpi('inbox','Cobranza',pct==null?'—':pct+'%', summary?`${MXN(summary.totalCollected)} cobrado`:'Sin configurar','overview')}
+      ${kpi('inbox','Cobranza',pct==null?'—':pct+'%', summary?`${MXN(summary.totalCollected)} cobrado`:'Sin configurar','finance')}
       ${kpi('users','Residentes',S.residents.length,`${occupied}/${S.units.length} unidades ocupadas`,'residents')}
     </div>
     <div class="ov-grid">
       ${ovCard('Paquetes','package','packages',pkgBody)}
-      ${ovCard(`Finanzas · ${esc(monthName)}`,'inbox','',finBody)}
+      ${ovCard(`Finanzas · ${esc(monthName)}`,'card','finance',finBody)}
       ${ovCard('Hoy en el edificio','clock','visits',todayBody)}
       ${ovCard('Incidencias abiertas','alert','reports',repBody)}
       ${ovCard('Mantenimiento','tool','operations',mBody)}
@@ -741,6 +782,148 @@ async function renderOverview(){
       <td style="text-align:right">${bd.id===S.building?'<span class="pill">Actual</span>':`<button class="btn btn-ghost btn-sm" data-sw="${bd.id}">Ver</button>`}</td></tr>`).join("")}
     </tbody></table>${S.buildings.length>20?`<div class="muted" style="padding:12px 18px;font-size:12.5px">Mostrando 20 de ${S.buildings.length} edificios.</div>`:""}`;
   el.querySelectorAll("[data-sw]").forEach(btn=>btn.onclick=async()=>{ S.building=btn.dataset.sw; setLoading(); await loadBuildingData(); render(); });
+}
+
+/* ---- FINANCE: payment receipts uploaded by residents ---- */
+const FQ = {
+  receipts: `query($b:ID!,$s:ReceiptStatus){ listPaymentReceipts(buildingId:$b,status:$s){ items{ id unitId residentId residentName towerName unitNumber amount paidDate method notes status reviewNote reviewedAt paymentId imageUrl createdAt } } }`,
+  unitCharges: `query($u:ID!){ listUnitCharges(unitId:$u,limit:50){ items{ id description totalDue paidAmount status dueDate } } }`,
+  review: `mutation($i:ReviewPaymentReceiptInput!){ reviewPaymentReceipt(input:$i){ id status } }`,
+};
+const RCPT_LABEL={PENDING:"Por revisar",APPROVED:"Aprobado",REJECTED:"Rechazado"};
+const RCPT_CLASS={PENDING:"rc-pending",APPROVED:"rc-ok",REJECTED:"rc-bad"};
+const PAY_METHOD={SPEI:"Transferencia",DEPOSIT:"Depósito",CASH:"Efectivo",CHECK:"Cheque",OTHER:"Otro"};
+let finTab="receipts", rcptFilter="PENDING", finCache={receipts:[],balances:[]};
+
+async function refreshReceiptCount(){
+  const el=$("#rcptCount"); if(!el||!S.building) return;
+  try{ const d=await gql(FQ.receipts,{b:S.building,s:"PENDING"}); const n=d.listPaymentReceipts.items.length; el.textContent=n||""; el.style.display=n?"inline-block":"none"; }
+  catch(e){ el.style.display="none"; }
+}
+
+async function renderFinance(){
+  if(!S.building){ return emptyState("card","Selecciona un edificio para ver finanzas"); }
+  setLoading();
+  const b=S.building, period=mxToday().slice(0,7);
+  const [all, balances, summary] = await Promise.all([
+    safe(gql(FQ.receipts,{b}).then(d=>d.listPaymentReceipts.items||[]),null),
+    safe(gql(OV_Q.balances,{b}).then(d=>d.listBalances.items||[]),[]),
+    safe(gql(OV_Q.summary,{b,p:period}).then(d=>d.getFinanceSummary),null),
+  ]);
+  if(all===null){ $("#content").innerHTML=`<div class="page-title">Finanzas</div>`+emptyHtml("alert","No pudimos cargar los comprobantes. Intenta de nuevo."); return; }
+  finCache={receipts:all,balances};
+  const pending=all.filter(r=>r.status==="PENDING");
+  const owed=balances.filter(x=>x.balance>0).reduce((a,x)=>a+x.balance,0);
+  $("#content").innerHTML = `
+    <div class="page-title">Finanzas</div>
+    <div class="page-sub">Comprobantes de pago enviados por los residentes y saldos por unidad</div>
+    <div class="stats">
+      <div class="stat"><div class="lbl">${icon('clock',15)} Por revisar</div><div class="val">${pending.length}</div></div>
+      <div class="stat"><div class="lbl">${icon('check',15)} Cobrado este mes</div><div class="val">${summary?MXN(summary.totalCollected):"—"}</div></div>
+      <div class="stat"><div class="lbl">${icon('card',15)} Adeudo total</div><div class="val">${MXN(owed)}</div></div>
+      <div class="stat"><div class="lbl">${icon('users',15)} Unidades con adeudo</div><div class="val">${balances.filter(x=>x.balance>0).length}</div></div>
+    </div>
+    <div class="tabs" id="finTabs">
+      <div class="tab ${finTab==="receipts"?"active":""}" data-t="receipts">Comprobantes${pending.length?` <span class="tab-count">${pending.length}</span>`:""}</div>
+      <div class="tab ${finTab==="balances"?"active":""}" data-t="balances">Saldos por unidad</div>
+    </div>
+    <div id="finBody"></div>`;
+  document.querySelectorAll("#finTabs .tab").forEach(t=>t.onclick=()=>{ finTab=t.dataset.t; document.querySelectorAll("#finTabs .tab").forEach(x=>x.classList.toggle("active",x===t)); drawFinBody(); });
+  drawFinBody();
+  refreshReceiptCount();
+}
+
+function drawFinBody(){
+  const el=$("#finBody"); if(!el) return;
+  if(finTab==="balances"){
+    const rows=[...finCache.balances].sort((a,b)=>b.balance-a.balance);
+    el.innerHTML = rows.length ? `<div class="card"><div class="card-body"><table>
+      <thead><tr><th>Unidad</th><th>Residente</th><th>Saldo</th><th>Comprobantes</th></tr></thead><tbody>
+      ${rows.map(x=>{ const n=finCache.receipts.filter(r=>r.unitId===x.unitId).length;
+        return `<tr><td><strong>${esc(x.towerName||"")} ${esc(x.unitNumber||"")}</strong></td><td>${esc(x.residentName||"—")}</td>
+        <td>${x.balance>0?`<strong class="t-red">${MXN(x.balance)}</strong>`:x.balance<0?`<span class="t-green">A favor ${MXN(-x.balance)}</span>`:'<span class="muted">Al corriente</span>'}</td>
+        <td>${n?`<button class="btn btn-ghost btn-sm" data-unit="${x.unitId}">Ver ${n}</button>`:'<span class="muted">—</span>'}</td></tr>`; }).join("")}
+      </tbody></table></div></div>` : emptyHtml("card","Aún no hay cargos ni saldos en este edificio.");
+    el.querySelectorAll("[data-unit]").forEach(btn=>btn.onclick=()=>{ finTab="receipts"; rcptFilter="ALL"; renderFinance().then(()=>{ const c=document.querySelector(`[data-group="${btn.dataset.unit}"]`); if(c) c.scrollIntoView({behavior:"smooth",block:"start"}); }); });
+    return;
+  }
+  const filters=[["PENDING","Por revisar"],["APPROVED","Aprobados"],["REJECTED","Rechazados"],["ALL","Todos"]];
+  const list=finCache.receipts.filter(r=>rcptFilter==="ALL"||r.status===rcptFilter);
+  // group by resident (fall back to unit)
+  const groups=new Map();
+  list.forEach(r=>{ const k=r.residentId||r.unitId; if(!groups.has(k)) groups.set(k,{r,items:[]}); groups.get(k).items.push(r); });
+  const balOf=u=> (finCache.balances.find(x=>x.unitId===u)||{}).balance;
+  el.innerHTML = `
+    <div class="rc-filters">${filters.map(([k,l])=>{ const n=k==="ALL"?finCache.receipts.length:finCache.receipts.filter(r=>r.status===k).length;
+      return `<button class="chip ${rcptFilter===k?"on":""}" data-f="${k}">${l} <span>${n}</span></button>`; }).join("")}</div>
+    ${groups.size ? [...groups.values()].map(({r,items})=>{ const bal=balOf(r.unitId);
+      return `<div class="card rc-group" data-group="${r.unitId}">
+        <div class="card-head"><div class="rc-who"><div class="rc-av">${esc((r.residentName||"?").trim()[0]||"?").toUpperCase()}</div>
+          <div><h3>${esc(r.residentName||"Residente")}</h3><div class="muted" style="font-size:12.5px">${esc(r.towerName||"")} · Depto ${esc(r.unitNumber||"")}</div></div></div>
+          <div class="rc-bal">${bal==null?"":bal>0?`Saldo <strong class="t-red">${MXN(bal)}</strong>`:`<span class="t-green">Al corriente</span>`}</div></div>
+        <div class="rc-grid">${items.map(x=>`
+          <div class="rc-tile">
+            <button class="rc-img" data-view-rc="${x.id}" aria-label="Ver comprobante de ${MXN(x.amount)}"><img src="${esc(x.imageUrl)}" alt="Comprobante" loading="lazy" onerror="this.parentNode.classList.add('broken')"></button>
+            <div class="rc-info">
+              <div class="rc-amt">${MXN(x.amount)}</div>
+              <div class="muted" style="font-size:12px">${esc(PAY_METHOD[x.method]||x.method)} · ${fmtYmd(x.paidDate)}</div>
+              <span class="rc-badge ${RCPT_CLASS[x.status]}">${RCPT_LABEL[x.status]}</span>
+              ${x.status==="REJECTED"&&x.reviewNote?`<div class="rc-note">${esc(x.reviewNote)}</div>`:""}
+              ${x.status==="PENDING"?`<button class="btn btn-sm" data-view-rc="${x.id}" style="margin-top:8px;width:100%">Revisar</button>`:""}
+            </div>
+          </div>`).join("")}</div></div>`; }).join("")
+    : emptyHtml("inbox", rcptFilter==="PENDING"?"No hay comprobantes por revisar.":"No hay comprobantes en esta categoría.")}`;
+  el.querySelectorAll("[data-f]").forEach(c=>c.onclick=()=>{ rcptFilter=c.dataset.f; drawFinBody(); });
+  el.querySelectorAll("[data-view-rc]").forEach(btn=>btn.onclick=()=>openReceipt(btn.dataset.viewRc));
+}
+
+async function openReceipt(id){
+  const r=finCache.receipts.find(x=>x.id===id); if(!r) return;
+  const info=`
+    <div class="rc-detail">
+      <a class="rc-big" href="${esc(r.imageUrl)}" target="_blank" rel="noopener" title="Abrir en tamaño completo"><img src="${esc(r.imageUrl)}" alt="Comprobante de pago"></a>
+      <div class="rc-meta">
+        <div><span>Residente</span><strong>${esc(r.residentName||"—")}</strong></div>
+        <div><span>Unidad</span><strong>${esc(r.towerName||"")} ${esc(r.unitNumber||"")}</strong></div>
+        <div><span>Fecha de pago</span><strong>${fmtYmd(r.paidDate)}</strong></div>
+        <div><span>Forma</span><strong>${esc(PAY_METHOD[r.method]||r.method)}</strong></div>
+        <div><span>Enviado</span><strong>${fmtDate(r.createdAt)}</strong></div>
+        <div><span>Estado</span><strong><span class="rc-badge ${RCPT_CLASS[r.status]}">${RCPT_LABEL[r.status]}</span></strong></div>
+        ${r.notes?`<div class="rc-full"><span>Nota del residente</span><strong>${esc(r.notes)}</strong></div>`:""}
+        ${r.reviewNote?`<div class="rc-full"><span>Nota de revisión</span><strong>${esc(r.reviewNote)}</strong></div>`:""}
+      </div>
+    </div>`;
+  if(r.status!=="PENDING"){
+    openModal(`Comprobante · ${MXN(r.amount)}`, info, `<button class="btn btn-ghost" onclick="closeModal()">Cerrar</button>`);
+    return;
+  }
+  openModal(`Revisar comprobante`, info+`
+    <div class="rc-form">
+      <div class="field"><label>Monto a registrar</label><input id="rc_amt" type="number" min="0" step="0.01" value="${r.amount}"></div>
+      <div class="field"><label>Aplicar al cargo</label><select id="rc_chg"><option value="">Cargando cargos…</option></select></div>
+      <div class="field rc-full"><label>Nota (obligatoria si rechazas)</label><input id="rc_note" maxlength="200" placeholder="Ej. El monto no coincide"></div>
+    </div>`,
+    `<button class="btn btn-danger" id="rc_reject">${icon('x',15)} Rechazar</button><button class="btn" id="rc_approve">${icon('check',15)} Aprobar y registrar pago</button>`);
+  $(".modal").classList.add("modal-wide");
+  safe(gql(FQ.unitCharges,{u:r.unitId}).then(d=>d.listUnitCharges.items||[]),[]).then(ch=>{
+    const open=ch.filter(c=>c.status!=="PAID").sort((a,b)=>a.dueDate.localeCompare(b.dueDate));
+    const sel=$("#rc_chg"); if(!sel) return;
+    sel.innerHTML=`<option value="">Automático (cargo pendiente más antiguo)</option>`+open.map(c=>`<option value="${c.id}">${esc(c.description)} · ${MXN(c.totalDue-(c.paidAmount||0))} pendiente</option>`).join("");
+  });
+  const send=async approve=>{
+    const note=$("#rc_note").value.trim();
+    if(!approve && !note){ $("#rc_note").focus(); toast("Escribe el motivo del rechazo","err"); return; }
+    const amt=Number($("#rc_amt").value);
+    if(approve && !(amt>0)){ toast("El monto no es válido","err"); return; }
+    const btns=[$("#rc_reject"),$("#rc_approve")]; btns.forEach(x=>x.disabled=true);
+    try{
+      await gql(FQ.review,{i:{buildingId:S.building,receiptId:r.id,approve,note:note||null,
+        amount:approve?amt:null, chargeId:approve?($("#rc_chg").value||null):null}});
+      closeModal(); toast(approve?"Pago registrado":"Comprobante rechazado"); renderFinance();
+    }catch(e){ toast(e.message,"err"); btns.forEach(x=>x.disabled=false); }
+  };
+  $("#rc_reject").onclick=()=>send(false);
+  $("#rc_approve").onclick=()=>send(true);
 }
 
 /* ---- PACKAGES ---- */
@@ -1549,7 +1732,7 @@ document.querySelectorAll(".nav-item").forEach(n=>n.onclick=()=>{
   document.querySelectorAll(".nav-item").forEach(x=>x.classList.remove("active"));
   n.classList.add("active"); S.view=n.dataset.view; render();
 });
-$("#buildingSel").onchange = async e=>{ S.building=e.target.value; setLoading(); await loadBuildingData(); render(); };
+$("#buildingSel").onchange = async e=>{ S.building=e.target.value; setLoading(); await loadBuildingData(); render(); refreshReceiptCount(); };
 $("#logoutBtn").onclick = logout;
 
 /* ---- Sidebar responsive (off-canvas en móvil) ---- */
@@ -1585,6 +1768,7 @@ async function boot(){
     await loadBuildings();
     await loadBuildingData();
     render();
+    refreshReceiptCount();
   }catch(e){
     if(/Unauthorized|token|expired/i.test(e.message)){ logout(); return; }
     $("#content").innerHTML=`<div class="empty"><div class="big" style="color:var(--border)">${icon('alert',40)}</div>${esc(e.message)}</div>`;
