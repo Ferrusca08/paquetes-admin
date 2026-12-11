@@ -4,6 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>UrbantIA · Gafete de Visita</title>
+<link rel="icon" type="image/png" href="favicon.png" />
 <style>
   :root{
     --primary:#2563eb; --primary-d:#1d4ed8; --text:#0f172a; --muted:#64748b;
@@ -24,6 +25,7 @@
   }
   .head .logo{font-size:20px;font-weight:800;letter-spacing:.02em}
   .head .logo span{opacity:.85}
+  .head .logo-img{display:block;width:200px;max-width:100%;height:auto;margin:0 auto;background:#fff;border-radius:10px;padding:6px 10px}
   .head .tag{font-size:12px;text-transform:uppercase;letter-spacing:.14em;opacity:.85;margin-top:4px}
   .body{padding:26px 24px 30px;text-align:center}
   .label{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);font-weight:700}
@@ -88,7 +90,7 @@ function renderBadge(b){
   const ended = b.status === "ENDED";
   document.getElementById("card").innerHTML = `
     <div class="head">
-      <div class="logo">Urbant<span>IA</span></div>
+      <img class="logo-img" src="logo.png" alt="UrbantIA" width="200" height="58" />
       <div class="tag">Gafete de Visita</div>
     </div>
     <div class="body">
