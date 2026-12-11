@@ -29,6 +29,21 @@
   .field label{display:block;font-size:12px;font-weight:600;color:var(--slate);margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em}
   .field input{width:100%;padding:12px 14px;border:1.5px solid var(--border);border-radius:10px;transition:border .15s}
   .field input:focus{outline:none;border-color:var(--primary)}
+  .field select,.field textarea{width:100%;padding:11px 14px;border:1.5px solid var(--border);border-radius:10px;font-family:inherit;font-size:14px;background:#fff}
+  .field select:focus,.field textarea:focus{outline:none;border-color:var(--primary)}
+  .check{display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;min-height:44px}
+  .check input{width:18px;height:18px}
+  .week{display:grid;grid-template-columns:repeat(7,minmax(120px,1fr));gap:10px;overflow-x:auto}
+  .week-col{border:1px solid var(--border);border-radius:12px;padding:10px;min-height:120px;background:var(--surface2)}
+  .week-col.today{border-color:var(--primary);background:#eef2ff}
+  @media (max-width:768px){ .week{grid-template-columns:1fr} .week-col{min-height:0} }
+  .week-col h4{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--slate);margin-bottom:8px}
+  .chip{background:#fff;border:1px solid var(--border);border-radius:9px;padding:7px 9px;margin-bottom:6px;font-size:12.5px;line-height:1.35}
+  .chip strong{display:block;font-size:13px}
+  .duty{display:flex;flex-wrap:wrap;gap:10px}
+  .duty-item{display:flex;align-items:center;gap:10px;border:1px solid var(--border);border-radius:12px;padding:10px 14px;background:#fff;min-width:220px}
+  .duty-dot{width:10px;height:10px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px #dcfce7}
+  .late{color:var(--red);font-weight:600}
   .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:11px 18px;border-radius:10px;font-weight:600;font-size:14px;background:var(--primary);color:#fff;transition:background .15s}
   .btn:hover{background:var(--primary-d)}
   .btn:disabled{opacity:.6;cursor:not-allowed}
@@ -54,7 +69,7 @@
   .nav-item .ico{font-size:17px;width:20px;text-align:center}
   .sidebar .foot{padding:16px;border-top:1px solid #1e293b;font-size:12px;color:#64748b}
 
-  .main{margin-left:230px;flex:1;display:flex;flex-direction:column}
+  .main{margin-left:230px;flex:1;display:flex;flex-direction:column;min-width:0}
   .topbar{background:#fff;border-bottom:1px solid var(--border);padding:0 28px;height:62px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:20}
   .topbar .bsel{display:flex;align-items:center;gap:10px}
   .topbar select{padding:8px 12px;border:1.5px solid var(--border);border-radius:9px;font-weight:600;color:var(--text);background:#fff;min-width:200px}
@@ -185,6 +200,7 @@
         <div class="nav-item" data-view="guards"><span class="ico"></span> Guardias</div>
         <div class="nav-item" data-view="amenities"><span class="ico"></span> Amenidades</div>
         <div class="nav-item" data-view="visits"><span class="ico"></span> Visitas</div>
+        <div class="nav-item" data-view="operations"><span class="ico"></span> Operaciones</div>
         <div class="nav-item" data-view="announcements"><span class="ico"></span> Avisos</div>
         <div class="nav-item" data-view="reports"><span class="ico"></span> Incidencias</div>
         <div class="nav-item" data-view="documents"><span class="ico"></span> Documentos</div>
@@ -313,6 +329,10 @@ const Q = {
   listReports: `query($b:ID!){ listReports(buildingId:$b){ items{ id residentName towerName unitNumber category description status createdAt resolvedAt } } }`,
   listDocuments: `query($b:ID!){ listDocuments(buildingId:$b){ items{ id title createdAt } } }`,
   getDocumentUrl: `query($b:ID!,$d:ID!){ getDocumentUrl(buildingId:$b,documentId:$d) }`,
+  listServiceSchedules: `query($b:ID!){ listServiceSchedules(buildingId:$b){ items{ id title category days startTime endTime notes visibleToResidents } } }`,
+  listShifts: `query($b:ID!){ listShifts(buildingId:$b){ items{ id personName role phone guardId days startTime endTime notes visibleToResidents } } }`,
+  getOnDuty: `query($b:ID!){ getOnDuty(buildingId:$b){ id personName role phone startTime endTime } }`,
+  listMaintenance: `query($b:ID!){ listMaintenance(buildingId:$b){ items{ id title description area priority status scheduledDate scheduledTime assignedTo cost visibleToResidents completedAt } } }`,
 };
 const M = {
   createBuilding: `mutation($i:CreateBuildingInput!){ createBuilding(input:$i){ id } }`,
@@ -335,6 +355,13 @@ const M = {
   setReportStatus: `mutation($b:ID!,$r:ID!,$s:ReportStatus!){ setReportStatus(buildingId:$b,reportId:$r,status:$s){ id status } }`,
   createDocument: `mutation($i:CreateDocumentInput!){ createDocument(input:$i){ document{ id } uploadUrl } }`,
   deleteDocument: `mutation($b:ID!,$d:ID!){ deleteDocument(buildingId:$b,documentId:$d) }`,
+  saveServiceSchedule: `mutation($i:SaveServiceScheduleInput!){ saveServiceSchedule(input:$i){ id } }`,
+  deleteServiceSchedule: `mutation($b:ID!,$i:ID!){ deleteServiceSchedule(buildingId:$b,scheduleId:$i) }`,
+  saveShift: `mutation($i:SaveShiftInput!){ saveShift(input:$i){ id } }`,
+  deleteShift: `mutation($b:ID!,$i:ID!){ deleteShift(buildingId:$b,shiftId:$i) }`,
+  saveMaintenance: `mutation($i:SaveMaintenanceInput!){ saveMaintenance(input:$i){ id } }`,
+  setMaintenanceStatus: `mutation($b:ID!,$i:ID!,$s:MaintenanceStatus!){ setMaintenanceStatus(buildingId:$b,maintenanceId:$i,status:$s){ id status } }`,
+  deleteMaintenance: `mutation($b:ID!,$i:ID!){ deleteMaintenance(buildingId:$b,maintenanceId:$i) }`,
 };
 
 /* ============================================================
@@ -355,9 +382,11 @@ const ICONS = {
   upload:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
   alert:'<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
   calendar:'<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+  tool:'<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+  clock:'<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
 };
 function icon(name, size){ size=size||18; return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-0.18em">${ICONS[name]||''}</svg>`; }
-const NAV_ICON = { overview:'overview', packages:'package', residents:'users', guards:'shield', amenities:'calendar', visits:'user', announcements:'inbox', reports:'alert', documents:'upload', buildings:'home' };
+const NAV_ICON = { overview:'overview', packages:'package', residents:'users', guards:'shield', amenities:'calendar', visits:'user', operations:'tool', announcements:'inbox', reports:'alert', documents:'upload', buildings:'home' };
 document.querySelectorAll('.nav-item').forEach(n=>{ const ic=n.querySelector('.ico'); if(ic) ic.innerHTML=icon(NAV_ICON[n.dataset.view]||'package',18); });
 
 function fmtDate(d){ if(!d) return "—"; const x=new Date(d); return x.toLocaleDateString("es-MX",{day:"2-digit",month:"short",year:"numeric"}); }
@@ -411,6 +440,7 @@ async function render(){
   if(S.view==="guards") return renderGuards();
   if(S.view==="amenities") return renderAmenities();
   if(S.view==="visits") return renderVisits();
+  if(S.view==="operations") return renderOperations();
   if(S.view==="announcements") return renderAnnouncements();
   if(S.view==="reports") return renderReports();
   if(S.view==="documents") return renderDocuments();
@@ -1012,6 +1042,236 @@ async function openDocument(id){ try{ const r=await gql(Q.getDocumentUrl,{b:S.bu
 async function delDocument(id,title){ if(!confirm(`¿Eliminar "${title}"?`)) return; try{ await gql(M.deleteDocument,{b:S.building,d:id}); toast("Documento eliminado"); renderDocuments(); }catch(e){ toast(e.message,"err"); } }
 
 /* ---- empty helpers ---- */
+/* ---- OPERACIONES: turnos, servicios recurrentes, mantenimiento ---- */
+const WEEK_ORDER=[1,2,3,4,5,6,0];
+const DAY_NAME=["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"];
+const CAT_LABEL={GARBAGE:"Basura",CLEANING:"Limpieza",GARDENING:"Jardinería",FUMIGATION:"Fumigación",WATER:"Agua / pipas",OTHER:"Otro"};
+const ROLE_LABEL={GUARD:"Guardia",CLEANING:"Limpieza",MAINTENANCE:"Mantenimiento",CONCIERGE:"Conserje",ADMINISTRATION:"Administración",OTHER:"Otro"};
+const MST={PENDING:["Pendiente","b-notificado","var(--amber)"],IN_PROGRESS:["En proceso","b-recibido","var(--blue)"],DONE:["Completado","b-entregado","var(--green)"],CANCELLED:["Cancelado","b-devuelto","var(--slate)"]};
+const PRIO={LOW:"Baja",MEDIUM:"Media",HIGH:"Alta"};
+const MNEXT={PENDING:["Iniciar","IN_PROGRESS"],IN_PROGRESS:["Completar","DONE"],DONE:["Reabrir","PENDING"],CANCELLED:["Reabrir","PENDING"]};
+function fmtYmd(d){ return new Date(d+"T12:00:00").toLocaleDateString("es-MX",{day:"2-digit",month:"short",year:"numeric"}); }
+S.opsTab=S.opsTab||"shifts"; S.maintFilter=S.maintFilter||"open";
+
+function daysTxt(days){
+  const set=new Set(days||[]);
+  if(set.size===7) return "Todos los días";
+  if(set.size===5&&[1,2,3,4,5].every(d=>set.has(d))) return "Lun a Vie";
+  return WEEK_ORDER.filter(d=>set.has(d)).map(d=>DAY_LABELS.find(l=>+l[0]===d)[1]).join(" · ");
+}
+function hoursTxt(a,b){ return b?`${esc(a)}–${esc(b)}`:`desde ${esc(a)}`; }
+function opsBadge(label,cls,color){ return `<span class="badge ${cls}"><span class="dot" style="background:${color}"></span>${esc(label)}</span>`; }
+function todayYmd(){ const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; }
+function opsDaysPicker(id,selected){
+  const sel=new Set(selected||[]);
+  return `<div id="${id}" style="display:flex;gap:6px;flex-wrap:wrap">${DAY_LABELS.map(([v,l])=>`<label style="display:flex;align-items:center;gap:5px;font-size:13px;border:1px solid var(--border);border-radius:8px;padding:8px 10px;cursor:pointer;min-height:40px"><input type="checkbox" value="${v}" ${sel.has(+v)?"checked":""}/> ${l}</label>`).join("")}</div>`;
+}
+const pickedDays=id=>[...document.querySelectorAll(`#${id} input:checked`)].map(c=>+c.value);
+
+async function renderOperations(){
+  if(!S.building) return emptyState("tool","Selecciona un edificio");
+  setLoading();
+  try{
+    const [sc,sh,od,mt]=await Promise.all([
+      gql(Q.listServiceSchedules,{b:S.building}),
+      gql(Q.listShifts,{b:S.building}),
+      gql(Q.getOnDuty,{b:S.building}),
+      gql(Q.listMaintenance,{b:S.building}),
+    ]);
+    S.ops={schedules:sc.listServiceSchedules.items||[],shifts:sh.listShifts.items||[],onDuty:od.getOnDuty||[],maint:mt.listMaintenance.items||[]};
+  }catch(e){ $("#content").innerHTML=`<div class="card"><div class="card-body">${emptyHtml("alert",e.message)}</div></div>`; return; }
+  const o=S.ops, today=todayYmd(), dow=new Date().getDay();
+  const open=o.maint.filter(m=>m.status==="PENDING"||m.status==="IN_PROGRESS");
+  const late=open.filter(m=>m.scheduledDate<today).length;
+  const todaySvc=o.schedules.filter(s=>s.days.includes(dow));
+  const tabs=[["shifts","Turnos"],["services","Servicios"],["maint","Mantenimiento"]];
+  $("#content").innerHTML=`
+    <div class="page-title">Operaciones</div>
+    <div class="page-sub">Personal en turno, servicios del edificio y mantenimiento</div>
+    <div class="stats">
+      <div class="stat"><div class="lbl">${icon("shield",15)} En turno ahora</div><div class="val">${o.onDuty.length}</div></div>
+      <div class="stat"><div class="lbl">${icon("calendar",15)} Servicios hoy</div><div class="val">${todaySvc.length}</div></div>
+      <div class="stat"><div class="lbl">${icon("tool",15)} Mantenimientos abiertos</div><div class="val">${open.length}</div></div>
+      <div class="stat"><div class="lbl">${icon("alert",15)} Atrasados</div><div class="val" style="${late?"color:var(--red)":""}">${late}</div></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>${icon("clock",16)} En turno ahora</h3></div>
+      <div class="card-body" style="padding:16px">${o.onDuty.length?`<div class="duty">${o.onDuty.map(p=>`
+        <div class="duty-item"><span class="duty-dot"></span><div><strong>${esc(p.personName)}</strong><br/>
+        <span class="muted" style="font-size:12.5px">${esc(ROLE_LABEL[p.role]||p.role)} · ${hoursTxt(p.startTime,p.endTime)}${p.phone?` · ${esc(p.phone)}`:""}</span></div></div>`).join("")}</div>`
+        : emptyHtml("user","Nadie está en turno en este momento")}</div>
+    </div>
+    <div class="tabs" id="opsTabs">${tabs.map(([k,l])=>`<button class="tab ${S.opsTab===k?"active":""}" data-k="${k}">${l}</button>`).join("")}</div>
+    <div id="opsBody"></div>`;
+  document.querySelectorAll("#opsTabs .tab").forEach(t=>t.onclick=()=>{ S.opsTab=t.dataset.k; renderOperations(); });
+  if(S.opsTab==="shifts") opsShifts(); else if(S.opsTab==="services") opsServices(); else opsMaint();
+}
+
+/* ---- Turnos ---- */
+function opsShifts(){
+  const list=S.ops.shifts;
+  $("#opsBody").innerHTML=`<div class="card">
+    <div class="card-head"><h3>Turnos del personal</h3><button class="btn btn-sm" onclick="shiftForm()">+ Nuevo turno</button></div>
+    <div class="card-body">${list.length?`<table>
+      <thead><tr><th>Persona</th><th>Rol</th><th>Días</th><th>Horario</th><th>Residentes</th><th></th></tr></thead>
+      <tbody>${list.map(s=>`<tr>
+        <td><strong>${esc(s.personName)}</strong>${s.phone?`<br/><span class="muted" style="font-size:12px">${esc(s.phone)}</span>`:""}${s.notes?`<br/><span class="muted" style="font-size:12px">${esc(s.notes)}</span>`:""}</td>
+        <td class="muted">${esc(ROLE_LABEL[s.role]||s.role)}</td>
+        <td class="muted">${daysTxt(s.days)}</td>
+        <td class="muted">${hoursTxt(s.startTime,s.endTime)}${s.endTime<=s.startTime&&s.endTime!==s.startTime?'<br/><span style="font-size:12px">cruza medianoche</span>':""}${s.endTime===s.startTime?'<br/><span style="font-size:12px">24 horas</span>':""}</td>
+        <td class="muted">${s.visibleToResidents?"Visible":"Oculto"}</td>
+        <td><div class="row-actions">
+          <button class="btn btn-ghost btn-sm" onclick="shiftForm('${s.id}')">Editar</button>
+          <button class="btn btn-danger btn-sm" onclick="delShift('${s.id}')">Eliminar</button>
+        </div></td></tr>`).join("")}</tbody></table>`:emptyHtml("user","Agrega los turnos de guardias, limpieza y mantenimiento")}</div></div>`;
+}
+function shiftForm(id){
+  const s=S.ops.shifts.find(x=>x.id===id)||{role:"GUARD",days:[1,2,3,4,5],startTime:"07:00",endTime:"15:00",visibleToResidents:true};
+  openModal(id?"Editar turno":"Nuevo turno",`
+    ${S.guards.length?`<div class="field"><label>Vincular a guardia registrado (opcional)</label>
+      <select id="sh_guard"><option value="">— ninguno —</option>${S.guards.map(g=>`<option value="${esc(g.id)}" ${g.id===s.guardId?"selected":""}>${esc(g.fullName)}</option>`).join("")}</select></div>`:""}
+    <div class="field"><label>Nombre</label><input id="sh_name" value="${esc(s.personName||"")}" placeholder="Juan Pérez"/></div>
+    <div style="display:flex;gap:10px">
+      <div class="field" style="flex:1"><label>Rol</label><select id="sh_role">${Object.entries(ROLE_LABEL).map(([k,l])=>`<option value="${k}" ${k===s.role?"selected":""}>${l}</option>`).join("")}</select></div>
+      <div class="field" style="flex:1"><label>Teléfono (opcional)</label><input id="sh_phone" type="tel" value="${esc(s.phone||"")}"/></div>
+    </div>
+    <div class="field"><label>Días</label>${opsDaysPicker("sh_days",s.days)}</div>
+    <div style="display:flex;gap:10px">
+      <div class="field" style="flex:1"><label>Entrada</label><input id="sh_start" type="time" value="${esc(s.startTime)}"/></div>
+      <div class="field" style="flex:1"><label>Salida</label><input id="sh_end" type="time" value="${esc(s.endTime)}"/></div>
+    </div>
+    <p class="muted" style="font-size:12.5px;margin:-6px 0 12px">Si la salida es antes que la entrada, el turno cruza la medianoche. Si son iguales, es de 24 horas.</p>
+    <div class="field"><label>Notas (opcional)</label><input id="sh_notes" value="${esc(s.notes||"")}" placeholder="Caseta principal, torre B..."/></div>
+    <label class="check"><input type="checkbox" id="sh_vis" ${s.visibleToResidents?"checked":""}/> Mostrar a residentes</label>
+  `,`<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="sh_save">Guardar</button>`);
+  const g=$("#sh_guard");
+  if(g) g.onchange=()=>{ const x=S.guards.find(y=>y.id===g.value); if(x){ $("#sh_name").value=x.fullName; if(x.phone) $("#sh_phone").value=x.phone; $("#sh_role").value="GUARD"; } };
+  $("#sh_save").onclick=async()=>{
+    const personName=$("#sh_name").value.trim(), days=pickedDays("sh_days");
+    if(!personName) return toast("El nombre es obligatorio","err");
+    if(!days.length) return toast("Selecciona al menos un día","err");
+    const i={buildingId:S.building,personName,role:$("#sh_role").value,phone:$("#sh_phone").value.trim()||null,guardId:(g&&g.value)||null,days,startTime:$("#sh_start").value,endTime:$("#sh_end").value,notes:$("#sh_notes").value.trim()||null,visibleToResidents:$("#sh_vis").checked};
+    if(id) i.id=id;
+    $("#sh_save").disabled=true;
+    try{ await gql(M.saveShift,{i}); closeModal(); toast("Turno guardado"); renderOperations(); }
+    catch(e){ toast(e.message,"err"); $("#sh_save").disabled=false; }
+  };
+}
+async function delShift(id){ const s=S.ops.shifts.find(x=>x.id===id); if(!confirm(`¿Eliminar el turno de ${s?s.personName:""}?`)) return; try{ await gql(M.deleteShift,{b:S.building,i:id}); toast("Turno eliminado"); renderOperations(); }catch(e){ toast(e.message,"err"); } }
+
+/* ---- Servicios recurrentes ---- */
+function opsServices(){
+  const list=S.ops.schedules, dow=new Date().getDay();
+  const col=d=>{ const items=list.filter(s=>s.days.includes(d));
+    return `<div class="week-col ${d===dow?"today":""}"><h4>${DAY_NAME[d]}${d===dow?" · hoy":""}</h4>${items.map(s=>`<div class="chip"><strong>${esc(s.title)}</strong>${hoursTxt(s.startTime,s.endTime)}</div>`).join("")||'<span class="muted" style="font-size:12px">—</span>'}</div>`; };
+  $("#opsBody").innerHTML=`
+    <div class="card"><div class="card-head"><h3>Semana de servicios</h3><button class="btn btn-sm" onclick="serviceForm()">+ Nuevo servicio</button></div>
+      <div class="card-body" style="padding:16px"><div class="week">${WEEK_ORDER.map(col).join("")}</div></div></div>
+    <div class="card"><div class="card-head"><h3>Servicios programados</h3></div>
+      <div class="card-body">${list.length?`<table>
+        <thead><tr><th>Servicio</th><th>Tipo</th><th>Días</th><th>Horario</th><th>Residentes</th><th></th></tr></thead>
+        <tbody>${list.map(s=>`<tr>
+          <td><strong>${esc(s.title)}</strong>${s.notes?`<br/><span class="muted" style="font-size:12px">${esc(s.notes)}</span>`:""}</td>
+          <td class="muted">${esc(CAT_LABEL[s.category]||s.category)}</td>
+          <td class="muted">${daysTxt(s.days)}</td>
+          <td class="muted">${hoursTxt(s.startTime,s.endTime)}</td>
+          <td class="muted">${s.visibleToResidents?"Visible":"Oculto"}</td>
+          <td><div class="row-actions">
+            <button class="btn btn-ghost btn-sm" onclick="serviceForm('${s.id}')">Editar</button>
+            <button class="btn btn-danger btn-sm" onclick="delService('${s.id}')">Eliminar</button>
+          </div></td></tr>`).join("")}</tbody></table>`:emptyHtml("calendar","Agrega la recolección de basura, días de limpieza, jardinería…")}</div></div>`;
+}
+function serviceForm(id){
+  const s=S.ops.schedules.find(x=>x.id===id)||{category:"GARBAGE",days:[],startTime:"07:00",visibleToResidents:true};
+  openModal(id?"Editar servicio":"Nuevo servicio",`
+    <div class="field"><label>Nombre</label><input id="sv_title" value="${esc(s.title||"")}" placeholder="Recolección de basura, limpieza de áreas comunes..."/></div>
+    <div class="field"><label>Tipo</label><select id="sv_cat">${Object.entries(CAT_LABEL).map(([k,l])=>`<option value="${k}" ${k===s.category?"selected":""}>${l}</option>`).join("")}</select></div>
+    <div class="field"><label>Días</label>${opsDaysPicker("sv_days",s.days)}</div>
+    <div style="display:flex;gap:10px">
+      <div class="field" style="flex:1"><label>Hora</label><input id="sv_start" type="time" value="${esc(s.startTime)}"/></div>
+      <div class="field" style="flex:1"><label>Hasta (opcional)</label><input id="sv_end" type="time" value="${esc(s.endTime||"")}"/></div>
+    </div>
+    <div class="field"><label>Indicaciones (opcional)</label><input id="sv_notes" value="${esc(s.notes||"")}" placeholder="Sacar las bolsas antes de las 7:00, solo orgánica..."/></div>
+    <label class="check"><input type="checkbox" id="sv_vis" ${s.visibleToResidents?"checked":""}/> Mostrar a residentes</label>
+  `,`<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="sv_save">Guardar</button>`);
+  $("#sv_save").onclick=async()=>{
+    const title=$("#sv_title").value.trim(), days=pickedDays("sv_days"), endTime=$("#sv_end").value||null;
+    if(!title) return toast("El nombre es obligatorio","err");
+    if(!days.length) return toast("Selecciona al menos un día","err");
+    if(endTime&&endTime<=$("#sv_start").value) return toast("La hora final debe ser después de la inicial","err");
+    const i={buildingId:S.building,title,category:$("#sv_cat").value,days,startTime:$("#sv_start").value,endTime,notes:$("#sv_notes").value.trim()||null,visibleToResidents:$("#sv_vis").checked};
+    if(id) i.id=id;
+    $("#sv_save").disabled=true;
+    try{ await gql(M.saveServiceSchedule,{i}); closeModal(); toast("Servicio guardado"); renderOperations(); }
+    catch(e){ toast(e.message,"err"); $("#sv_save").disabled=false; }
+  };
+}
+async function delService(id){ const s=S.ops.schedules.find(x=>x.id===id); if(!confirm(`¿Eliminar "${s?s.title:""}"?`)) return; try{ await gql(M.deleteServiceSchedule,{b:S.building,i:id}); toast("Servicio eliminado"); renderOperations(); }catch(e){ toast(e.message,"err"); } }
+
+/* ---- Mantenimiento ---- */
+function opsMaint(){
+  const today=todayYmd(), f=S.maintFilter;
+  const list=S.ops.maint.filter(m=> f==="open"?(m.status==="PENDING"||m.status==="IN_PROGRESS") : f==="done"?m.status==="DONE" : true);
+  const filters=[["open","Abiertos"],["done","Completados"],["all","Todos"]];
+  const total=list.reduce((a,m)=>a+(m.cost||0),0);
+  $("#opsBody").innerHTML=`<div class="card">
+    <div class="card-head"><h3>Mantenimiento</h3>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${filters.map(([k,l])=>`<button class="tab ${f===k?"active":""}" onclick="S.maintFilter='${k}';opsMaint()">${l}</button>`).join("")}
+      <button class="btn btn-sm" onclick="maintForm()">+ Programar</button></div></div>
+    <div class="card-body">${list.length?`<table>
+      <thead><tr><th>Trabajo</th><th>Fecha</th><th>Responsable</th><th>Prioridad</th><th>Costo</th><th>Estado</th><th></th></tr></thead>
+      <tbody>${list.map(m=>{ const st=MST[m.status]||[m.status,"",""]; const isLate=(m.status==="PENDING"||m.status==="IN_PROGRESS")&&m.scheduledDate<today;
+        return `<tr>
+        <td><strong>${esc(m.title)}</strong>${m.area?`<br/><span class="muted" style="font-size:12px">${esc(m.area)}</span>`:""}${m.description?`<br/><span class="muted" style="font-size:12px">${esc(m.description)}</span>`:""}</td>
+        <td class="${isLate?"late":"muted"}" style="white-space:nowrap">${fmtYmd(m.scheduledDate)}${m.scheduledTime?`<br/>${esc(m.scheduledTime)}`:""}${isLate?"<br/>atrasado":""}</td>
+        <td class="muted">${esc(m.assignedTo||"—")}</td>
+        <td class="muted">${PRIO[m.priority]||m.priority}</td>
+        <td class="muted">${m.cost!=null?"$"+Number(m.cost).toLocaleString("es-MX",{minimumFractionDigits:2}):"—"}</td>
+        <td>${opsBadge(st[0],st[1],st[2])}${m.visibleToResidents?'<br/><span class="muted" style="font-size:11.5px">visible a residentes</span>':""}</td>
+        <td><div class="row-actions">
+          ${(()=>{ const n=MNEXT[m.status]; return n?`<button class="btn btn-ghost btn-sm" onclick="maintStatus('${m.id}','${n[1]}')">${n[0]}</button>`:""; })()}
+          <button class="btn btn-ghost btn-sm" onclick="maintForm('${m.id}')">Editar</button>
+          <button class="btn btn-danger btn-sm" onclick="delMaint('${m.id}')">Eliminar</button>
+        </div></td></tr>`; }).join("")}</tbody></table>
+      ${total?`<div style="padding:12px 20px;text-align:right" class="muted">Costo total: <strong style="color:var(--text)">$${total.toLocaleString("es-MX",{minimumFractionDigits:2})}</strong></div>`:""}`
+      :emptyHtml("tool",f==="open"?"No hay mantenimientos abiertos":"Sin registros")}</div></div>`;
+}
+function maintForm(id){
+  const m=S.ops.maint.find(x=>x.id===id)||{priority:"MEDIUM",scheduledDate:todayYmd(),visibleToResidents:false};
+  openModal(id?"Editar mantenimiento":"Programar mantenimiento",`
+    <div class="field"><label>Trabajo</label><input id="mt_title" value="${esc(m.title||"")}" placeholder="Mantenimiento de elevador, limpieza de cisterna..."/></div>
+    <div class="field"><label>Área (opcional)</label><input id="mt_area" value="${esc(m.area||"")}" placeholder="Torre A, alberca, estacionamiento..."/></div>
+    <div style="display:flex;gap:10px">
+      <div class="field" style="flex:1"><label>Fecha</label><input id="mt_date" type="date" value="${esc(m.scheduledDate)}"/></div>
+      <div class="field" style="flex:1"><label>Hora (opcional)</label><input id="mt_time" type="time" value="${esc(m.scheduledTime||"")}"/></div>
+    </div>
+    <div style="display:flex;gap:10px">
+      <div class="field" style="flex:1"><label>Responsable / proveedor</label><input id="mt_who" value="${esc(m.assignedTo||"")}"/></div>
+      <div class="field" style="flex:1"><label>Prioridad</label><select id="mt_prio">${Object.entries(PRIO).map(([k,l])=>`<option value="${k}" ${k===m.priority?"selected":""}>${l}</option>`).join("")}</select></div>
+    </div>
+    ${id?`<div class="field"><label>Estado</label><select id="mt_status">${Object.entries(MST).map(([k,v])=>`<option value="${k}" ${k===m.status?"selected":""}>${v[0]}</option>`).join("")}</select></div>`:""}
+    <div class="field"><label>Costo estimado (opcional)</label><input id="mt_cost" type="number" min="0" step="0.01" value="${m.cost!=null?m.cost:""}"/></div>
+    <div class="field"><label>Descripción (opcional)</label><textarea id="mt_desc" rows="3">${esc(m.description||"")}</textarea></div>
+    <label class="check"><input type="checkbox" id="mt_vis" ${m.visibleToResidents?"checked":""}/> Avisar a residentes (aparece en su app mientras esté abierto)</label>
+  `,`<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="mt_save">Guardar</button>`);
+  $("#mt_save").onclick=async()=>{
+    const title=$("#mt_title").value.trim(), scheduledDate=$("#mt_date").value, costTxt=$("#mt_cost").value;
+    if(!title) return toast("Describe el trabajo","err");
+    if(!scheduledDate) return toast("Elige la fecha","err");
+    const i={buildingId:S.building,title,area:$("#mt_area").value.trim()||null,scheduledDate,scheduledTime:$("#mt_time").value||null,assignedTo:$("#mt_who").value.trim()||null,priority:$("#mt_prio").value,cost:costTxt===""?null:Number(costTxt),description:$("#mt_desc").value.trim()||null,visibleToResidents:$("#mt_vis").checked};
+    if(id) i.id=id;
+    $("#mt_save").disabled=true;
+    try{
+      await gql(M.saveMaintenance,{i});
+      const ns=$("#mt_status"); if(ns&&ns.value!==m.status) await gql(M.setMaintenanceStatus,{b:S.building,i:id,s:ns.value});
+      closeModal(); toast("Mantenimiento guardado"); renderOperations();
+    }
+    catch(e){ toast(e.message,"err"); $("#mt_save").disabled=false; }
+  };
+}
+async function maintStatus(id,s){ try{ await gql(M.setMaintenanceStatus,{b:S.building,i:id,s}); toast("Estado actualizado"); renderOperations(); }catch(e){ toast(e.message,"err"); } }
+async function delMaint(id){ const m=S.ops.maint.find(x=>x.id===id); if(!confirm(`¿Eliminar "${m?m.title:""}"?`)) return; try{ await gql(M.deleteMaintenance,{b:S.building,i:id}); toast("Mantenimiento eliminado"); renderOperations(); }catch(e){ toast(e.message,"err"); } }
+
 function emptyHtml(ico,msg){ return `<div class="empty"><div class="big" style="color:var(--border)">${icon(ico,40)}</div>${esc(msg)}</div>`; }
 function emptyState(ico,msg){ $("#content").innerHTML=`<div class="card"><div class="card-body">${emptyHtml(ico,msg)}</div></div>`; }
 
