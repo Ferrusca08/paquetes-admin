@@ -277,6 +277,50 @@
   .cal-cell.has{border-color:#D6E2FD}
   .duty-dot{box-shadow:0 0 0 4px #E3F6EB}
   @media (max-width:768px){ .main{margin-left:0} .content{padding:20px 16px} .tabs{display:flex;overflow-x:auto} }
+
+  /* ---------- OVERVIEW v2 ---------- */
+  .ov-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+  .ov-head .page-sub::first-letter{text-transform:uppercase}
+  .ov-kpis{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+  .kpi{cursor:pointer;outline:none}
+  .kpi.static{cursor:default}
+  .kpi:focus-visible{box-shadow:0 0 0 3px rgba(21,94,239,.35)}
+  .kpi .val{font-size:28px}
+  .kpi-sub{font-size:12.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .kpi.warn .lbl svg{background:#FEF3C7;color:#B45309}
+  .kpi.warn .kpi-sub{color:#B45309;font-weight:600}
+  .ov-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-bottom:18px}
+  .ov-grid .card{margin-bottom:0}
+  .ov-card h3{display:flex;align-items:center;gap:9px}
+  .ov-ic{display:inline-flex;width:28px;height:28px;border-radius:9px;align-items:center;justify-content:center;background:var(--primary-l);color:var(--primary)}
+  .ov-body{padding:6px 20px 16px}
+  .ov-sub{font-size:11.5px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:14px 0 4px}
+  .ov-row{display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid #EEF1F6}
+  .ov-row:last-child{border-bottom:0}
+  .ov-row-main{flex:1;min-width:0}
+  .ov-row-t{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ov-row-s{font-size:12.5px;color:var(--muted);margin-top:1px;line-height:1.4}
+  .ov-row-r{flex:none;font-size:12.5px;text-align:right}
+  .ov-empty{font-size:13px;color:var(--muted);padding:10px 0}
+  .pill{display:inline-block;padding:3px 9px;border-radius:999px;background:#EEF2F7;color:#334155;font-size:12px;font-weight:600;white-space:nowrap}
+  .pill-warn{background:#FEF3C7;color:#92400E}
+  .prio{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;vertical-align:1px}
+  .ov-bar{display:flex;height:10px;border-radius:99px;overflow:hidden;gap:2px;margin-top:12px;background:#EEF1F6}
+  .ov-legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:12.5px;color:var(--muted)}
+  .ov-legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+  .ov-legend strong{color:var(--text)}
+  .ov-progress{height:10px;border-radius:99px;background:#EEF1F6;overflow:hidden;margin-top:12px}
+  .ov-progress div{height:100%;background:linear-gradient(90deg,#155EEF,#4FB8CC);border-radius:99px}
+  .ov-progress-l{font-size:13px;color:var(--muted);margin-top:8px}
+  .ov-progress-l strong{color:var(--text);font-size:15px}
+  .ov-fin{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .ov-fin div{background:#F6F8FB;border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+  .ov-fin span{font-size:12px;color:var(--muted);font-weight:600}
+  .ov-fin strong{font-size:16px}
+  .t-green{color:#15803D} .t-red{color:#B42318}
+  tr.ov-cur td{background:#F5F8FF}
+  @media (max-width:1100px){ .ov-grid{grid-template-columns:1fr} }
+  @media (max-width:520px){ .ov-kpis{grid-template-columns:repeat(2,1fr)} .ov-fin{grid-template-columns:1fr 1fr} .ov-head .btn{display:none} }
 </style>
 </head>
 <body>
@@ -559,32 +603,144 @@ async function render(){
 }
 
 /* ---- OVERVIEW ---- */
+const MXN = n=> (n==null||isNaN(n)) ? "—" : Number(n).toLocaleString("es-MX",{style:"currency",currency:"MXN",maximumFractionDigits:0});
+const safe = (p, fb)=> p.catch(()=>fb);
+const daysSince = d=> Math.max(0, Math.floor((Date.now()-new Date(d).getTime())/86400000));
+function mxToday(){ return new Date().toLocaleDateString("en-CA",{timeZone:"America/Mexico_City"}); }
+const MAINT_LABEL={PENDING:"Pendiente",IN_PROGRESS:"En curso",DONE:"Hecho",CANCELLED:"Cancelado"};
+const PRIO_COLOR={LOW:"#64748b",MEDIUM:"#d97706",HIGH:"#dc2626",URGENT:"#b91c1c"};
+const OV_Q = {
+  summary: `query($b:ID!,$p:String!){ getFinanceSummary(buildingId:$b,period:$p){ totalCharged totalCollected totalPending totalOverdue unitsTotal unitsPaid unitsOverdue } }`,
+  balances: `query($b:ID!){ listBalances(buildingId:$b){ items{ unitId towerName unitNumber residentName balance } } }`,
+};
+function goView(v){
+  const n=document.querySelector(`.nav-item[data-view="${v}"]`); if(n) n.click();
+}
+function ovRow(main, sub, right){
+  return `<div class="ov-row"><div class="ov-row-main"><div class="ov-row-t">${main}</div>${sub?`<div class="ov-row-s">${sub}</div>`:""}</div>${right?`<div class="ov-row-r">${right}</div>`:""}</div>`;
+}
+function ovCard(title, ico, go, body){
+  return `<div class="card ov-card"><div class="card-head"><h3><span class="ov-ic">${icon(ico,16)}</span>${title}</h3>${go?`<button class="btn btn-ghost btn-sm" data-go="${go}">Ver todo</button>`:""}</div><div class="ov-body">${body}</div></div>`;
+}
+const ovEmpty = msg=> `<div class="ov-empty">${esc(msg)}</div>`;
+
 async function renderOverview(){
   setLoading();
-  let counts={}; STATUSES.forEach(s=>counts[s]=0);
-  if(S.building){
-    const results = await Promise.all(STATUSES.map(s=>gql(Q.listPackages,{b:S.building,s}).then(d=>d.listPackagesByStatus.items.length).catch(()=>0)));
-    STATUSES.forEach((s,i)=>counts[s]=results[i]);
-  }
-  const totalPkg = Object.values(counts).reduce((a,b)=>a+b,0);
   const bname = (S.buildings.find(b=>b.id===S.building)||{}).name || "—";
-  $("#content").innerHTML = `
-    <div class="page-title">Resumen</div>
-    <div class="page-sub">Edificio: <strong>${esc(bname)}</strong></div>
-    <div class="stats">
-      <div class="stat"><div class="lbl">${icon('home',15)} Edificios</div><div class="val">${S.buildings.length}</div></div>
-      <div class="stat"><div class="lbl">${icon('users',15)} Residentes</div><div class="val">${S.residents.length}</div></div>
-      <div class="stat"><div class="lbl">${icon('shield',15)} Guardias</div><div class="val">${S.guards.length}</div></div>
-      <div class="stat"><div class="lbl">${icon('package',15)} Paquetes</div><div class="val">${totalPkg}</div></div>
-    </div>
-    <div class="card">
-      <div class="card-head"><h3>Paquetes por estado</h3></div>
-      <div class="card-body">
-        <table><thead><tr><th>Estado</th><th>Cantidad</th></tr></thead><tbody>
-        ${STATUSES.map(s=>`<tr><td>${badge(s)}</td><td><strong>${counts[s]}</strong></td></tr>`).join("")}
-        </tbody></table>
+  if(!S.building){ return emptyState("home","Crea o selecciona un edificio para ver el resumen"); }
+  const b=S.building, today=mxToday(), period=today.slice(0,7);
+  const in7=new Date(Date.now()+7*86400000).toLocaleDateString("en-CA",{timeZone:"America/Mexico_City"});
+  const pk = st=> safe(gql(Q.listPackages,{b,s:st}).then(d=>d.listPackagesByStatus.items||[]),[]);
+  const [pkgLists, visits, resv, reports, maint, annc, duty, summary, balances] = await Promise.all([
+    Promise.all(STATUSES.map(pk)),
+    safe(gql(Q.listActiveVisits,{b}).then(d=>d.listActiveVisits.items||[]),[]),
+    safe(gql(Q.listReservations,{b,f:today,t:in7}).then(d=>d.listReservations.items||[]),[]),
+    safe(gql(Q.listReports,{b}).then(d=>d.listReports.items||[]),[]),
+    safe(gql(Q.listMaintenance,{b}).then(d=>d.listMaintenance.items||[]),[]),
+    safe(gql(Q.listAnnouncements,{b}).then(d=>d.listAnnouncements.items||[]),[]),
+    safe(gql(Q.getOnDuty,{b}).then(d=>d.getOnDuty||[]),[]),
+    safe(gql(OV_Q.summary,{b,p:period}).then(d=>d.getFinanceSummary),null),
+    safe(gql(OV_Q.balances,{b}).then(d=>d.listBalances.items||[]),[]),
+  ]);
+  const counts={}; STATUSES.forEach((st,i)=>counts[st]=pkgLists[i].length);
+  const pending=[...pkgLists[0],...pkgLists[1]].sort((x,y)=>new Date(x.createdAt)-new Date(y.createdAt));
+  const stale=pending.filter(p=>daysSince(p.createdAt)>=3).length;
+  const totalPkg=Object.values(counts).reduce((a,c)=>a+c,0);
+  const resToday=resv.filter(r=>r.date===today).sort((x,y)=>x.startTime.localeCompare(y.startTime));
+  const resNext=resv.filter(r=>r.date>today).sort((x,y)=>(x.date+x.startTime).localeCompare(y.date+y.startTime));
+  const openRep=reports.filter(r=>r.status==="OPEN").sort((x,y)=>new Date(y.createdAt)-new Date(x.createdAt));
+  const maintOpen=maint.filter(m=>m.status==="PENDING"||m.status==="IN_PROGRESS").sort((x,y)=>(x.scheduledDate||"").localeCompare(y.scheduledDate||""));
+  const debtors=balances.filter(x=>x.balance>0).sort((x,y)=>y.balance-x.balance);
+  const occupied=new Set(S.residents.map(r=>r.unitId)).size;
+  const pct = summary && summary.totalCharged>0 ? Math.round(summary.totalCollected/summary.totalCharged*100) : null;
+  const monthName = new Date(period+"-15").toLocaleDateString("es-MX",{month:"long",year:"numeric"});
+
+  const kpi=(ico,label,val,sub,go,tone)=>`<div class="stat kpi ${tone||""}" data-go="${go}" role="button" tabindex="0"><div class="lbl">${icon(ico,15)} ${label}</div><div class="val">${val}</div><div class="kpi-sub">${sub}</div></div>`;
+
+  const bar = totalPkg ? `<div class="ov-bar">${STATUSES.filter(st=>counts[st]).map(st=>`<span style="flex:${counts[st]};background:${STATUS_COLOR[st]}" title="${STATUS_LABEL[st]}: ${counts[st]}"></span>`).join("")}</div>
+      <div class="ov-legend">${STATUSES.map(st=>`<span><i style="background:${STATUS_COLOR[st]}"></i>${STATUS_LABEL[st]} <strong>${counts[st]}</strong></span>`).join("")}</div>` : "";
+
+  const pkgBody = bar + (pending.length
+    ? `<div class="ov-sub">Esperando entrega (más antiguos primero)</div>` + pending.slice(0,5).map(p=>{ const d=daysSince(p.createdAt);
+        return ovRow(esc(p.recipientName||p.residentName), `${esc(p.towerName||"")} ${esc(p.unitNumber||"")} · ${esc(p.carrier||"Paquete")}`, `<span class="pill ${d>=3?"pill-warn":""}">${d===0?"Hoy":d===1?"1 día":d+" días"}</span>`); }).join("")
+    : ovEmpty("No hay paquetes pendientes de entrega."));
+
+  const finBody = summary ? `
+      <div class="ov-progress"><div style="width:${pct||0}%"></div></div>
+      <div class="ov-progress-l"><strong>${pct==null?"—":pct+"%"}</strong> cobrado de ${MXN(summary.totalCharged)} · ${esc(monthName)}</div>
+      <div class="ov-fin">
+        <div><span>Cobrado</span><strong class="t-green">${MXN(summary.totalCollected)}</strong></div>
+        <div><span>Pendiente</span><strong>${MXN(summary.totalPending)}</strong></div>
+        <div><span>Vencido</span><strong class="t-red">${MXN(summary.totalOverdue)}</strong></div>
+        <div><span>Unidades al corriente</span><strong>${summary.unitsPaid} / ${summary.unitsTotal}</strong></div>
       </div>
-    </div>`;
+      ${debtors.length?`<div class="ov-sub">Mayores adeudos</div>`+debtors.slice(0,4).map(x=>ovRow(esc(x.residentName||"Sin residente"), `${esc(x.towerName||"")} ${esc(x.unitNumber||"")}`, `<strong class="t-red">${MXN(x.balance)}</strong>`)).join(""):""}`
+    : ovEmpty("Configura la cuota de mantenimiento para ver la cobranza.");
+
+  const todayBody = `
+      <div class="ov-sub">En turno ahora</div>
+      ${duty.length?duty.map(p=>ovRow(esc(p.personName), esc(ROLE_LABEL[p.role]||p.role), p.phone?`<span class="muted">${esc(p.phone)}</span>`:"")).join(""):ovEmpty("Nadie registrado en turno.")}
+      <div class="ov-sub">Visitas dentro (${visits.length})</div>
+      ${visits.length?visits.slice(0,4).map(v=>ovRow(esc(v.visitorName), `${esc(v.towerName||"")} ${esc(v.unitNumber||"")}`, `<span class="muted">${new Date(v.checkInAt).toLocaleTimeString("es-MX",{hour:"2-digit",minute:"2-digit"})}</span>`)).join(""):ovEmpty("No hay visitas dentro.")}
+      <div class="ov-sub">Reservas de hoy (${resToday.length})</div>
+      ${resToday.length?resToday.slice(0,4).map(r=>ovRow(esc(r.amenityName), `${esc(r.residentName||"")} · ${esc(r.towerName||"")} ${esc(r.unitNumber||"")}`, `<span class="pill">${r.startTime}–${r.endTime}</span>`)).join(""):ovEmpty(resNext.length?`Sin reservas hoy · ${resNext.length} en los próximos 7 días.`:"Sin reservas hoy.")}`;
+
+  const repBody = openRep.length ? openRep.slice(0,5).map(r=>ovRow(esc(r.category||"Incidencia"), `${esc((r.description||"").slice(0,70))}${(r.description||"").length>70?"…":""}<br>${esc(r.residentName||"")} · ${esc(r.towerName||"")} ${esc(r.unitNumber||"")}`, `<span class="muted">${fmtDate(r.createdAt)}</span>`)).join("") : ovEmpty("Sin incidencias abiertas.");
+  const mBody = maintOpen.length ? maintOpen.slice(0,5).map(m=>ovRow(`<i class="prio" style="background:${PRIO_COLOR[m.priority]||"#64748b"}"></i>${esc(m.title)}`, `${esc(m.area||"")}${m.assignedTo?" · "+esc(m.assignedTo):""}`, `<span class="pill">${esc(MAINT_LABEL[m.status])}${m.scheduledDate?" · "+fmtDate(m.scheduledDate+"T12:00:00"):""}</span>`)).join("") : ovEmpty("Sin trabajos pendientes.");
+  const aBody = annc.length ? [...annc].sort((x,y)=>new Date(y.createdAt)-new Date(x.createdAt)).slice(0,3).map(a=>ovRow(esc(a.title), esc((a.body||"").slice(0,90))+((a.body||"").length>90?"…":""), `<span class="muted">${fmtDate(a.createdAt)}</span>`)).join("") : ovEmpty("No has publicado avisos.");
+
+  $("#content").innerHTML = `
+    <div class="ov-head">
+      <div><div class="page-title">Resumen</div>
+      <div class="page-sub">${esc(bname)} · ${new Date().toLocaleDateString("es-MX",{weekday:"long",day:"numeric",month:"long",timeZone:"America/Mexico_City"})}</div></div>
+      <button class="btn btn-ghost btn-sm" id="ovRefresh">${icon('clock',14)} Actualizar</button>
+    </div>
+    <div class="stats ov-kpis">
+      ${kpi('package','Por entregar',pending.length, stale?`${stale} con 3+ días`:'Al día','packages', stale?'warn':'')}
+      ${kpi('user','Visitas',visits.length,'Dentro ahora','visits')}
+      ${kpi('calendar','Reservas hoy',resToday.length,`${resNext.length} próximos 7 días`,'amenities')}
+      ${kpi('alert','Incidencias',openRep.length, openRep.length?'Abiertas':'Sin pendientes','reports', openRep.length?'warn':'')}
+      ${kpi('inbox','Cobranza',pct==null?'—':pct+'%', summary?`${MXN(summary.totalCollected)} cobrado`:'Sin configurar','overview')}
+      ${kpi('users','Residentes',S.residents.length,`${occupied}/${S.units.length} unidades ocupadas`,'residents')}
+    </div>
+    <div class="ov-grid">
+      ${ovCard('Paquetes','package','packages',pkgBody)}
+      ${ovCard(`Finanzas · ${esc(monthName)}`,'inbox','',finBody)}
+      ${ovCard('Hoy en el edificio','clock','visits',todayBody)}
+      ${ovCard('Incidencias abiertas','alert','reports',repBody)}
+      ${ovCard('Mantenimiento','tool','operations',mBody)}
+      ${ovCard('Avisos recientes','inbox','announcements',aBody)}
+    </div>
+    <div class="card" id="ovAll"><div class="card-head"><h3>Todos tus edificios (${S.buildings.length})</h3></div>
+      <div class="card-body"><div class="loading"><div class="spinner"></div>Cargando…</div></div></div>`;
+
+  $("#ovRefresh").onclick=()=>renderOverview();
+  document.querySelectorAll("#content [data-go]").forEach(el=>{
+    const v=el.dataset.go; if(!v||v==="overview"){ el.classList.add("static"); return; }
+    el.onclick=()=>goView(v);
+    el.onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); goView(v); } };
+  });
+
+  // Portfolio table: lightweight per-building counts (capped for cost).
+  const list=S.buildings.slice(0,20);
+  const rows=await Promise.all(list.map(async bd=>{
+    const [r1,r2,rep,res]=await Promise.all([
+      safe(gql(Q.listPackages,{b:bd.id,s:"RECIBIDO"}).then(d=>d.listPackagesByStatus.items.length),0),
+      safe(gql(Q.listPackages,{b:bd.id,s:"NOTIFICADO"}).then(d=>d.listPackagesByStatus.items.length),0),
+      safe(gql(Q.listReports,{b:bd.id}).then(d=>d.listReports.items.filter(x=>x.status==="OPEN").length),0),
+      safe(gql(Q.listResidents,{b:bd.id}).then(d=>d.listResidents.items.length),0),
+    ]);
+    return {bd, pend:r1+r2, rep, res};
+  }));
+  const el=document.querySelector("#ovAll .card-body"); if(!el) return;
+  el.innerHTML = `<table><thead><tr><th>Edificio</th><th>Residentes</th><th>Paquetes por entregar</th><th>Incidencias abiertas</th><th></th></tr></thead><tbody>
+    ${rows.map(({bd,pend,rep,res})=>`<tr class="${bd.id===S.building?"ov-cur":""}">
+      <td><strong>${esc(bd.name)}</strong><br><span class="muted" style="font-size:12px">${esc(bd.address||"")}</span></td>
+      <td>${res}</td><td>${pend?`<strong>${pend}</strong>`:'<span class="muted">0</span>'}</td>
+      <td>${rep?`<strong class="t-red">${rep}</strong>`:'<span class="muted">0</span>'}</td>
+      <td style="text-align:right">${bd.id===S.building?'<span class="pill">Actual</span>':`<button class="btn btn-ghost btn-sm" data-sw="${bd.id}">Ver</button>`}</td></tr>`).join("")}
+    </tbody></table>${S.buildings.length>20?`<div class="muted" style="padding:12px 18px;font-size:12.5px">Mostrando 20 de ${S.buildings.length} edificios.</div>`:""}`;
+  el.querySelectorAll("[data-sw]").forEach(btn=>btn.onclick=async()=>{ S.building=btn.dataset.sw; setLoading(); await loadBuildingData(); render(); });
 }
 
 /* ---- PACKAGES ---- */
