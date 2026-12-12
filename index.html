@@ -519,11 +519,11 @@ const Q = {
   listUnits: `query($b:ID!){ listUnits(buildingId:$b,limit:500){ items{ id number towerId towerName } } }`,
   listResidents: `query($b:ID!){ listResidents(buildingId:$b,limit:500){ items{ id fullName phone email towerName unitNumber towerId unitId householdNames appStatus createdAt } } }`,
   listGuards: `query($b:ID!){ listGuards(buildingId:$b){ items{ id fullName email phone status createdAt } } }`,
-  listPackages: `query($b:ID!,$s:PackageStatus!){ listPackagesByStatus(buildingId:$b,status:$s,limit:200){ items{ id residentName recipientName towerName unitNumber carrier trackingNumber pickupCode status receivedByName createdAt deliveredAt deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl registeredOffline noticeVia noticeAt noticeBy } } }`,
+  listPackages: `query($b:ID!,$s:PackageStatus!){ listPackagesByStatus(buildingId:$b,status:$s,limit:200){ items{ id residentName recipientName towerName unitNumber carrier trackingNumber pickupCode status receivedByName createdAt deliveredAt deliveredByName deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl registeredOffline noticeVia noticeAt noticeBy } } }`,
   listAmenities: `query($b:ID!){ listAmenities(buildingId:$b){ items{ id name category capacity slotMinutes openTime closeTime days status } } }`,
   listReservations: `query($b:ID!,$f:String!,$t:String!){ listReservations(buildingId:$b,fromDate:$f,toDate:$t){ items{ id amenityName residentName towerName unitNumber date startTime endTime createdByStaff } } }`,
   getAmenityAvailability: `query($b:ID!,$a:ID!,$d:String!){ getAmenityAvailability(buildingId:$b,amenityId:$a,date:$d){ startTime endTime available } }`,
-  listActiveVisits: `query($b:ID!){ listActiveVisits(buildingId:$b){ items{ id visitorName towerName unitNumber checkInAt } } }`,
+  listActiveVisits: `query($b:ID!){ listActiveVisits(buildingId:$b){ items{ id visitorName towerName unitNumber checkInAt checkedInByName } } }`,
   listAnnouncements: `query($b:ID!){ listAnnouncements(buildingId:$b){ items{ id title body createdAt } } }`,
   listReports: `query($b:ID!){ listReports(buildingId:$b){ items{ id residentName towerName unitNumber category description status createdAt resolvedAt } } }`,
   listDocuments: `query($b:ID!){ listDocuments(buildingId:$b){ items{ id title createdAt } } }`,
@@ -970,8 +970,8 @@ async function renderPackages(){
       <td class="muted">${esc(p.receivedByName||"—")}</td>
       ${pkgStatus==="ENTREGADO"?`<td>${p.deliveryMethod==="SIGNATURE"||p.deliveryMethod==="OFFLINE_SIGNATURE"||p.deliveryMethod==="SIGNATURE_NO_CODE"
         ? `<strong>Firma</strong>${p.deliveryMethod==="OFFLINE_SIGNATURE"?` <span class="pill-warn" title="Entregado sin internet: no se pudo verificar el código ni la cuenta del residente">Sin conexión</span>`:""}${p.deliveryMethod==="SIGNATURE_NO_CODE"?` <span class="pill-warn" title="El departamento tiene app pero quien recogió no traía el código: firmó y se tomó foto de su identificación. Se avisó al residente.">Sin código</span>`:""}${p.evidencePhotoUrl?`<br/><a href="${esc(p.evidencePhotoUrl)}" target="_blank" rel="noopener" style="font-size:12px">${p.deliveryMethod==="SIGNATURE_NO_CODE"?"Ver identificación":"Ver foto"}</a>`:""}${p.pickedUpByName?`<br/><span class="muted" style="font-size:12px">${esc(p.pickedUpByName)}</span>`:""}${p.signatureUrl?`<br/><a href="#" style="font-size:12px" onclick='showSignature(${esc(JSON.stringify(p.signatureUrl))},${esc(JSON.stringify(p.pickedUpByName||""))});return false'>Ver firma</a>`:""}`
-        : `<span class="muted">Código</span>`}<br/><span class="muted" style="font-size:12px">${p.deliveredAt?fmtDate(p.deliveredAt):""}</span></td>`:""}
-      <td>${badge(p.status)}${p.noticeAt&&pkgStatus!=="ENTREGADO"?`<br/><span class="muted" style="font-size:12px" title="${esc(p.noticeBy||"")}">Avisado ${NOTICE_LABEL[p.noticeVia]||""} · ${fmtDate(p.noticeAt)}</span>`:""}</td>
+        : `<span class="muted">Código</span>`}<br/><span class="muted" style="font-size:12px">${p.deliveredAt?fmtDate(p.deliveredAt):""}${p.deliveredByName?` · entregó ${esc(p.deliveredByName)}`:""}</span></td>`:""}
+      <td>${badge(p.status)}${p.noticeAt&&pkgStatus!=="ENTREGADO"?`<br/><span class="muted" style="font-size:12px" title="${esc(p.noticeBy||"")}">Avisado ${NOTICE_LABEL[p.noticeVia]||""} · ${fmtDate(p.noticeAt)}${p.noticeBy?` · ${esc(p.noticeBy)}`:""}</span>`:""}</td>
       <td class="muted">${fmtDate(p.createdAt)}${p.registeredOffline?`<br/><span class="pill-warn" title="El guardia lo registró sin internet; se sincronizó después">Sin conexión</span>`:""}</td>
     </tr>`).join("")}</tbody></table></div></div>`;
 }
@@ -1412,7 +1412,7 @@ async function renderVisits(){
         <tbody>${groups[t].map(v=>`<tr>
           <td><strong>${esc(v.visitorName)}</strong></td>
           <td class="muted">${esc(v.unitNumber||"—")}</td>
-          <td class="muted">${fmtDate(v.checkInAt)} ${fmtTime(v.checkInAt)}</td>
+          <td class="muted">${fmtDate(v.checkInAt)} ${fmtTime(v.checkInAt)}${v.checkedInByName?`<br/><span style="font-size:12px">Registró: ${esc(v.checkedInByName)}</span>`:""}</td>
         </tr>`).join("")}</tbody>
       </table></div>
     </div>`).join("");
