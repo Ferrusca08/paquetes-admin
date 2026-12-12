@@ -513,7 +513,7 @@ const Q = {
   listUnits: `query($b:ID!){ listUnits(buildingId:$b,limit:500){ items{ id number towerId towerName } } }`,
   listResidents: `query($b:ID!){ listResidents(buildingId:$b,limit:500){ items{ id fullName phone email towerName unitNumber towerId unitId createdAt } } }`,
   listGuards: `query($b:ID!){ listGuards(buildingId:$b){ items{ id fullName email phone status createdAt } } }`,
-  listPackages: `query($b:ID!,$s:PackageStatus!){ listPackagesByStatus(buildingId:$b,status:$s,limit:200){ items{ id residentName recipientName towerName unitNumber carrier trackingNumber pickupCode status receivedByName createdAt deliveredAt } } }`,
+  listPackages: `query($b:ID!,$s:PackageStatus!){ listPackagesByStatus(buildingId:$b,status:$s,limit:200){ items{ id residentName recipientName towerName unitNumber carrier trackingNumber pickupCode status receivedByName createdAt deliveredAt deliveryMethod pickedUpByName signatureUrl } } }`,
   listAmenities: `query($b:ID!){ listAmenities(buildingId:$b){ items{ id name category capacity slotMinutes openTime closeTime days status } } }`,
   listReservations: `query($b:ID!,$f:String!,$t:String!){ listReservations(buildingId:$b,fromDate:$f,toDate:$t){ items{ id amenityName residentName towerName unitNumber date startTime endTime } } }`,
   listActiveVisits: `query($b:ID!){ listActiveVisits(buildingId:$b){ items{ id visitorName towerName unitNumber checkInAt } } }`,
@@ -943,16 +943,26 @@ async function renderPackages(){
   catch(e){ $("#pkgList").innerHTML=`<div class="empty">Error: ${esc(e.message)}</div>`; return; }
   if(!items.length){ $("#pkgList").innerHTML=emptyHtml("inbox","Sin paquetes en estado "+STATUS_LABEL[pkgStatus]); return; }
   $("#pkgList").innerHTML = `<div class="card"><div class="card-body"><table>
-    <thead><tr><th>Residente</th><th>Ubicación</th><th>Paquetería</th><th>Código</th><th>Recibió</th><th>Estado</th><th>Fecha</th></tr></thead>
+    <thead><tr><th>Residente</th><th>Ubicación</th><th>Paquetería</th><th>Código</th><th>Recibió</th>${pkgStatus==="ENTREGADO"?"<th>Entrega</th>":""}<th>Estado</th><th>Fecha</th></tr></thead>
     <tbody>${items.map(p=>`<tr>
       <td><strong>${esc(p.residentName)}</strong>${p.recipientName && p.recipientName!==p.residentName ? `<br/><span class="muted" style="font-size:12px">Para: ${esc(p.recipientName)}</span>` : ""}</td>
       <td class="muted">${esc(p.towerName||"")} ${esc(p.unitNumber||"")}</td>
       <td>${esc(p.carrier||"—")}<br/><span class="muted" style="font-size:12px">${esc(p.trackingNumber||"")}</span></td>
       <td><span class="code">${esc(p.pickupCode)}</span></td>
       <td class="muted">${esc(p.receivedByName||"—")}</td>
+      ${pkgStatus==="ENTREGADO"?`<td>${p.deliveryMethod==="SIGNATURE"
+        ? `<strong>Firma</strong>${p.pickedUpByName?`<br/><span class="muted" style="font-size:12px">${esc(p.pickedUpByName)}</span>`:""}${p.signatureUrl?`<br/><a href="#" style="font-size:12px" onclick='showSignature(${JSON.stringify(p.signatureUrl)},${JSON.stringify(p.pickedUpByName||"")});return false'>Ver firma</a>`:""}`
+        : `<span class="muted">Código</span>`}<br/><span class="muted" style="font-size:12px">${p.deliveredAt?fmtDate(p.deliveredAt):""}</span></td>`:""}
       <td>${badge(p.status)}</td>
       <td class="muted">${fmtDate(p.createdAt)}</td>
     </tr>`).join("")}</tbody></table></div></div>`;
+}
+
+function showSignature(url,name){
+  openModal("Firma de entrega", `<div style="text-align:center">
+    <img src="${esc(url)}" alt="Firma" style="max-width:100%;border:1px solid var(--border,#e5e7eb);border-radius:10px;background:#fff"/>
+    ${name?`<div class="muted" style="margin-top:8px">Recogió: <strong>${esc(name)}</strong></div>`:""}</div>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">Cerrar</button>`);
 }
 
 /* ---- RESIDENTS ---- */
