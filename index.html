@@ -517,11 +517,12 @@ const Q = {
   listBuildings: `query{ listBuildings(limit:100){ items{ id name address createdAt } } }`,
   listTowers: `query($b:ID!){ listTowers(buildingId:$b,limit:200){ items{ id name buildingId } } }`,
   listUnits: `query($b:ID!){ listUnits(buildingId:$b,limit:500){ items{ id number towerId towerName } } }`,
-  listResidents: `query($b:ID!){ listResidents(buildingId:$b,limit:500){ items{ id fullName phone email towerName unitNumber towerId unitId householdNames createdAt } } }`,
+  listResidents: `query($b:ID!){ listResidents(buildingId:$b,limit:500){ items{ id fullName phone email towerName unitNumber towerId unitId householdNames appStatus createdAt } } }`,
   listGuards: `query($b:ID!){ listGuards(buildingId:$b){ items{ id fullName email phone status createdAt } } }`,
-  listPackages: `query($b:ID!,$s:PackageStatus!){ listPackagesByStatus(buildingId:$b,status:$s,limit:200){ items{ id residentName recipientName towerName unitNumber carrier trackingNumber pickupCode status receivedByName createdAt deliveredAt deliveryMethod pickedUpByName signatureUrl registeredOffline } } }`,
+  listPackages: `query($b:ID!,$s:PackageStatus!){ listPackagesByStatus(buildingId:$b,status:$s,limit:200){ items{ id residentName recipientName towerName unitNumber carrier trackingNumber pickupCode status receivedByName createdAt deliveredAt deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl registeredOffline noticeVia noticeAt noticeBy } } }`,
   listAmenities: `query($b:ID!){ listAmenities(buildingId:$b){ items{ id name category capacity slotMinutes openTime closeTime days status } } }`,
-  listReservations: `query($b:ID!,$f:String!,$t:String!){ listReservations(buildingId:$b,fromDate:$f,toDate:$t){ items{ id amenityName residentName towerName unitNumber date startTime endTime } } }`,
+  listReservations: `query($b:ID!,$f:String!,$t:String!){ listReservations(buildingId:$b,fromDate:$f,toDate:$t){ items{ id amenityName residentName towerName unitNumber date startTime endTime createdByStaff } } }`,
+  getAmenityAvailability: `query($b:ID!,$a:ID!,$d:String!){ getAmenityAvailability(buildingId:$b,amenityId:$a,date:$d){ startTime endTime available } }`,
   listActiveVisits: `query($b:ID!){ listActiveVisits(buildingId:$b){ items{ id visitorName towerName unitNumber checkInAt } } }`,
   listAnnouncements: `query($b:ID!){ listAnnouncements(buildingId:$b){ items{ id title body createdAt } } }`,
   listReports: `query($b:ID!){ listReports(buildingId:$b){ items{ id residentName towerName unitNumber category description status createdAt resolvedAt } } }`,
@@ -555,6 +556,7 @@ const M = {
   setAmenityStatus: `mutation($b:ID!,$a:ID!,$s:AmenityStatus!){ setAmenityStatus(buildingId:$b,amenityId:$a,status:$s){ id status } }`,
   deleteAmenity: `mutation($b:ID!,$a:ID!){ deleteAmenity(buildingId:$b,amenityId:$a) }`,
   cancelReservation: `mutation($b:ID!,$r:ID!){ cancelReservation(buildingId:$b,reservationId:$r) }`,
+  createReservation: `mutation($i:CreateReservationInput!){ createReservation(input:$i){ id } }`,
   createAnnouncement: `mutation($i:CreateAnnouncementInput!){ createAnnouncement(input:$i){ id } }`,
   deleteAnnouncement: `mutation($b:ID!,$a:ID!){ deleteAnnouncement(buildingId:$b,announcementId:$a) }`,
   setReportStatus: `mutation($b:ID!,$r:ID!,$s:ReportStatus!){ setReportStatus(buildingId:$b,reportId:$r,status:$s){ id status } }`,
@@ -966,10 +968,10 @@ async function renderPackages(){
       <td>${esc(p.carrier||"—")}<br/><span class="muted" style="font-size:12px">${esc(p.trackingNumber||"")}</span></td>
       <td><span class="code">${esc(p.pickupCode)}</span></td>
       <td class="muted">${esc(p.receivedByName||"—")}</td>
-      ${pkgStatus==="ENTREGADO"?`<td>${p.deliveryMethod==="SIGNATURE"||p.deliveryMethod==="OFFLINE_SIGNATURE"
-        ? `<strong>Firma</strong>${p.deliveryMethod==="OFFLINE_SIGNATURE"?` <span class="pill-warn" title="Entregado sin internet: no se pudo verificar el código ni la cuenta del residente">Sin conexión</span>`:""}${p.pickedUpByName?`<br/><span class="muted" style="font-size:12px">${esc(p.pickedUpByName)}</span>`:""}${p.signatureUrl?`<br/><a href="#" style="font-size:12px" onclick='showSignature(${esc(JSON.stringify(p.signatureUrl))},${esc(JSON.stringify(p.pickedUpByName||""))});return false'>Ver firma</a>`:""}`
+      ${pkgStatus==="ENTREGADO"?`<td>${p.deliveryMethod==="SIGNATURE"||p.deliveryMethod==="OFFLINE_SIGNATURE"||p.deliveryMethod==="SIGNATURE_NO_CODE"
+        ? `<strong>Firma</strong>${p.deliveryMethod==="OFFLINE_SIGNATURE"?` <span class="pill-warn" title="Entregado sin internet: no se pudo verificar el código ni la cuenta del residente">Sin conexión</span>`:""}${p.deliveryMethod==="SIGNATURE_NO_CODE"?` <span class="pill-warn" title="El departamento tiene app pero quien recogió no traía el código: firmó y se tomó foto de su identificación. Se avisó al residente.">Sin código</span>`:""}${p.evidencePhotoUrl?`<br/><a href="${esc(p.evidencePhotoUrl)}" target="_blank" rel="noopener" style="font-size:12px">${p.deliveryMethod==="SIGNATURE_NO_CODE"?"Ver identificación":"Ver foto"}</a>`:""}${p.pickedUpByName?`<br/><span class="muted" style="font-size:12px">${esc(p.pickedUpByName)}</span>`:""}${p.signatureUrl?`<br/><a href="#" style="font-size:12px" onclick='showSignature(${esc(JSON.stringify(p.signatureUrl))},${esc(JSON.stringify(p.pickedUpByName||""))});return false'>Ver firma</a>`:""}`
         : `<span class="muted">Código</span>`}<br/><span class="muted" style="font-size:12px">${p.deliveredAt?fmtDate(p.deliveredAt):""}</span></td>`:""}
-      <td>${badge(p.status)}</td>
+      <td>${badge(p.status)}${p.noticeAt&&pkgStatus!=="ENTREGADO"?`<br/><span class="muted" style="font-size:12px" title="${esc(p.noticeBy||"")}">Avisado ${NOTICE_LABEL[p.noticeVia]||""} · ${fmtDate(p.noticeAt)}</span>`:""}</td>
       <td class="muted">${fmtDate(p.createdAt)}${p.registeredOffline?`<br/><span class="pill-warn" title="El guardia lo registró sin internet; se sincronizó después">Sin conexión</span>`:""}</td>
     </tr>`).join("")}</tbody></table></div></div>`;
 }
@@ -986,21 +988,23 @@ async function renderResidents(){
   if(!S.building){ return emptyState("users","Selecciona un edificio"); }
   $("#content").innerHTML = `
     <div class="page-title">Residentes</div>
-    <div class="page-sub">${S.residents.length} residentes registrados · al crear uno con email se le envía invitación para entrar a la app</div>
+    <div class="page-sub">${S.residents.length} residentes registrados · ${S.residents.filter(r=>r.appStatus!=="PUSH").length} sin notificaciones en la app · al crear uno con email se le envía invitación</div>
     <div class="card">
       <div class="card-head"><h3>Lista de residentes</h3>
         <div style="display:flex;gap:8px">
+          <button class="btn btn-ghost btn-sm" onclick="printNoAppList()">Lista sin app</button>
           <button class="btn btn-ghost btn-sm" onclick="$('#csvInput').click()">${icon('upload',14)} Importar CSV</button>
           <button class="btn btn-sm" onclick="residentForm()">+ Nuevo residente</button>
         </div></div>
       <input type="file" id="csvInput" accept=".csv,text/csv" style="display:none" onchange="onCsvSelected(event)" />
       <div class="card-body">
         ${S.residents.length? `<table>
-          <thead><tr><th>Nombre</th><th>Ubicación</th><th>Contacto</th><th></th></tr></thead>
+          <thead><tr><th>Nombre</th><th>Ubicación</th><th>Contacto</th><th>App</th><th></th></tr></thead>
           <tbody>${S.residents.map(r=>`<tr>
             <td><strong>${esc(r.fullName)}</strong>${(r.householdNames||[]).length?`<br/><span class="muted" style="font-size:12px">Viven con: ${esc(r.householdNames.join(", "))}</span>`:""}</td>
             <td class="muted">${esc(r.towerName||"")} · ${esc(r.unitNumber||"")}</td>
             <td>${esc(r.email||"—")}<br/><span class="muted" style="font-size:12px">${esc(r.phone||"")}</span></td>
+            <td>${appBadge(r.appStatus)}</td>
             <td><div class="row-actions">
               <button class="btn btn-ghost btn-sm" onclick='residentForm(${esc(JSON.stringify(r))})'>Editar</button>
               <button class="btn btn-danger btn-sm" onclick="delResident('${r.id}',${esc(JSON.stringify(r.fullName))})">Eliminar</button>
@@ -1274,6 +1278,7 @@ async function renderAmenities(){
     <div class="card">
       <div class="card-head"><h3>Calendario de reservas</h3>
         <div style="display:flex;gap:6px;align-items:center">
+          <button class="btn btn-sm" onclick="reserveForResident()" title="Para residentes que no usan la app">+ Reservar por residente</button>
           <button class="btn btn-ghost btn-sm" onclick="calMove(-1)">‹</button>
           <strong id="calLabel" style="min-width:140px;text-align:center"></strong>
           <button class="btn btn-ghost btn-sm" onclick="calMove(1)">›</button>
@@ -1369,7 +1374,7 @@ function calDay(ds){
       <div style="display:flex;justify-content:space-between;align-items:center">
         <strong>${esc(r.amenityName)}</strong><span class="code">${esc(r.startTime)}–${esc(r.endTime)}</span>
       </div>
-      <div class="muted" style="font-size:13px;margin-top:4px">${esc(r.residentName)} · ${esc(r.towerName||"")} ${esc(r.unitNumber||"")}</div>
+      <div class="muted" style="font-size:13px;margin-top:4px">${esc(r.residentName)} · ${esc(r.towerName||"")} ${esc(r.unitNumber||"")}${r.createdByStaff?` · <span title="${esc(r.createdByStaff)}">reservada por la administración</span>`:""}</div>
       <button class="btn btn-danger btn-sm" style="margin-top:9px" onclick="adminCancel('${r.id}',${esc(JSON.stringify(r.residentName))})">Cancelar reserva</button>
     </div>`).join("") : '<div class="muted">Sin reservas</div>';
   openModal(`Reservas · ${ds}`, body, `<button class="btn btn-ghost" onclick="closeModal()">Cerrar</button>`);
@@ -1424,14 +1429,15 @@ async function renderAnnouncements(){
   catch(e){ $("#content").innerHTML=`<div class="empty">Error: ${esc(e.message)}</div>`; return; }
   $("#content").innerHTML = `
     <div class="page-title">Avisos</div>
-    <div class="page-sub">${items.length} aviso(s) · se envía push a los residentes al publicar</div>
+    <div class="page-sub">${items.length} aviso(s) · se envía push a los residentes al publicar · ${noAppResidents().length} sin app: usa "Imprimir" para su acuse</div>
     <div class="card"><div class="card-head"><h3>Comunicados</h3>
       <button class="btn btn-sm" onclick="announcementForm()">+ Nuevo aviso</button></div>
       <div class="card-body">${items.length? items.map(a=>`
         <div style="padding:14px 20px;border-bottom:1px solid var(--border)">
           <div style="display:flex;justify-content:space-between;gap:10px">
             <strong>${esc(a.title)}</strong>
-            <button class="btn btn-danger btn-sm" onclick="delAnnouncement('${a.id}',${esc(JSON.stringify(a.title))})">Eliminar</button>
+            <div style="display:flex;gap:6px"><button class="btn btn-ghost btn-sm" onclick='printAnnouncement(${esc(JSON.stringify(a.title))},${esc(JSON.stringify(a.body))})' title="Aviso impreso con acuse para residentes sin app">Imprimir</button>
+            <button class="btn btn-danger btn-sm" onclick="delAnnouncement('${a.id}',${esc(JSON.stringify(a.title))})">Eliminar</button></div>
           </div>
           <div class="muted" style="font-size:12px;margin:4px 0">${fmtDate(a.createdAt)}</div>
           <div>${esc(a.body)}</div>
@@ -1450,6 +1456,87 @@ function announcementForm(){
   };
 }
 async function delAnnouncement(id,title){ if(!confirm(`¿Eliminar el aviso "${title}"?`)) return; try{ await gql(M.deleteAnnouncement,{b:S.building,a:id}); toast("Aviso eliminado"); renderAnnouncements(); }catch(e){ toast(e.message,"err"); } }
+
+/* ---- Residentes sin app: helpers compartidos ---- */
+const NOTICE_LABEL = { INTERFON:"por interfón", PRESENCIAL:"en persona", LLAMADA:"por llamada", NOTA:"con nota" };
+function appBadge(st){
+  if(st==="PUSH") return `<span class="badge b-entregado" title="Recibe notificaciones">App</span>`;
+  if(st==="ACCOUNT") return `<span class="pill-warn" title="Tiene cuenta pero no recibe notificaciones (no instaló la app o las desactivó)">Sin avisos</span>`;
+  return `<span class="badge" style="background:#F1F5F9;color:#475569" title="No tiene cuenta en la app: avisos por interfón o impresos">Sin app</span>`;
+}
+const noAppResidents = ()=> (S.residents||[]).filter(r=>r.appStatus!=="PUSH")
+  .sort((a,b)=>(a.towerName||"").localeCompare(b.towerName||"")||String(a.unitNumber||"").localeCompare(String(b.unitNumber||""),undefined,{numeric:true}));
+
+/** Printable notice + acknowledgment list for residents who don't get push. */
+function printNotice(title, bodyHtml, opts){
+  opts=opts||{};
+  const list=noAppResidents();
+  const b=(S.buildings||[]).find(x=>x.id===S.building);
+  const rows=list.map(r=>`<tr><td>${esc(r.towerName||"")} ${esc(r.unitNumber||"")}</td><td>${esc(r.fullName)}</td><td>${esc(r.phone||"")}</td><td style="width:28%"></td><td style="width:14%"></td></tr>`).join("");
+  const html=`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>${esc(title)}</title>
+  <style>body{font-family:Georgia,serif;max-width:760px;margin:36px auto;padding:0 24px;color:#111;line-height:1.5}
+  h1{font-size:21px;margin:0 0 4px}.sub{color:#555;font-size:13px;margin-bottom:18px}.notice{border:1.5px solid #111;border-radius:8px;padding:16px 18px;margin-bottom:26px}
+  h2{font-size:14px;text-transform:uppercase;letter-spacing:.06em;border-bottom:1px solid #999;padding-bottom:4px}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}th,td{border:1px solid #bbb;padding:7px 8px;text-align:left;height:22px}th{background:#f3f3f3}
+  .cut{page-break-after:always}@media print{.noprint{display:none}}</style></head><body>
+  <div class="noprint" style="text-align:right;margin-bottom:12px"><button onclick="print()">Imprimir</button></div>
+  <h1>${esc(title)}</h1><div class="sub">${esc(b?.name||"")} · ${new Date().toLocaleDateString("es-MX",{dateStyle:"long"})}</div>
+  <div class="notice">${bodyHtml}</div>
+  ${opts.noList?"":`<h2>Acuse de recibo · residentes sin notificaciones en la app (${list.length})</h2>
+  ${list.length?`<table><thead><tr><th>Depto</th><th>Residente</th><th>Teléfono</th><th>Firma de recibido</th><th>Fecha</th></tr></thead><tbody>${rows}</tbody></table>`:"<p>Todos los residentes reciben notificaciones en la app.</p>"}`}
+  </body></html>`;
+  const w=window.open("","_blank"); if(!w){ toast("Permite ventanas emergentes","err"); return; }
+  w.document.open(); w.document.write(html); w.document.close();
+}
+function printNoAppList(){
+  printNotice("Residentes sin notificaciones en la app",
+    `<p>Estos residentes <b>no reciben avisos en el celular</b> (no tienen cuenta o no instalaron la app). Para paquetes, visitas, reservas y asambleas hay que avisarles por interfón, en persona o con aviso impreso.</p>
+     <p style="font-size:13px;color:#555">La caseta los ve en "Por avisar" al registrar paquetes; la administración puede reservar amenidades a su nombre y registrar su voto presencial en asambleas.</p>`);
+}
+function printAnnouncement(title, body){
+  printNotice(`Aviso: ${title}`, `<p style="white-space:pre-wrap;margin:0">${esc(body)}</p>`);
+}
+
+async function reserveForResident(){
+  if(!(S.residents||[]).length){ toast("No hay residentes","err"); return; }
+  const active=(S.amenities||[]).filter(a=>a.status==="ACTIVE");
+  if(!active.length){ toast("No hay amenidades activas","err"); return; }
+  const today=new Date(); const ymd=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,"0")}-${String(today.getDate()).padStart(2,"0")}`;
+  const resOpts=[...S.residents].sort((a,b)=>(a.towerName||"").localeCompare(b.towerName||"")||String(a.unitNumber||"").localeCompare(String(b.unitNumber||""),undefined,{numeric:true}))
+    .map(r=>`<option value="${esc(r.id)}">${esc(r.towerName||"")} ${esc(r.unitNumber||"")} · ${esc(r.fullName)}${r.appStatus==="PUSH"?"":" (sin app)"}</option>`).join("");
+  openModal("Reservar por residente",
+    `<div class="muted" style="font-size:13px;margin-bottom:10px">Para residentes que piden la reserva por teléfono o en la oficina.</div>
+     <div class="field"><label>Residente</label><select id="rv_res">${resOpts}</select></div>
+     <div style="display:flex;gap:10px">
+       <div class="field" style="flex:1"><label>Amenidad</label><select id="rv_am">${active.map(a=>`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")}</select></div>
+       <div class="field" style="flex:1"><label>Fecha</label><input id="rv_date" type="date" min="${ymd}" value="${ymd}"/></div>
+     </div>
+     <div class="field"><label>Horario</label><div id="rv_slots" class="muted">Elige amenidad y fecha…</div></div>
+     <div class="field"><label>Invitados (opcional)</label><input id="rv_guests" type="number" min="0" max="50" placeholder="0"/></div>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="rv_save" disabled>Reservar</button>`);
+  let slot=null;
+  const loadSlots=async()=>{
+    slot=null; $("#rv_save").disabled=true;
+    const a=$("#rv_am").value, d=$("#rv_date").value; if(!a||!d) return;
+    $("#rv_slots").innerHTML=`<span class="muted">Cargando…</span>`;
+    try{
+      const r=(await gql(Q.getAmenityAvailability,{b:S.building,a,d})).getAmenityAvailability||[];
+      $("#rv_slots").innerHTML = r.length? `<div style="display:flex;flex-wrap:wrap;gap:6px">${r.map(x=>`<button type="button" class="btn btn-ghost btn-sm rv-slot" data-t="${esc(x.startTime)}" ${x.available>0?"":"disabled"} title="${x.available} lugar(es)">${esc(x.startTime)}–${esc(x.endTime)}${x.available>0?"":" · lleno"}</button>`).join("")}</div>` : `<span class="muted">Sin horarios ese día.</span>`;
+      document.querySelectorAll(".rv-slot").forEach(btn=>btn.onclick=()=>{
+        document.querySelectorAll(".rv-slot").forEach(x=>{x.classList.remove("btn"); x.classList.add("btn-ghost");});
+        btn.classList.remove("btn-ghost"); btn.classList.add("btn"); slot=btn.dataset.t; $("#rv_save").disabled=false; });
+    }catch(e){ $("#rv_slots").innerHTML=`<span class="muted">${esc(e.message)}</span>`; }
+  };
+  $("#rv_am").onchange=loadSlots; $("#rv_date").onchange=loadSlots; loadSlots();
+  $("#rv_save").onclick=async()=>{
+    if(!slot) return;
+    const g=$("#rv_guests").value;
+    try{
+      await gql(M.createReservation,{i:{buildingId:S.building,amenityId:$("#rv_am").value,residentId:$("#rv_res").value,date:$("#rv_date").value,startTime:slot,...(g!==""?{guests:Number(g)}:{})}});
+      closeModal(); toast("Reserva creada"); renderAmenities();
+    }catch(e){ toast(e.message,"err"); }
+  };
+}
 
 /* ---- ASAMBLEAS / ASSEMBLIES ---- */
 const ASM_STATUS = { DRAFT:["Borrador","#64748b","#f1f5f9"], CONVOCADA:["Convocada","#155EEF","#EEF4FF"], ABIERTA:["Votación abierta","#12A150","#ECFDF3"], CERRADA:["Cerrada","#475569","#E2E8F0"] };
@@ -1564,7 +1651,7 @@ async function openAssembly(id, silent){
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
       <div><div class="page-title">${esc(a.title)}</div>
       <div class="page-sub">${a.type==="EXTRAORDINARIA"?"Extraordinaria":"Ordinaria"} · ${fmtDT(a.scheduledAt)}${a.location?" · "+esc(a.location):""} · ${asmBadge(a.status)}</div></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">${actions}<button class="btn btn-ghost btn-sm" onclick="printActa()">${a.status==="CERRADA"?"Acta":"Vista previa del acta"}</button></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${actions}${a.status!=="CERRADA"?`<button class="btn btn-ghost btn-sm" onclick="printConvocatoria()" title="Convocatoria impresa con acuse para residentes sin app">Convocatoria impresa</button>`:""}<button class="btn btn-ghost btn-sm" onclick="printActa()">${a.status==="CERRADA"?"Acta":"Vista previa del acta"}</button></div>
     </div>
     ${a.description?`<div class="card" style="padding:14px 20px">${esc(a.description)}</div>`:""}
     <div class="card" style="padding:18px 20px">
@@ -1647,6 +1734,14 @@ function owSum(){
   el.innerHTML = `Suma: <strong>${pct(sum)}</strong> · ${filled.length}/${ins.length} unidades` + (filled.length<ins.length?` <span class="pill-warn">incompleto → voto igual</span>`:Math.abs(sum-100)>0.01?` <span class="pill-warn">no suma 100% (se normaliza)</span>`:"");
 }
 
+function printConvocatoria(){
+  const {a}=S.asmCache;
+  printNotice(`Convocatoria · ${a.title}`,
+    `<p>Se convoca a los condóminos a la <b>asamblea ${a.type==="EXTRAORDINARIA"?"extraordinaria":"ordinaria"}</b> que se celebrará el <b>${fmtDT(a.scheduledAt)}</b>${a.location?` en <b>${esc(a.location)}</b>`:""}.</p>
+     ${a.description?`<p>${esc(a.description)}</p>`:""}
+     <p><b>Orden del día:</b></p><ol>${a.agenda.map(i=>`<li>${esc(i.title)}${i.description?` — ${esc(i.description)}`:""}</li>`).join("")}</ol>
+     <p style="font-size:13px">Quórum requerido: ${pct(a.quorumRequired)}. Quien no use la app puede votar <b>en persona</b> o mediante <b>carta poder</b>; la administración registra su voto.</p>`);
+}
 function printActa(){
   const {a,r}=S.asmCache;
   const b=(S.buildings||[]).find(x=>x.id===S.building);
