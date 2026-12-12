@@ -511,7 +511,7 @@ const Q = {
   listBuildings: `query{ listBuildings(limit:100){ items{ id name address createdAt } } }`,
   listTowers: `query($b:ID!){ listTowers(buildingId:$b,limit:200){ items{ id name buildingId } } }`,
   listUnits: `query($b:ID!){ listUnits(buildingId:$b,limit:500){ items{ id number towerId towerName } } }`,
-  listResidents: `query($b:ID!){ listResidents(buildingId:$b,limit:500){ items{ id fullName phone email towerName unitNumber towerId unitId createdAt } } }`,
+  listResidents: `query($b:ID!){ listResidents(buildingId:$b,limit:500){ items{ id fullName phone email towerName unitNumber towerId unitId householdNames createdAt } } }`,
   listGuards: `query($b:ID!){ listGuards(buildingId:$b){ items{ id fullName email phone status createdAt } } }`,
   listPackages: `query($b:ID!,$s:PackageStatus!){ listPackagesByStatus(buildingId:$b,status:$s,limit:200){ items{ id residentName recipientName towerName unitNumber carrier trackingNumber pickupCode status receivedByName createdAt deliveredAt deliveryMethod pickedUpByName signatureUrl } } }`,
   listAmenities: `query($b:ID!){ listAmenities(buildingId:$b){ items{ id name category capacity slotMinutes openTime closeTime days status } } }`,
@@ -560,7 +560,8 @@ const M = {
    HELPERS
    ============================================================ */
 const $ = s=>document.querySelector(s);
-const esc = s=> (s==null?"":String(s)).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+// Escapes for HTML text AND attribute values (both quote styles).
+const esc = s=> (s==null?"":String(s)).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 /* ---- Iconos SVG monocromáticos (estilo Feather, heredan currentColor) ---- */
 const ICONS = {
@@ -951,7 +952,7 @@ async function renderPackages(){
       <td><span class="code">${esc(p.pickupCode)}</span></td>
       <td class="muted">${esc(p.receivedByName||"—")}</td>
       ${pkgStatus==="ENTREGADO"?`<td>${p.deliveryMethod==="SIGNATURE"
-        ? `<strong>Firma</strong>${p.pickedUpByName?`<br/><span class="muted" style="font-size:12px">${esc(p.pickedUpByName)}</span>`:""}${p.signatureUrl?`<br/><a href="#" style="font-size:12px" onclick='showSignature(${JSON.stringify(p.signatureUrl)},${JSON.stringify(p.pickedUpByName||"")});return false'>Ver firma</a>`:""}`
+        ? `<strong>Firma</strong>${p.pickedUpByName?`<br/><span class="muted" style="font-size:12px">${esc(p.pickedUpByName)}</span>`:""}${p.signatureUrl?`<br/><a href="#" style="font-size:12px" onclick='showSignature(${esc(JSON.stringify(p.signatureUrl))},${esc(JSON.stringify(p.pickedUpByName||""))});return false'>Ver firma</a>`:""}`
         : `<span class="muted">Código</span>`}<br/><span class="muted" style="font-size:12px">${p.deliveredAt?fmtDate(p.deliveredAt):""}</span></td>`:""}
       <td>${badge(p.status)}</td>
       <td class="muted">${fmtDate(p.createdAt)}</td>
@@ -982,12 +983,12 @@ async function renderResidents(){
         ${S.residents.length? `<table>
           <thead><tr><th>Nombre</th><th>Ubicación</th><th>Contacto</th><th></th></tr></thead>
           <tbody>${S.residents.map(r=>`<tr>
-            <td><strong>${esc(r.fullName)}</strong></td>
+            <td><strong>${esc(r.fullName)}</strong>${(r.householdNames||[]).length?`<br/><span class="muted" style="font-size:12px">Viven con: ${esc(r.householdNames.join(", "))}</span>`:""}</td>
             <td class="muted">${esc(r.towerName||"")} · ${esc(r.unitNumber||"")}</td>
             <td>${esc(r.email||"—")}<br/><span class="muted" style="font-size:12px">${esc(r.phone||"")}</span></td>
             <td><div class="row-actions">
-              <button class="btn btn-ghost btn-sm" onclick='residentForm(${JSON.stringify(r)})'>Editar</button>
-              <button class="btn btn-danger btn-sm" onclick="delResident('${r.id}','${esc(r.fullName)}')">Eliminar</button>
+              <button class="btn btn-ghost btn-sm" onclick='residentForm(${esc(JSON.stringify(r))})'>Editar</button>
+              <button class="btn btn-danger btn-sm" onclick="delResident('${r.id}',${esc(JSON.stringify(r.fullName))})">Eliminar</button>
             </div></td>
           </tr>`).join("")}</tbody></table>` : emptyHtml("user","Aún no hay residentes")}
       </div>
@@ -1132,7 +1133,7 @@ async function renderGuards(){
             <td>${esc(g.email||"—")}<br/><span class="muted" style="font-size:12px">${esc(g.phone||"")}</span></td>
             <td>${guardStatus(g.status)}</td>
             <td><div class="row-actions">
-              <button class="btn btn-danger btn-sm" onclick="delGuard('${esc(g.id)}','${esc(g.fullName)}')">Eliminar</button>
+              <button class="btn btn-danger btn-sm" onclick="delGuard(${esc(JSON.stringify(g.id))},${esc(JSON.stringify(g.fullName))})">Eliminar</button>
             </div></td>
           </tr>`).join("")}</tbody></table>` : emptyHtml("shield","Aún no hay guardias")}
       </div>
@@ -1196,8 +1197,8 @@ async function renderBuildings(){
             <td class="muted">${esc(b.address)}</td>
             <td class="muted">${fmtDate(b.createdAt)}</td>
             <td><div class="row-actions">
-              <button class="btn btn-ghost btn-sm" onclick='buildingForm(${JSON.stringify(b)})'>Editar</button>
-              <button class="btn btn-danger btn-sm" onclick="delBuilding('${b.id}','${esc(b.name)}')">Eliminar</button>
+              <button class="btn btn-ghost btn-sm" onclick='buildingForm(${esc(JSON.stringify(b))})'>Editar</button>
+              <button class="btn btn-danger btn-sm" onclick="delBuilding('${b.id}',${esc(JSON.stringify(b.name))})">Eliminar</button>
             </div></td>
           </tr>`).join("")}</tbody></table>` : emptyHtml("home","Crea tu primer edificio")}
       </div>
@@ -1277,9 +1278,9 @@ function amenityRow(am){
     <td class="muted">${am.capacity}</td>
     <td>${active?'<span class="badge b-entregado"><span class="dot" style="background:var(--green)"></span>Activa</span>':'<span class="badge b-expirado"><span class="dot" style="background:var(--red)"></span>Fuera de servicio</span>'}</td>
     <td><div class="row-actions">
-      <button class="btn btn-ghost btn-sm" onclick='amenityForm(${JSON.stringify(am)})'>Editar</button>
+      <button class="btn btn-ghost btn-sm" onclick='amenityForm(${esc(JSON.stringify(am))})'>Editar</button>
       <button class="btn btn-ghost btn-sm" onclick="toggleAmenity('${am.id}','${active?'OUT_OF_SERVICE':'ACTIVE'}')">${active?'Fuera de servicio':'Activar'}</button>
-      <button class="btn btn-danger btn-sm" onclick="delAmenity('${am.id}','${esc(am.name)}')">Eliminar</button>
+      <button class="btn btn-danger btn-sm" onclick="delAmenity('${am.id}',${esc(JSON.stringify(am.name))})">Eliminar</button>
     </div></td>
   </tr>`;
 }
@@ -1354,7 +1355,7 @@ function calDay(ds){
         <strong>${esc(r.amenityName)}</strong><span class="code">${esc(r.startTime)}–${esc(r.endTime)}</span>
       </div>
       <div class="muted" style="font-size:13px;margin-top:4px">${esc(r.residentName)} · ${esc(r.towerName||"")} ${esc(r.unitNumber||"")}</div>
-      <button class="btn btn-danger btn-sm" style="margin-top:9px" onclick="adminCancel('${r.id}','${esc(r.residentName)}')">Cancelar reserva</button>
+      <button class="btn btn-danger btn-sm" style="margin-top:9px" onclick="adminCancel('${r.id}',${esc(JSON.stringify(r.residentName))})">Cancelar reserva</button>
     </div>`).join("") : '<div class="muted">Sin reservas</div>';
   openModal(`Reservas · ${ds}`, body, `<button class="btn btn-ghost" onclick="closeModal()">Cerrar</button>`);
 }
@@ -1415,7 +1416,7 @@ async function renderAnnouncements(){
         <div style="padding:14px 20px;border-bottom:1px solid var(--border)">
           <div style="display:flex;justify-content:space-between;gap:10px">
             <strong>${esc(a.title)}</strong>
-            <button class="btn btn-danger btn-sm" onclick="delAnnouncement('${a.id}','${esc(a.title)}')">Eliminar</button>
+            <button class="btn btn-danger btn-sm" onclick="delAnnouncement('${a.id}',${esc(JSON.stringify(a.title))})">Eliminar</button>
           </div>
           <div class="muted" style="font-size:12px;margin:4px 0">${fmtDate(a.createdAt)}</div>
           <div>${esc(a.body)}</div>
@@ -1479,7 +1480,7 @@ async function renderDocuments(){
           <td class="muted">${fmtDate(d.createdAt)}</td>
           <td class="row-actions">
             <button class="btn btn-ghost btn-sm" onclick="openDocument('${d.id}')">Ver</button>
-            <button class="btn btn-danger btn-sm" onclick="delDocument('${d.id}','${esc(d.title)}')">Eliminar</button>
+            <button class="btn btn-danger btn-sm" onclick="delDocument('${d.id}',${esc(JSON.stringify(d.title))})">Eliminar</button>
           </td></tr>`).join("")}</tbody></table>` : emptyHtml("upload","Sin documentos")}</div></div>`;
 }
 function documentForm(){
