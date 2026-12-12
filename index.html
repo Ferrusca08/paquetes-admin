@@ -357,6 +357,7 @@
   .rc-full{grid-column:1/-1}
   .rc-form{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px;padding-top:16px;border-top:1px solid #EEF1F6}
   @media (max-width:768px){ .rc-detail,.rc-form{grid-template-columns:1fr} .rc-grid{grid-template-columns:repeat(2,minmax(0,1fr));padding:12px} }
+.pill-warn{display:inline-block;font-size:11px;font-weight:700;color:#9A5B00;background:#FFF3DF;border-radius:999px;padding:1px 8px;margin-top:3px}
 </style>
 </head>
 <body>
@@ -394,6 +395,7 @@
         <div class="nav-item" data-view="finance"><span class="ico"></span> Finanzas<span class="nav-count" id="rcptCount"></span></div>
         <div class="nav-item" data-view="operations"><span class="ico"></span> Operaciones</div>
         <div class="nav-item" data-view="announcements"><span class="ico"></span> Avisos</div>
+        <div class="nav-item" data-view="assemblies"><span class="ico"></span> Asambleas</div>
         <div class="nav-item" data-view="reports"><span class="ico"></span> Incidencias</div>
         <div class="nav-item" data-view="documents"><span class="ico"></span> Documentos</div>
         <div class="nav-item" data-view="buildings"><span class="ico"></span> Edificios</div>
@@ -508,12 +510,16 @@ async function gql(query, variables={}){
 
 /* ---- Queries ---- */
 const Q = {
+  listAssemblies: `query($b:ID!){ listAssemblies(buildingId:$b){ id title type status scheduledAt location description quorumRequired createdAt convokedAt openedAt closedAt agenda{ id title description majority options{ id label } } } }`,
+  getAssembly: `query($b:ID!,$id:ID!){ getAssembly(buildingId:$b,id:$id){ id title type status scheduledAt location description quorumRequired createdAt convokedAt openedAt closedAt agenda{ id title description majority options{ id label } } } }`,
+  getAssemblyResults: `query($b:ID!,$id:ID!){ getAssemblyResults(buildingId:$b,id:$id){ weighting totalUnits presentUnits presentWeight quorumRequired quorumReached final computedAt items{ itemId title majority castUnits castWeight winnerOptionId winnerLabel decided options{ optionId label votes weight pctOfCast } } attendees{ unitId towerName unitNumber name weight mode at } } }`,
+  listUnitOwnership: `query($b:ID!){ listUnitOwnership(buildingId:$b){ unitId towerName unitNumber ownershipPct residentName } }`,
   listBuildings: `query{ listBuildings(limit:100){ items{ id name address createdAt } } }`,
   listTowers: `query($b:ID!){ listTowers(buildingId:$b,limit:200){ items{ id name buildingId } } }`,
   listUnits: `query($b:ID!){ listUnits(buildingId:$b,limit:500){ items{ id number towerId towerName } } }`,
   listResidents: `query($b:ID!){ listResidents(buildingId:$b,limit:500){ items{ id fullName phone email towerName unitNumber towerId unitId householdNames createdAt } } }`,
   listGuards: `query($b:ID!){ listGuards(buildingId:$b){ items{ id fullName email phone status createdAt } } }`,
-  listPackages: `query($b:ID!,$s:PackageStatus!){ listPackagesByStatus(buildingId:$b,status:$s,limit:200){ items{ id residentName recipientName towerName unitNumber carrier trackingNumber pickupCode status receivedByName createdAt deliveredAt deliveryMethod pickedUpByName signatureUrl } } }`,
+  listPackages: `query($b:ID!,$s:PackageStatus!){ listPackagesByStatus(buildingId:$b,status:$s,limit:200){ items{ id residentName recipientName towerName unitNumber carrier trackingNumber pickupCode status receivedByName createdAt deliveredAt deliveryMethod pickedUpByName signatureUrl registeredOffline } } }`,
   listAmenities: `query($b:ID!){ listAmenities(buildingId:$b){ items{ id name category capacity slotMinutes openTime closeTime days status } } }`,
   listReservations: `query($b:ID!,$f:String!,$t:String!){ listReservations(buildingId:$b,fromDate:$f,toDate:$t){ items{ id amenityName residentName towerName unitNumber date startTime endTime } } }`,
   listActiveVisits: `query($b:ID!){ listActiveVisits(buildingId:$b){ items{ id visitorName towerName unitNumber checkInAt } } }`,
@@ -527,6 +533,13 @@ const Q = {
   listMaintenance: `query($b:ID!){ listMaintenance(buildingId:$b){ items{ id title description area priority status scheduledDate scheduledTime assignedTo cost visibleToResidents completedAt } } }`,
 };
 const M = {
+  createAssembly: `mutation($i:CreateAssemblyInput!){ createAssembly(input:$i){ id } }`,
+  updateAssembly: `mutation($i:UpdateAssemblyInput!){ updateAssembly(input:$i){ id } }`,
+  deleteAssembly: `mutation($b:ID!,$id:ID!){ deleteAssembly(buildingId:$b,id:$id) }`,
+  setAssemblyStatus: `mutation($b:ID!,$id:ID!,$s:AssemblyStatus!){ setAssemblyStatus(buildingId:$b,id:$id,status:$s){ id status } }`,
+  recordVote: `mutation($i:RecordVoteInput!){ recordVote(input:$i){ itemId optionId } }`,
+  markAttendance: `mutation($b:ID!,$a:ID!,$u:ID!,$p:Boolean!){ markAttendance(buildingId:$b,assemblyId:$a,unitId:$u,present:$p) }`,
+  setUnitOwnership: `mutation($b:ID!,$it:[UnitOwnershipInput!]!){ setUnitOwnership(buildingId:$b,items:$it){ unitId } }`,
   createBuilding: `mutation($i:CreateBuildingInput!){ createBuilding(input:$i){ id } }`,
   updateBuilding: `mutation($i:UpdateBuildingInput!){ updateBuilding(input:$i){ id } }`,
   deleteBuilding: `mutation($id:ID!){ deleteBuilding(id:$id) }`,
@@ -565,6 +578,7 @@ const esc = s=> (s==null?"":String(s)).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"
 
 /* ---- Iconos SVG monocromáticos (estilo Feather, heredan currentColor) ---- */
 const ICONS = {
+  ballot:'<rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V4h10v7"/><polyline points="9.5 7.5 11.5 9.5 14.5 6"/>',
   overview:'<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
   package:'<path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
   users:'<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
@@ -582,7 +596,7 @@ const ICONS = {
   clock:'<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
 };
 function icon(name, size){ size=size||18; return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-0.18em">${ICONS[name]||''}</svg>`; }
-const NAV_ICON = { overview:'overview', packages:'package', residents:'users', guards:'shield', amenities:'calendar', visits:'user', finance:'card', operations:'tool', announcements:'inbox', reports:'alert', documents:'upload', buildings:'home' };
+const NAV_ICON = { overview:'overview', packages:'package', residents:'users', guards:'shield', amenities:'calendar', visits:'user', finance:'card', operations:'tool', announcements:'inbox', assemblies:'ballot', reports:'alert', documents:'upload', buildings:'home' };
 document.querySelectorAll('.nav-item').forEach(n=>{ const ic=n.querySelector('.ico'); if(ic) ic.innerHTML=icon(NAV_ICON[n.dataset.view]||'package',18); });
 
 function fmtDate(d){ if(!d) return "—"; const x=new Date(d); return x.toLocaleDateString("es-MX",{day:"2-digit",month:"short",year:"numeric"}); }
@@ -639,6 +653,7 @@ async function render(){
   if(S.view==="finance") return renderFinance();
   if(S.view==="operations") return renderOperations();
   if(S.view==="announcements") return renderAnnouncements();
+  if(S.view==="assemblies") return renderAssemblies();
   if(S.view==="reports") return renderReports();
   if(S.view==="documents") return renderDocuments();
   if(S.view==="buildings") return renderBuildings();
@@ -951,11 +966,11 @@ async function renderPackages(){
       <td>${esc(p.carrier||"—")}<br/><span class="muted" style="font-size:12px">${esc(p.trackingNumber||"")}</span></td>
       <td><span class="code">${esc(p.pickupCode)}</span></td>
       <td class="muted">${esc(p.receivedByName||"—")}</td>
-      ${pkgStatus==="ENTREGADO"?`<td>${p.deliveryMethod==="SIGNATURE"
-        ? `<strong>Firma</strong>${p.pickedUpByName?`<br/><span class="muted" style="font-size:12px">${esc(p.pickedUpByName)}</span>`:""}${p.signatureUrl?`<br/><a href="#" style="font-size:12px" onclick='showSignature(${esc(JSON.stringify(p.signatureUrl))},${esc(JSON.stringify(p.pickedUpByName||""))});return false'>Ver firma</a>`:""}`
+      ${pkgStatus==="ENTREGADO"?`<td>${p.deliveryMethod==="SIGNATURE"||p.deliveryMethod==="OFFLINE_SIGNATURE"
+        ? `<strong>Firma</strong>${p.deliveryMethod==="OFFLINE_SIGNATURE"?` <span class="pill-warn" title="Entregado sin internet: no se pudo verificar el código ni la cuenta del residente">Sin conexión</span>`:""}${p.pickedUpByName?`<br/><span class="muted" style="font-size:12px">${esc(p.pickedUpByName)}</span>`:""}${p.signatureUrl?`<br/><a href="#" style="font-size:12px" onclick='showSignature(${esc(JSON.stringify(p.signatureUrl))},${esc(JSON.stringify(p.pickedUpByName||""))});return false'>Ver firma</a>`:""}`
         : `<span class="muted">Código</span>`}<br/><span class="muted" style="font-size:12px">${p.deliveredAt?fmtDate(p.deliveredAt):""}</span></td>`:""}
       <td>${badge(p.status)}</td>
-      <td class="muted">${fmtDate(p.createdAt)}</td>
+      <td class="muted">${fmtDate(p.createdAt)}${p.registeredOffline?`<br/><span class="pill-warn" title="El guardia lo registró sin internet; se sincronizó después">Sin conexión</span>`:""}</td>
     </tr>`).join("")}</tbody></table></div></div>`;
 }
 
@@ -1435,6 +1450,239 @@ function announcementForm(){
   };
 }
 async function delAnnouncement(id,title){ if(!confirm(`¿Eliminar el aviso "${title}"?`)) return; try{ await gql(M.deleteAnnouncement,{b:S.building,a:id}); toast("Aviso eliminado"); renderAnnouncements(); }catch(e){ toast(e.message,"err"); } }
+
+/* ---- ASAMBLEAS / ASSEMBLIES ---- */
+const ASM_STATUS = { DRAFT:["Borrador","#64748b","#f1f5f9"], CONVOCADA:["Convocada","#155EEF","#EEF4FF"], ABIERTA:["Votación abierta","#12A150","#ECFDF3"], CERRADA:["Cerrada","#475569","#E2E8F0"] };
+function asmBadge(st){ const [l,c,bg]=ASM_STATUS[st]||[st,"#64748b","#f1f5f9"]; return `<span class="badge" style="background:${bg};color:${c}"><span class="dot" style="background:${c}"></span>${l}</span>`; }
+const fmtDT = d=> d? new Date(d).toLocaleString("es-MX",{dateStyle:"medium",timeStyle:"short"}) : "—";
+const pct = n=> (Math.round(n*100)/100).toLocaleString("es-MX",{maximumFractionDigits:2})+"%";
+const MAJ_LABEL = { SIMPLE:"Mayoría simple", CALIFICADA:"Mayoría calificada (75% del total)" };
+let asmTimer=null;
+
+async function renderAssemblies(){
+  clearInterval(asmTimer); S.asmId=null;
+  if(!S.building){ return emptyState("ballot","Selecciona un edificio"); }
+  setLoading();
+  let items=[];
+  try{ items=(await gql(Q.listAssemblies,{b:S.building})).listAssemblies||[]; }
+  catch(e){ $("#content").innerHTML=`<div class="empty">Error: ${esc(e.message)}</div>`; return; }
+  $("#content").innerHTML = `
+    <div class="page-title">Asambleas</div>
+    <div class="page-sub">Convocatoria, quórum por indiviso, votación desde la app y acta automática</div>
+    <div class="card"><div class="card-head"><h3>Asambleas</h3>
+      <div style="display:flex;gap:8px"><button class="btn btn-ghost btn-sm" onclick="ownershipEditor()">Indivisos</button>
+      <button class="btn btn-sm" onclick="assemblyForm()">+ Nueva asamblea</button></div></div>
+      <div class="card-body">${items.length? `<table>
+        <thead><tr><th>Asamblea</th><th>Tipo</th><th>Fecha</th><th>Puntos</th><th>Quórum</th><th>Estado</th><th></th></tr></thead>
+        <tbody>${items.map(a=>`<tr style="cursor:pointer" onclick="openAssembly('${esc(a.id)}')">
+          <td><strong>${esc(a.title)}</strong>${a.location?`<div class="muted" style="font-size:12px">${esc(a.location)}</div>`:""}</td>
+          <td>${a.type==="EXTRAORDINARIA"?"Extraordinaria":"Ordinaria"}</td>
+          <td class="muted">${fmtDT(a.scheduledAt)}</td>
+          <td>${a.agenda.length}</td>
+          <td>${pct(a.quorumRequired)}</td>
+          <td>${asmBadge(a.status)}</td>
+          <td class="row-actions"><button class="btn btn-ghost btn-sm">Abrir</button></td>
+        </tr>`).join("")}</tbody></table>` : emptyHtml("ballot","Sin asambleas todavía")}</div></div>`;
+}
+
+function agendaRow(it){
+  it=it||{title:"",majority:"SIMPLE",options:[]};
+  const opts=(it.options||[]).map(o=>o.label||o).join(", ");
+  return `<div class="asm-item" style="border:1.5px solid var(--border);border-radius:12px;padding:12px;margin-bottom:10px">
+    <input type="hidden" class="ai_id" value="${esc(it.id||"")}"/>
+    <div style="display:flex;gap:8px;align-items:center">
+      <input class="ai_title" placeholder="Punto del orden del día (ej. Aprobación del presupuesto)" value="${esc(it.title||"")}" style="flex:1"/>
+      <button class="btn btn-ghost btn-sm" type="button" onclick="this.closest('.asm-item').remove()">Quitar</button>
+    </div>
+    <div style="display:flex;gap:8px;margin-top:8px">
+      <select class="ai_maj" style="width:230px"><option value="SIMPLE" ${it.majority!=="CALIFICADA"?"selected":""}>Mayoría simple</option><option value="CALIFICADA" ${it.majority==="CALIFICADA"?"selected":""}>Calificada (75% del total)</option></select>
+      <input class="ai_opts" placeholder="Opciones separadas por coma (vacío = A favor, En contra, Abstención)" value="${esc(opts)}" style="flex:1"/>
+    </div></div>`;
+}
+
+async function assemblyForm(id){
+  let a=null;
+  if(id){ try{ a=(await gql(Q.getAssembly,{b:S.building,id})).getAssembly; }catch(e){ toast(e.message,"err"); return; } }
+  const local = d=>{ const x=new Date(d); x.setMinutes(x.getMinutes()-x.getTimezoneOffset()); return x.toISOString().slice(0,16); };
+  openModal(a?"Editar asamblea":"Nueva asamblea",
+    `<div class="field"><label>Título</label><input id="as_title" value="${esc(a?.title||"")}" placeholder="Ej. Asamblea ordinaria anual 2027"/></div>
+     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">
+       <div class="field"><label>Tipo</label><select id="as_type"><option value="ORDINARIA">Ordinaria</option><option value="EXTRAORDINARIA" ${a?.type==="EXTRAORDINARIA"?"selected":""}>Extraordinaria</option></select></div>
+       <div class="field"><label>Fecha y hora</label><input id="as_date" type="datetime-local" value="${a?local(a.scheduledAt):""}"/></div>
+       <div class="field"><label>Quórum requerido (%)</label><input id="as_q" type="number" min="0" max="100" step="0.01" value="${a?a.quorumRequired:""}" placeholder="50 ordinaria · 75 extraordinaria"/></div>
+     </div>
+     <div class="field"><label>Lugar</label><input id="as_loc" value="${esc(a?.location||"")}" placeholder="Salón de usos múltiples / Zoom"/></div>
+     <div class="field"><label>Descripción (opcional)</label><textarea id="as_desc" rows="2" style="width:100%;padding:12px 14px;border:1.5px solid var(--border);border-radius:10px;font-family:inherit">${esc(a?.description||"")}</textarea></div>
+     <label style="font-weight:600;font-size:13px">Orden del día</label>
+     <div id="as_agenda" style="margin-top:8px">${(a?a.agenda:[null]).map(agendaRow).join("")}</div>
+     <button class="btn btn-ghost btn-sm" type="button" onclick="document.getElementById('as_agenda').insertAdjacentHTML('beforeend',agendaRow())">+ Agregar punto</button>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="as_save">${a?"Guardar":"Crear borrador"}</button>`);
+  $(".modal").classList.add("modal-wide");
+  $("#as_save").onclick=async()=>{
+    const agenda=[...document.querySelectorAll("#as_agenda .asm-item")].map(el=>({
+      ...(el.querySelector(".ai_id").value?{id:el.querySelector(".ai_id").value}:{}),
+      title:el.querySelector(".ai_title").value.trim(),
+      majority:el.querySelector(".ai_maj").value,
+      options:el.querySelector(".ai_opts").value.split(",").map(x=>x.trim()).filter(Boolean),
+    })).filter(x=>x.title).map(x=>x.options.length?x:{...x,options:undefined});
+    const date=$("#as_date").value, title=$("#as_title").value.trim(), q=$("#as_q").value;
+    if(!title||!date||!agenda.length){ toast("Título, fecha y al menos un punto son requeridos","err"); return; }
+    const i={buildingId:S.building,title,type:$("#as_type").value,scheduledAt:new Date(date).toISOString(),
+      location:$("#as_loc").value.trim()||null,description:$("#as_desc").value.trim()||null,agenda,
+      ...(q!==""?{quorumRequired:Number(q)}:{})};
+    try{
+      if(a){ await gql(M.updateAssembly,{i:{...i,id:a.id}}); closeModal(); toast("Asamblea actualizada"); openAssembly(a.id); }
+      else { const r=await gql(M.createAssembly,{i}); closeModal(); toast("Borrador creado"); openAssembly(r.createAssembly.id); }
+    }catch(e){ toast(e.message,"err"); }
+  };
+}
+
+async function openAssembly(id, silent){
+  clearInterval(asmTimer); S.asmId=id;
+  if(!silent) setLoading();
+  let a, r, units=[];
+  try{
+    [a, r, units] = await Promise.all([
+      gql(Q.getAssembly,{b:S.building,id}).then(d=>d.getAssembly),
+      gql(Q.getAssemblyResults,{b:S.building,id}).then(d=>d.getAssemblyResults),
+      gql(Q.listUnitOwnership,{b:S.building}).then(d=>d.listUnitOwnership),
+    ]);
+  }catch(e){ $("#content").innerHTML=`<div class="empty">Error: ${esc(e.message)}</div>`; return; }
+  if(S.view!=="assemblies"||S.asmId!==id) return;
+  S.asmCache={a,r,units};
+  const actions={
+    DRAFT:`<button class="btn btn-ghost btn-sm" onclick="assemblyForm('${esc(a.id)}')">Editar</button><button class="btn btn-danger btn-sm" onclick="delAssembly('${esc(a.id)}')">Eliminar</button><button class="btn btn-sm" onclick="asmStatus('CONVOCADA')">Convocar y notificar</button>`,
+    CONVOCADA:`<button class="btn btn-ghost btn-sm" onclick="asmStatus('DRAFT')">Regresar a borrador</button><button class="btn btn-ghost btn-sm" onclick="assemblyForm('${esc(a.id)}')">Editar</button><button class="btn btn-sm" onclick="asmStatus('ABIERTA')">Abrir votación</button>`,
+    ABIERTA:`<button class="btn btn-ghost btn-sm" onclick="presencialForm()">Registrar voto presencial</button><button class="btn btn-sm" onclick="asmStatus('CERRADA')">Cerrar votación</button>`,
+    CERRADA:``,
+  }[a.status];
+  const qPct=Math.min(100,r.presentWeight), qOk=r.quorumReached;
+  const present=new Set(r.attendees.map(x=>x.unitId));
+  const bar=(w,color)=>`<div style="height:8px;background:#EEF0F4;border-radius:99px;overflow:hidden"><div style="height:100%;width:${Math.min(100,w)}%;background:${color};border-radius:99px"></div></div>`;
+  $("#content").innerHTML = `
+    <div style="margin-bottom:10px"><a href="#" onclick="renderAssemblies();return false" class="muted">← Asambleas</a></div>
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+      <div><div class="page-title">${esc(a.title)}</div>
+      <div class="page-sub">${a.type==="EXTRAORDINARIA"?"Extraordinaria":"Ordinaria"} · ${fmtDT(a.scheduledAt)}${a.location?" · "+esc(a.location):""} · ${asmBadge(a.status)}</div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${actions}<button class="btn btn-ghost btn-sm" onclick="printActa()">${a.status==="CERRADA"?"Acta":"Vista previa del acta"}</button></div>
+    </div>
+    ${a.description?`<div class="card" style="padding:14px 20px">${esc(a.description)}</div>`:""}
+    <div class="card" style="padding:18px 20px">
+      <div style="display:flex;justify-content:space-between;margin-bottom:8px"><strong>Quórum</strong>
+        <span>${pct(r.presentWeight)} presente de ${pct(r.quorumRequired)} requerido · ${r.presentUnits}/${r.totalUnits} unidades
+        ${qOk?`<span class="badge b-entregado" style="margin-left:6px">Alcanzado</span>`:`<span class="pill-warn" style="margin-left:6px">Sin quórum</span>`}</span></div>
+      ${bar(qPct, qOk?"var(--green)":"var(--amber)")}
+      <div class="muted" style="font-size:12px;margin-top:8px">${r.weighting==="INDIVISO"?"Ponderado por indiviso de cada unidad.":"Una unidad = un voto (captura los indivisos para ponderar por porcentaje)."}${r.final?" · Resultados finales congelados al cierre.":(a.status==="ABIERTA"?" · Se actualiza cada 10 s.":"")}</div>
+    </div>
+    ${r.items.map((it,ix)=>`<div class="card"><div class="card-head"><h3>${ix+1}. ${esc(it.title)}</h3>
+        <span class="muted" style="font-size:12px">${MAJ_LABEL[it.majority]}</span></div>
+      <div style="padding:6px 20px 16px">
+        ${it.options.map(o=>`<div style="margin:10px 0">
+          <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px"><span>${esc(o.label)}${o.optionId===it.winnerOptionId?" ✓":""}</span>
+          <span class="muted">${o.votes} voto(s) · ${pct(o.weight)} del total${o.pctOfCast?` · ${pct(o.pctOfCast)} de lo emitido`:""}</span></div>
+          ${bar(o.weight, o.optionId===it.winnerOptionId?(it.decided?"var(--green)":"var(--amber)"):"#94A3B8")}</div>`).join("")}
+        <div style="font-size:13px;margin-top:10px">${it.castUnits} unidad(es) votaron ·
+          ${it.decided?`<strong style="color:var(--green)">Aprobado: ${esc(it.winnerLabel)}</strong>`:it.winnerLabel?`<span class="pill-warn">“${esc(it.winnerLabel)}” va arriba pero no alcanza la mayoría</span>`:`<span class="muted">Sin decisión (empate o sin votos)</span>`}</div>
+      </div></div>`).join("")}
+    <div class="card"><div class="card-head"><h3>Asistencia</h3><span class="muted" style="font-size:12px">${a.status==="ABIERTA"?"Marca a quienes asistieron en persona":""}</span></div>
+      <div class="card-body"><table><thead><tr><th>Unidad</th><th>Residente</th><th>Indiviso</th><th>Asistencia</th><th></th></tr></thead><tbody>
+      ${units.map(u=>{ const at=r.attendees.find(x=>x.unitId===u.unitId); return `<tr>
+        <td><strong>${esc(u.towerName||"")} ${esc(u.unitNumber)}</strong></td>
+        <td class="muted">${esc(at?.name||u.residentName||"—")}</td>
+        <td>${u.ownershipPct!=null?pct(u.ownershipPct):"—"}</td>
+        <td>${at?`<span class="badge b-entregado">${at.mode==="APP"?"App":"Presencial"}</span>`:`<span class="muted">—</span>`}</td>
+        <td class="row-actions">${a.status==="ABIERTA"?`<button class="btn btn-ghost btn-sm" onclick="asmAttend('${esc(u.unitId)}',${present.has(u.unitId)?"false":"true"})">${present.has(u.unitId)?"Quitar":"Presente"}</button>`:""}</td>
+      </tr>`; }).join("")}</tbody></table></div></div>`;
+  if(a.status==="ABIERTA") asmTimer=setInterval(()=>{ if(S.view==="assemblies"&&S.asmId===id&&!$("#modalBg").classList.contains("show")) openAssembly(id,true); else if(S.view!=="assemblies") clearInterval(asmTimer); },10000);
+}
+
+async function asmStatus(st){
+  const {a}=S.asmCache;
+  const msg={CONVOCADA:"Se notificará a todos los residentes con la convocatoria. ¿Continuar?",ABIERTA:"Los residentes podrán votar desde la app. ¿Abrir la votación?",CERRADA:"Se cerrará la votación y los resultados quedarán congelados para el acta. ¿Cerrar?",DRAFT:"¿Regresar a borrador? Los residentes dejarán de verla."}[st];
+  if(!confirm(msg)) return;
+  try{ await gql(M.setAssemblyStatus,{b:S.building,id:a.id,s:st}); toast("Estado actualizado"); openAssembly(a.id); }catch(e){ toast(e.message,"err"); }
+}
+async function delAssembly(id){ if(!confirm("¿Eliminar este borrador?")) return; try{ await gql(M.deleteAssembly,{b:S.building,id}); toast("Eliminada"); renderAssemblies(); }catch(e){ toast(e.message,"err"); } }
+async function asmAttend(unitId,present){ try{ await gql(M.markAttendance,{b:S.building,a:S.asmId,u:unitId,p:present}); openAssembly(S.asmId,true); }catch(e){ toast(e.message,"err"); } }
+
+function presencialForm(){
+  const {a,units}=S.asmCache;
+  openModal("Registrar voto presencial",
+    `<div class="field"><label>Unidad</label><select id="pv_unit">${units.map(u=>`<option value="${esc(u.unitId)}">${esc(u.towerName||"")} ${esc(u.unitNumber)}${u.residentName?" · "+esc(u.residentName):""}</option>`).join("")}</select></div>
+     <div class="field"><label>Nombre de quien vota (propietario o apoderado)</label><input id="pv_name" placeholder="Ej. Carmen Ruiz (carta poder)"/></div>
+     ${a.agenda.map((it,ix)=>`<div class="field"><label>${ix+1}. ${esc(it.title)}</label><select class="pv_opt" data-item="${esc(it.id)}"><option value="">— no votar este punto —</option>${it.options.map(o=>`<option value="${esc(o.id)}">${esc(o.label)}</option>`).join("")}</select></div>`).join("")}`,
+    `<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="pv_save">Registrar</button>`);
+  $("#pv_save").onclick=async()=>{
+    const unitId=$("#pv_unit").value, voterName=$("#pv_name").value.trim();
+    const votes=[...document.querySelectorAll(".pv_opt")].filter(s=>s.value).map(s=>({itemId:s.dataset.item,optionId:s.value}));
+    if(!votes.length){ toast("Elige al menos una opción","err"); return; }
+    try{ for(const v of votes) await gql(M.recordVote,{i:{buildingId:S.building,assemblyId:a.id,unitId,voterName:voterName||null,...v}});
+      closeModal(); toast("Voto registrado"); openAssembly(a.id,true); }catch(e){ toast(e.message,"err"); }
+  };
+}
+
+async function ownershipEditor(){
+  let units=[];
+  try{ units=(await gql(Q.listUnitOwnership,{b:S.building})).listUnitOwnership; }catch(e){ toast(e.message,"err"); return; }
+  openModal("Indivisos por unidad",
+    `<div class="muted" style="font-size:13px;margin-bottom:10px">Porcentaje de propiedad de cada unidad según la escritura constitutiva. Si alguna unidad queda vacía, las votaciones cuentan una unidad = un voto.</div>
+     <div style="max-height:420px;overflow:auto"><table><thead><tr><th>Unidad</th><th>Residente</th><th style="width:130px">Indiviso %</th></tr></thead><tbody>
+     ${units.map(u=>`<tr><td><strong>${esc(u.towerName||"")} ${esc(u.unitNumber)}</strong></td><td class="muted">${esc(u.residentName||"—")}</td>
+       <td><input class="ow_in" data-unit="${esc(u.unitId)}" type="number" min="0" max="100" step="0.0001" value="${u.ownershipPct??""}" style="width:110px" oninput="owSum()"/></td></tr>`).join("")}
+     </tbody></table></div>
+     <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center"><span id="ow_sum"></span>
+     <button class="btn btn-ghost btn-sm" type="button" onclick="document.querySelectorAll('.ow_in').forEach(i=>i.value=(100/${units.length||1}).toFixed(4));owSum()">Repartir igual</button></div>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="ow_save">Guardar</button>`);
+  $(".modal").classList.add("modal-wide");
+  owSum();
+  $("#ow_save").onclick=async()=>{
+    const items=[...document.querySelectorAll(".ow_in")].map(i=>({unitId:i.dataset.unit,ownershipPct:i.value===""?null:Number(i.value)}));
+    try{ await gql(M.setUnitOwnership,{b:S.building,it:items}); closeModal(); toast("Indivisos guardados"); if(S.asmId) openAssembly(S.asmId); }catch(e){ toast(e.message,"err"); }
+  };
+}
+function owSum(){
+  const ins=[...document.querySelectorAll(".ow_in")]; const filled=ins.filter(i=>i.value!=="");
+  const sum=filled.reduce((s,i)=>s+Number(i.value||0),0);
+  const el=$("#ow_sum"); if(!el) return;
+  el.innerHTML = `Suma: <strong>${pct(sum)}</strong> · ${filled.length}/${ins.length} unidades` + (filled.length<ins.length?` <span class="pill-warn">incompleto → voto igual</span>`:Math.abs(sum-100)>0.01?` <span class="pill-warn">no suma 100% (se normaliza)</span>`:"");
+}
+
+function printActa(){
+  const {a,r}=S.asmCache;
+  const b=(S.buildings||[]).find(x=>x.id===S.building);
+  const draft=a.status!=="CERRADA";
+  const items=r.items.map((it,ix)=>`
+    <h3>${ix+1}. ${esc(it.title)}</h3>
+    ${(a.agenda.find(x=>x.id===it.itemId)||{}).description?`<p>${esc(a.agenda.find(x=>x.id===it.itemId).description)}</p>`:""}
+    <table><thead><tr><th>Opción</th><th>Votos</th><th>% del total</th><th>% de lo emitido</th></tr></thead><tbody>
+    ${it.options.map(o=>`<tr><td>${esc(o.label)}</td><td>${o.votes}</td><td>${pct(o.weight)}</td><td>${o.pctOfCast?pct(o.pctOfCast):"—"}</td></tr>`).join("")}</tbody></table>
+    <p><b>Resolución:</b> ${it.decided?`Se aprueba “${esc(it.winnerLabel)}” por ${MAJ_LABEL[it.majority].toLowerCase()}.`:`No se alcanzó la ${MAJ_LABEL[it.majority].toLowerCase()} requerida${it.winnerLabel?` (opción con más votos: “${esc(it.winnerLabel)}”)`:""}.`}</p>`).join("");
+  const att=r.attendees.length? `<table><thead><tr><th>Unidad</th><th>Nombre</th><th>Indiviso</th><th>Modalidad</th></tr></thead><tbody>${r.attendees.map(x=>`<tr><td>${esc(x.towerName||"")} ${esc(x.unitNumber||"")}</td><td>${esc(x.name||"")}</td><td>${pct(x.weight)}</td><td>${x.mode==="APP"?"Digital (app)":"Presencial"}</td></tr>`).join("")}</tbody></table>` : "<p>Sin asistentes registrados.</p>";
+  const html=`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Acta · ${esc(a.title)}</title>
+  <style>body{font-family:Georgia,serif;max-width:760px;margin:40px auto;padding:0 24px;color:#111;line-height:1.55}
+  h1{font-size:22px;text-align:center;margin-bottom:4px}h2{font-size:15px;text-transform:uppercase;letter-spacing:.06em;border-bottom:1px solid #999;padding-bottom:4px;margin-top:28px}
+  h3{font-size:15px;margin:18px 0 6px}table{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0}th,td{border:1px solid #bbb;padding:5px 8px;text-align:left}th{background:#f3f3f3}
+  .c{text-align:center}.draft{color:#b45309;text-align:center;font-weight:bold;border:2px dashed #b45309;padding:6px;margin-bottom:16px}
+  .sign{display:flex;justify-content:space-between;margin-top:70px;gap:40px}.sign div{flex:1;border-top:1px solid #111;text-align:center;padding-top:6px;font-size:13px}
+  @media print{.noprint{display:none}body{margin:0 auto}}</style></head><body>
+  <div class="noprint" style="text-align:right;margin-bottom:12px"><button onclick="print()">Imprimir / Guardar PDF</button></div>
+  ${draft?`<div class="draft">BORRADOR — la votación no ha cerrado; los resultados pueden cambiar</div>`:""}
+  <h1>ACTA DE ASAMBLEA ${a.type==="EXTRAORDINARIA"?"EXTRAORDINARIA":"ORDINARIA"} DE CONDÓMINOS</h1>
+  <p class="c">${esc(b?.name||"")}${b?.address?"<br>"+esc(b.address):""}</p>
+  <h2>Datos generales</h2>
+  <p><b>Asamblea:</b> ${esc(a.title)}<br><b>Fecha programada:</b> ${fmtDT(a.scheduledAt)}<br>${a.location?`<b>Lugar:</b> ${esc(a.location)}<br>`:""}
+  <b>Convocatoria emitida:</b> ${fmtDT(a.convokedAt)}<br><b>Apertura de votación:</b> ${fmtDT(a.openedAt)}<br><b>Cierre de votación:</b> ${fmtDT(a.closedAt)}</p>
+  ${a.description?`<p>${esc(a.description)}</p>`:""}
+  <h2>Quórum</h2>
+  <p>Se registró la asistencia de <b>${r.presentUnits}</b> de <b>${r.totalUnits}</b> unidades, que representan el <b>${pct(r.presentWeight)}</b> ${r.weighting==="INDIVISO"?"de los indivisos del condominio":"de las unidades (una unidad, un voto)"}. El quórum requerido es de ${pct(r.quorumRequired)}, por lo que ${r.quorumReached?"<b>se declara legalmente instalada</b> la asamblea":"<b>no se alcanzó el quórum</b> requerido"}.</p>
+  <h2>Orden del día y resoluciones</h2>${items}
+  <h2>Lista de asistencia</h2>${att}
+  <p style="font-size:12px;color:#555;margin-top:20px">Votación realizada mediante la plataforma UrbantIA. Cada unidad emitió un voto por punto; los votos digitales se registraron con la cuenta del residente y los presenciales fueron capturados por la administración. Resultados ${r.final?"congelados al cierre":"calculados"} el ${fmtDT(r.computedAt)}.</p>
+  <div class="sign"><div>Presidente de la asamblea</div><div>Secretario</div><div>Escrutador</div></div>
+  </body></html>`;
+  const w=window.open("","_blank"); if(!w){ toast("Permite ventanas emergentes para ver el acta","err"); return; }
+  w.document.open(); w.document.write(html); w.document.close();
+}
 
 /* ---- INCIDENCIAS / REPORTS ---- */
 async function renderReports(){
