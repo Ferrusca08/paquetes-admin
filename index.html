@@ -524,6 +524,7 @@ const Q = {
   listReservations: `query($b:ID!,$f:String!,$t:String!){ listReservations(buildingId:$b,fromDate:$f,toDate:$t){ items{ id amenityName residentName towerName unitNumber date startTime endTime createdByStaff } } }`,
   getAmenityAvailability: `query($b:ID!,$a:ID!,$d:String!){ getAmenityAvailability(buildingId:$b,amenityId:$a,date:$d){ startTime endTime available } }`,
   listActiveVisits: `query($b:ID!){ listActiveVisits(buildingId:$b){ items{ id visitorName towerName unitNumber checkInAt checkedInByName } } }`,
+  listGroupPasses: `query($b:ID!){ listGroupPasses(buildingId:$b){ id visitorName residentName towerName unitNumber validFrom validUntil maxUses uses lastUsedAt state } }`,
   listAnnouncements: `query($b:ID!){ listAnnouncements(buildingId:$b){ items{ id title body createdAt } } }`,
   listReports: `query($b:ID!){ listReports(buildingId:$b){ items{ id residentName towerName unitNumber category description status createdAt resolvedAt } } }`,
   listDocuments: `query($b:ID!){ listDocuments(buildingId:$b){ items{ id title createdAt } } }`,
@@ -1389,9 +1390,38 @@ function fmtTime(d){ if(!d) return "—"; return new Date(d).toLocaleTimeString(
 async function renderVisits(){
   if(!S.building){ return emptyState("user","Selecciona un edificio para ver visitas"); }
   setLoading();
-  let items=[];
-  try{ const d=await gql(Q.listActiveVisits,{b:S.building}); items=d.listActiveVisits.items||[]; }
+  let items=[], events=[];
+  try{
+    const [d,g]=await Promise.all([
+      gql(Q.listActiveVisits,{b:S.building}),
+      gql(Q.listGroupPasses,{b:S.building}).catch(()=>({listGroupPasses:[]})),
+    ]);
+    items=d.listActiveVisits.items||[]; events=g.listGroupPasses||[];
+  }
   catch(e){ $("#content").innerHTML=`<div class="empty">Error: ${esc(e.message)}</div>`; return; }
+
+  // Group (event) passes: one QR for everyone, head count per event.
+  const EV_STATE={VALID:["En curso","b-entregado"],NOT_YET:["Programado","b-notificado"],USED_UP:["Cupo lleno","b-expirado"],EXPIRED:["Terminado","b-expirado"],REVOKED:["Cancelado","b-devuelto"]};
+  const fmtD=s=>{ const [y,m,d]=s.split("-").map(Number); return new Date(y,m-1,d).toLocaleDateString("es-MX",{day:"numeric",month:"short"}); };
+  const eventsCard = events.length ? `
+    <div class="card">
+      <div class="card-head"><h3>Pases grupales · eventos (${events.length})</h3></div>
+      <div class="card-body"><table>
+        <thead><tr><th>Evento</th><th>Departamento</th><th>Fecha</th><th>Personas que han entrado</th><th>Estado</th></tr></thead>
+        <tbody>${events.map(e=>{
+          const st=EV_STATE[e.state]||[e.state,""];
+          const pct=e.maxUses?Math.min(100,Math.round(e.uses/e.maxUses*100)):null;
+          return `<tr>
+            <td><strong>${esc(e.visitorName)}</strong><br/><span class="muted" style="font-size:12px">${esc(e.residentName||"")}</span></td>
+            <td class="muted">${esc([e.towerName,e.unitNumber].filter(Boolean).join(" · ")||"—")}</td>
+            <td class="muted">${e.validFrom===e.validUntil?fmtD(e.validFrom):`${fmtD(e.validFrom)} – ${fmtD(e.validUntil)}`}</td>
+            <td><strong style="font-size:18px">${e.uses}</strong>${e.maxUses?` <span class="muted">/ ${e.maxUses}</span>
+              <div style="height:6px;border-radius:3px;background:#EEF0F3;margin-top:6px;overflow:hidden;max-width:160px"><div style="height:6px;width:${pct}%;background:#16A34A"></div></div>`:` <span class="muted">sin límite</span>`}
+              ${e.lastUsedAt?`<div class="muted" style="font-size:12px;margin-top:4px">Última entrada: ${fmtTime(e.lastUsedAt)}</div>`:""}</td>
+            <td><span class="badge ${st[1]}">${esc(st[0])}</span></td>
+          </tr>`; }).join("")}</tbody>
+      </table></div>
+    </div>` : "";
 
   // Group by tower name
   const groups={};
@@ -1402,7 +1432,7 @@ async function renderVisits(){
     <div class="page-title">Visitas activas</div>
     <div class="page-sub">${items.length} visitante${items.length===1?"":"s"} dentro del edificio · agrupados por torre</div>`;
 
-  if(!items.length){ $("#content").innerHTML = head + `<div class="card"><div class="card-body">${emptyHtml("user","Sin visitantes activos")}</div></div>`; return; }
+  if(!items.length){ $("#content").innerHTML = head + eventsCard + `<div class="card"><div class="card-body">${emptyHtml("user","Sin visitantes activos")}</div></div>`; return; }
 
   const body = towerNames.map(t=>`
     <div class="card">
@@ -1417,7 +1447,7 @@ async function renderVisits(){
       </table></div>
     </div>`).join("");
 
-  $("#content").innerHTML = head + body;
+  $("#content").innerHTML = head + eventsCard + body;
 }
 
 /* ---- AVISOS / ANNOUNCEMENTS ---- */

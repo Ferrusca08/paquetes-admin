@@ -74,7 +74,7 @@ const CFG = {
 
 const esc = s => (s==null?"":String(s)).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
-const Q_PASS = `query($t:String!){ getVisitPass(token:$t){ visitorName buildingName towerName unitNumber validFrom validUntil maxUses uses state passToken } }`;
+const Q_PASS = `query($t:String!){ getVisitPass(token:$t){ visitorName buildingName towerName unitNumber validFrom validUntil maxUses uses state passToken kind } }`;
 
 async function fetchPass(token){
   const res = await fetch(CFG.graphql, {
@@ -107,20 +107,24 @@ function renderPass(p){
   const dept = [p.towerName, p.unitNumber ? ("Depto "+p.unitNumber) : ""].filter(Boolean).join(" · ");
   const st = STATES[p.state] || STATES.EXPIRED;
   const when = p.validFrom === p.validUntil ? fmtDate(p.validFrom) : `${fmtDate(p.validFrom)} – ${fmtDate(p.validUntil)}`;
-  const entries = p.maxUses == null ? "Ilimitadas" : (p.maxUses === 1 ? "Una entrada" : `${Math.max(p.maxUses - p.uses, 0)} de ${p.maxUses} disponibles`);
+  const group = p.kind === "GROUP";
+  const entries = group
+    ? "Mismo código para todos los invitados"
+    : p.maxUses == null ? "Ilimitadas" : (p.maxUses === 1 ? "Una entrada" : `${Math.max(p.maxUses - p.uses, 0)} de ${p.maxUses} disponibles`);
+  const usedUpText = group ? "Cupo del evento lleno" : st.text;
   document.getElementById("card").innerHTML = `
     <div class="head">
       <img class="logo-img" src="logo.png" alt="UrbantIA" width="200" height="58" />
-      <div class="tag">Pase de Visita</div>
+      <div class="tag">${group ? "Pase de Evento" : "Pase de Visita"}</div>
     </div>
     <div class="body">
-      <div class="label">Visitante</div>
+      <div class="label">${group ? "Evento" : "Visitante"}</div>
       <div class="name">${esc(p.visitorName)}</div>
       <div class="dept">${esc([p.buildingName, dept].filter(Boolean).join(" · ") || "—")}</div>
-      <div class="status ${st.cls}"><span class="dot"></span>${st.text}</div>
+      <div class="status ${st.cls}"><span class="dot"></span>${p.state === "USED_UP" ? usedUpText : st.text}</div>
       <div class="meta">
         <div><span class="label">Válido</span><b>${esc(when)}</b></div>
-        <div><span class="label">Entradas</span><b>${esc(entries)}</b></div>
+        <div><span class="label">${group ? "Acceso" : "Entradas"}</span><b>${esc(entries)}</b></div>
       </div>
       ${st.showQr ? `
         <div class="qr-wrap"><div id="qr"></div></div>
