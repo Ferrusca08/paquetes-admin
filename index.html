@@ -347,6 +347,27 @@
   .rc-badge{display:inline-block;margin-top:4px;padding:3px 9px;border-radius:99px;font-size:11.5px;font-weight:700}
   .rc-pending{background:#FEF3C7;color:#92400E}.rc-ok{background:#DCFCE7;color:#166534}.rc-bad{background:#FDECEC;color:#B42318}
   .modal.modal-wide{width:820px}
+  .deliv-filters{display:grid;grid-template-columns:2fr 1fr 1fr 1.3fr 1.2fr;gap:12px;align-items:end}
+  .deliv-filters .field{margin-bottom:0}
+  .deliv-filters .df-check{display:flex;align-items:center;gap:8px;font-size:14px;color:#334155;grid-column:1/3;min-height:44px;cursor:pointer}
+  .deliv-filters .df-check input{width:18px;height:18px}
+  .deliv-filters .df-actions{grid-column:4/6;display:flex;justify-content:flex-end;gap:8px}
+  .df-quick{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+  .chip{border:1.5px solid var(--border);background:#fff;border-radius:999px;padding:6px 14px;font-size:13px;cursor:pointer;font-family:inherit;min-height:34px}
+  .chip:hover{border-color:var(--primary);color:var(--primary)}
+  .ev-head{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-bottom:10px;flex-wrap:wrap}
+  .ev-info{border:1px solid var(--border);border-radius:12px;padding:6px 14px;margin-bottom:14px}
+  .ev-row{display:flex;justify-content:space-between;gap:16px;padding:7px 0;border-bottom:1px solid #f1f5f9;font-size:14px}
+  .ev-row:last-child{border-bottom:0}
+  .ev-row span{color:var(--slate)}
+  .ev-row strong{text-align:right}
+  .ev-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+  .ev-box{border:1px solid var(--border);border-radius:12px;padding:12px}
+  .ev-lbl{font-size:12px;font-weight:600;color:var(--slate);margin-bottom:8px;text-transform:uppercase;letter-spacing:.04em}
+  .ev-sig{width:100%;height:200px;object-fit:contain;background:#fff;border-radius:8px}
+  .ev-photo{width:100%;max-height:360px;object-fit:contain;background:#f8fafc;border-radius:8px;cursor:zoom-in;display:block}
+  .ev-missing{display:flex;gap:8px;align-items:flex-start;background:#fff7ed;color:#9a3412;border-radius:8px;padding:10px 12px;font-size:13px}
+  @media (max-width:900px){.deliv-filters{grid-template-columns:1fr 1fr}.deliv-filters .df-text{grid-column:1/3}.deliv-filters .df-check{grid-column:1/3}.deliv-filters .df-actions{grid-column:1/3}}
   .rc-detail{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px;align-items:start}
   .rc-big{display:block;border-radius:14px;overflow:hidden;background:#EEF1F6;cursor:zoom-in}
   .rc-big img{width:100%;max-height:60vh;object-fit:contain;display:block}
@@ -519,6 +540,7 @@ const Q = {
   listUnits: `query($b:ID!){ listUnits(buildingId:$b,limit:500){ items{ id number towerId towerName } } }`,
   listResidents: `query($b:ID!){ listResidents(buildingId:$b,limit:500){ items{ id fullName phone email towerName unitNumber towerId unitId householdNames appStatus createdAt } } }`,
   listGuards: `query($b:ID!){ listGuards(buildingId:$b){ items{ id fullName email phone status createdAt } } }`,
+  searchDelivered: `query($b:ID!,$f:DeliveredPackagesFilter){ searchDeliveredPackages(buildingId:$b,filter:$f){ id residentName recipientName towerName unitNumber carrier trackingNumber packageType packageDescription createdAt receivedByName deliveredAt deliveredByName deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl signatureMissing evidenceMissing registeredOffline } }`,
   listPackages: `query($b:ID!,$s:PackageStatus!){ listPackagesByStatus(buildingId:$b,status:$s,limit:200){ items{ id residentName recipientName towerName unitNumber carrier trackingNumber pickupCode status receivedByName createdAt deliveredAt deliveredByName deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl registeredOffline noticeVia noticeAt noticeBy } } }`,
   listAmenities: `query($b:ID!){ listAmenities(buildingId:$b){ items{ id name category capacity slotMinutes openTime closeTime days status } } }`,
   listReservations: `query($b:ID!,$f:String!,$t:String!){ listReservations(buildingId:$b,fromDate:$f,toDate:$t){ items{ id amenityName residentName towerName unitNumber date startTime endTime createdByStaff } } }`,
@@ -581,6 +603,8 @@ const esc = s=> (s==null?"":String(s)).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"
 
 /* ---- Iconos SVG monocromáticos (estilo Feather, heredan currentColor) ---- */
 const ICONS = {
+  eye:'<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
+  search:'<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
   ballot:'<rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V4h10v7"/><polyline points="9.5 7.5 11.5 9.5 14.5 6"/>',
   overview:'<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
   package:'<path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
@@ -957,6 +981,7 @@ async function renderPackages(){
     </div>
     <div id="pkgList"><div class="loading"><div class="spinner"></div>Cargando…</div></div>`;
   document.querySelectorAll("#pkgTabs .tab").forEach(t=>t.onclick=()=>{ pkgStatus=t.dataset.s; renderPackages(); });
+  if(pkgStatus==="ENTREGADO") return renderDelivered();
   let items=[];
   try{ const d=await gql(Q.listPackages,{b:S.building,s:pkgStatus}); items=d.listPackagesByStatus.items||[]; }
   catch(e){ $("#pkgList").innerHTML=`<div class="empty">Error: ${esc(e.message)}</div>`; return; }
@@ -977,11 +1002,99 @@ async function renderPackages(){
     </tr>`).join("")}</tbody></table></div></div>`;
 }
 
-function showSignature(url,name){
-  openModal("Firma de entrega", `<div style="text-align:center">
-    <img src="${esc(url)}" alt="Firma" style="max-width:100%;border:1px solid var(--border,#e5e7eb);border-radius:10px;background:#fff"/>
-    ${name?`<div class="muted" style="margin-top:8px">Recogió: <strong>${esc(name)}</strong></div>`:""}</div>`,
+/* Entregados: búsqueda con filtros y evidencia (firma + identificación/foto) */
+const DELIV_METHOD = {CODE:"Con código", SIGNATURE:"Con firma", SIGNATURE_NO_CODE:"Sin código (firma e identificación)", OFFLINE_SIGNATURE:"Firma sin conexión"};
+const DELIV_CARRIERS = ["Amazon","Mercado Libre","DHL","FedEx","Estafeta","UPS","J&T Express","99 Minutos","Paquetexpress","iMile","Moova","Correos de México","Redpack","Sendex","Liverpool"];
+const isoDay = d => { const x=new Date(d.getTime()-d.getTimezoneOffset()*60000); return x.toISOString().slice(0,10); };
+const defaultDelivF = () => { const t=new Date(); return {text:"",from:isoDay(new Date(t.getTime()-30*86400000)),to:isoDay(t),method:"",carrier:"",withEvidence:false}; };
+let delivF = defaultDelivF();
+let delivItems = [];
+function fmtDateTime(d){ if(!d) return "—"; return new Date(d).toLocaleString("es-MX",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"}); }
+
+function renderDelivered(){
+  const f=delivF;
+  $("#pkgList").innerHTML = `
+    <div class="card" style="margin-bottom:16px"><div class="card-body">
+      <form id="delivForm" class="deliv-filters" onsubmit="return false">
+        <div class="field df-text"><label>Buscar</label><input id="df_text" value="${esc(f.text)}" placeholder="Unidad (Dublin 1003), nombre o número de guía" autocomplete="off"/></div>
+        <div class="field"><label>Desde</label><input id="df_from" type="date" value="${esc(f.from)}"/></div>
+        <div class="field"><label>Hasta</label><input id="df_to" type="date" value="${esc(f.to)}"/></div>
+        <div class="field"><label>Método de entrega</label><select id="df_method"><option value="">Todos</option>${Object.entries(DELIV_METHOD).map(([k,v])=>`<option value="${k}" ${f.method===k?"selected":""}>${v}</option>`).join("")}</select></div>
+        <div class="field"><label>Paquetería</label><select id="df_carrier"><option value="">Todas</option>${DELIV_CARRIERS.map(c=>`<option ${f.carrier===c?"selected":""}>${esc(c)}</option>`).join("")}</select></div>
+        <label class="df-check"><input id="df_ev" type="checkbox" ${f.withEvidence?"checked":""}/> Solo con firma o foto</label>
+        <div class="df-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="df_clear">Limpiar</button>
+          <button type="submit" class="btn btn-sm" id="df_go">${icon('search',14)} Buscar</button>
+        </div>
+      </form>
+      <div class="df-quick">${[["Hoy",0],["7 días",7],["30 días",30],["90 días",90]].map(([l,d])=>`<button type="button" class="chip" data-days="${d}">${l}</button>`).join("")}</div>
+    </div></div>
+    <div id="delivRes"><div class="loading"><div class="spinner"></div>Buscando…</div></div>`;
+  const read=()=>{ delivF={text:$("#df_text").value.trim(),from:$("#df_from").value,to:$("#df_to").value,method:$("#df_method").value,carrier:$("#df_carrier").value,withEvidence:$("#df_ev").checked}; };
+  $("#delivForm").onsubmit=e=>{ e.preventDefault(); read(); loadDelivered(); return false; };
+  ["df_from","df_to","df_method","df_carrier","df_ev"].forEach(id=>$("#"+id).onchange=()=>{ read(); loadDelivered(); });
+  $("#df_clear").onclick=()=>{ delivF=defaultDelivF(); renderDelivered(); };
+  document.querySelectorAll(".df-quick .chip").forEach(b=>b.onclick=()=>{ const t=new Date(); $("#df_to").value=isoDay(t); $("#df_from").value=isoDay(new Date(t.getTime()-(+b.dataset.days)*86400000)); read(); loadDelivered(); });
+  loadDelivered();
+}
+
+async function loadDelivered(){
+  const box=$("#delivRes"); if(!box) return;
+  box.innerHTML=`<div class="loading"><div class="spinner"></div>Buscando…</div>`;
+  const f=delivF, filter={};
+  if(f.text) filter.text=f.text;
+  if(f.from) filter.from=f.from;
+  if(f.to) filter.to=f.to;
+  if(f.method) filter.method=f.method;
+  if(f.carrier) filter.carrier=f.carrier;
+  if(f.withEvidence) filter.withEvidence=true;
+  try{ const d=await gql(Q.searchDelivered,{b:S.building,f:filter}); delivItems=d.searchDeliveredPackages||[]; }
+  catch(e){ box.innerHTML=`<div class="empty">Error: ${esc(e.message)}</div>`; return; }
+  if(!delivItems.length){ box.innerHTML=emptyHtml("inbox","No hay entregas con esos filtros"); return; }
+  const proofCell=(p,i)=>{
+    const hasSig=!!p.signatureUrl, hasEv=!!p.evidencePhotoUrl, miss=p.signatureMissing||p.evidenceMissing;
+    const tags=[hasSig?"Firma":"",hasEv?(p.deliveryMethod==="SIGNATURE_NO_CODE"?"Identificación":"Foto"):""].filter(Boolean).join(" + ");
+    return `<button class="btn btn-ghost btn-sm" onclick="showDeliveryEvidence(${i})">${icon('eye',14)} Ver evidencia</button>
+      <div class="muted" style="font-size:12px;margin-top:4px">${tags||(p.deliveryMethod==="CODE"?"Código del residente":"Sin archivos")}${miss?` <span class="pill-warn" title="Se registró pero el archivo no se guardó">Falta archivo</span>`:""}</div>`;
+  };
+  box.innerHTML = `<div class="card"><div class="card-head"><h3>${delivItems.length} entrega${delivItems.length===1?"":"s"}${delivItems.length>=200?" (se muestran las 200 más recientes)":""}</h3></div><div class="card-body"><table>
+    <thead><tr><th>Entregado</th><th>Ubicación</th><th>Residente</th><th>Paquetería</th><th>Recogió</th><th>Método</th><th>Evidencia</th></tr></thead>
+    <tbody>${delivItems.map((p,i)=>`<tr>
+      <td>${fmtDateTime(p.deliveredAt)}${p.deliveredByName?`<br/><span class="muted" style="font-size:12px">entregó ${esc(p.deliveredByName)}</span>`:""}</td>
+      <td class="muted">${esc(p.towerName||"")} ${esc(p.unitNumber||"")}</td>
+      <td><strong>${esc(p.residentName)}</strong>${p.recipientName&&p.recipientName!==p.residentName?`<br/><span class="muted" style="font-size:12px">Para: ${esc(p.recipientName)}</span>`:""}</td>
+      <td>${esc(p.carrier||"—")}<br/><span class="muted" style="font-size:12px">${esc(p.trackingNumber||"")}</span></td>
+      <td>${esc(p.pickedUpByName||(p.deliveryMethod==="CODE"||!p.deliveryMethod?"Residente (código)":"—"))}</td>
+      <td>${esc(DELIV_METHOD[p.deliveryMethod||"CODE"]||p.deliveryMethod)}${p.deliveryMethod==="OFFLINE_SIGNATURE"?` <span class="pill-warn" title="Entregado sin internet: no se pudo verificar el código ni la cuenta del residente">Sin conexión</span>`:""}</td>
+      <td>${proofCell(p,i)}</td>
+    </tr>`).join("")}</tbody></table></div></div>`;
+}
+
+function showDeliveryEvidence(i){
+  const p=delivItems[i]; if(!p) return;
+  const row=(k,v)=>`<div class="ev-row"><span>${k}</span><strong>${v}</strong></div>`;
+  const evLabel=p.deliveryMethod==="SIGNATURE_NO_CODE"?"Identificación":"Foto de evidencia";
+  const missing=(what)=>`<div class="ev-missing">${icon('alert',16)} ${what} se registró pero el archivo no se guardó (falló la subida desde el teléfono del guardia).</div>`;
+  const sig = p.signatureUrl
+    ? `<div class="ev-box"><div class="ev-lbl">Firma</div><img class="ev-sig" src="${esc(p.signatureUrl)}" alt="Firma de quien recogió" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'ev-missing',textContent:'No se pudo cargar la firma.'}))"/></div>`
+    : p.signatureMissing ? `<div class="ev-box"><div class="ev-lbl">Firma</div>${missing("La firma")}</div>` : "";
+  const ev = p.evidencePhotoUrl
+    ? `<div class="ev-box"><div class="ev-lbl">${evLabel}</div><a href="${esc(p.evidencePhotoUrl)}" target="_blank" rel="noopener" title="Abrir en tamaño completo"><img class="ev-photo" src="${esc(p.evidencePhotoUrl)}" alt="${evLabel}" onerror="this.closest('a').replaceWith(Object.assign(document.createElement('div'),{className:'ev-missing',textContent:'No se pudo cargar la imagen.'}))"/></a></div>`
+    : p.evidenceMissing ? `<div class="ev-box"><div class="ev-lbl">${evLabel}</div>${missing(p.deliveryMethod==="SIGNATURE_NO_CODE"?"La identificación":"La foto")}</div>` : "";
+  const none = !sig && !ev ? `<div class="muted" style="text-align:center;padding:12px">${p.deliveryMethod==="CODE"||!p.deliveryMethod?"Se entregó con el código de retiro del residente; no se pide firma ni foto.":"Esta entrega no tiene firma ni foto."}</div>` : "";
+  openModal("Evidencia de entrega", `
+    <div class="ev-head"><strong>${esc([p.carrier,p.trackingNumber].filter(Boolean).join(" · ")||"Paquete")}</strong><span class="muted">${esc(p.towerName||"")} ${esc(p.unitNumber||"")}</span></div>
+    <div class="ev-info">
+      ${row("Entregado",fmtDateTime(p.deliveredAt))}
+      ${row("Método",esc(DELIV_METHOD[p.deliveryMethod||"CODE"]||p.deliveryMethod))}
+      ${row("Recogió",esc(p.pickedUpByName||(p.deliveryMethod==="CODE"||!p.deliveryMethod?p.residentName+" (código)":"—")))}
+      ${row("Entregó (guardia)",esc(p.deliveredByName||"—"))}
+      ${row("Destinatario",esc(p.recipientName||p.residentName))}
+      ${row("Llegó",fmtDateTime(p.createdAt)+(p.receivedByName?" · "+esc(p.receivedByName):""))}
+    </div>
+    <div class="ev-grid">${sig}${ev}</div>${none}`,
     `<button class="btn btn-ghost" onclick="closeModal()">Cerrar</button>`);
+  $(".modal").classList.add("modal-wide");
 }
 
 /* ---- RESIDENTS ---- */
