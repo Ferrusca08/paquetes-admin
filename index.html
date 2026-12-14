@@ -1003,7 +1003,7 @@ async function renderPackages(){
 }
 
 /* Entregados: búsqueda con filtros y evidencia (firma + identificación/foto) */
-const DELIV_METHOD = {CODE:"Con código", SIGNATURE:"Con firma", SIGNATURE_NO_CODE:"Sin código (firma e identificación)", OFFLINE_SIGNATURE:"Firma sin conexión"};
+const DELIV_METHOD = {CODE:"Con código", SHARED:"Ficha compartida (QR)", SIGNATURE:"Con firma", SIGNATURE_NO_CODE:"Sin código (firma e identificación)", OFFLINE_SIGNATURE:"Firma sin conexión"};
 const DELIV_CARRIERS = ["Amazon","Mercado Libre","DHL","FedEx","Estafeta","UPS","J&T Express","99 Minutos","Paquetexpress","iMile","Moova","Correos de México","Redpack","Sendex","Liverpool"];
 const isoDay = d => { const x=new Date(d.getTime()-d.getTimezoneOffset()*60000); return x.toISOString().slice(0,10); };
 const defaultDelivF = () => { const t=new Date(); return {text:"",from:isoDay(new Date(t.getTime()-30*86400000)),to:isoDay(t),method:"",carrier:"",withEvidence:false}; };

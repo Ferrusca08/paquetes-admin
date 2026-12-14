@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>UrbantIA · Ficha de retiro de paquete</title>
+<meta name="robots" content="noindex" />
+<link rel="icon" type="image/png" href="favicon.png" />
+<style>
+  :root{
+    --primary:#2563eb; --primary-d:#1d4ed8; --text:#0f172a; --muted:#64748b;
+    --border:#e2e8f0; --green:#16a34a; --bg:#eef2ff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    background:linear-gradient(160deg,#1e293b,#2563eb);color:var(--text);
+    min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;
+  }
+  .card{
+    background:#fff;border-radius:22px;width:360px;max-width:100%;
+    box-shadow:0 25px 60px rgba(0,0,0,.35);overflow:hidden;
+  }
+  .head{
+    background:var(--primary);color:#fff;padding:22px 24px;text-align:center;
+  }
+  .head .logo{font-size:20px;font-weight:800;letter-spacing:.02em}
+  .head .logo span{opacity:.85}
+  .head .logo-img{display:block;width:200px;max-width:100%;height:auto;margin:0 auto;background:#fff;border-radius:10px;padding:6px 10px}
+  .head .tag{font-size:12px;text-transform:uppercase;letter-spacing:.14em;opacity:.85;margin-top:4px}
+  .body{padding:26px 24px 30px;text-align:center}
+  .label{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);font-weight:700}
+  .name{font-size:26px;font-weight:800;margin:6px 0 2px;line-height:1.2}
+  .dept{font-size:15px;color:var(--muted);margin-bottom:20px}
+  .status{
+    display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:700;
+    padding:5px 13px;border-radius:999px;background:#f0fdf4;color:var(--green);margin-bottom:22px;
+  }
+  .status .dot{width:8px;height:8px;border-radius:50%;background:var(--green)}
+  .status.ended{background:#f1f5f9;color:var(--muted)}
+  .status.ended .dot{background:var(--muted)}
+  .status.soon{background:#fffbeb;color:#b45309}
+  .status.soon .dot{background:#d97706}
+  .status.bad{background:#fef2f2;color:#b91c1c}
+  .status.bad .dot{background:#dc2626}
+  .meta{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 22px;text-align:left}
+  .meta div{background:#f8fafc;border:1px solid var(--border);border-radius:12px;padding:10px 12px}
+  .meta b{display:block;font-size:14px;margin-top:3px}
+  .qr-wrap{display:inline-block;padding:14px;background:#fff;border:1px solid var(--border);border-radius:16px}
+  #qr img, #qr canvas{display:block}
+  .qr-hint{font-size:12px;color:var(--muted);margin-top:14px;line-height:1.5}
+  .foot{border-top:1px solid var(--border);padding:14px;text-align:center;font-size:11px;color:var(--muted)}
+  .loading,.error{padding:60px 24px;text-align:center;color:var(--muted)}
+  .spinner{width:30px;height:30px;border:3px solid var(--border);border-top-color:var(--primary);border-radius:50%;animation:spin .7s linear infinite;margin:0 auto 14px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:28px;font-weight:800;letter-spacing:.3em;color:var(--primary-d);margin-top:4px}
+  .code-box{margin-top:16px;padding:12px;border:1px dashed var(--border);border-radius:14px}
+  .steps{margin:18px 0 0;padding:0;list-style:none;text-align:left;font-size:13px;color:var(--muted);line-height:1.5}
+  .steps li{display:flex;gap:10px;margin-top:8px}
+  .steps b{flex:0 0 22px;height:22px;border-radius:50%;background:var(--bg);color:var(--primary-d);font-size:12px;display:flex;align-items:center;justify-content:center}
+  .meta div.wide{grid-column:1/-1}
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <div class="loading"><div class="spinner"></div>Cargando ficha…</div>
+</div>
+
+<!-- QR generator (self-contained, no build) -->
+<script src="https://cdn.jsdelivr.net/gh/davidshimjs/qrcodejs@master/qrcode.min.js"></script>
+<script>
+/* Public client values: the API key only grants the public pass/slip queries. */
+const CFG = {
+  graphql: "https://nzv7wdptsncrbanlu2gfpkkkum.appsync-api.us-east-2.amazonaws.com/graphql",
+  apiKey: "da2-ont5g3srhjdbph43jrt7oo4ahe",
+};
+
+const esc = s => (s==null?"":String(s)).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+const Q = `query($t:String!){ getPackagePickupShare(token:$t){ shareToken buildingName towerName unitNumber carrier packageType packageDescription recipientName pickerName status arrivedAt deliveredAt pickupCode } }`;
+
+async function fetchShare(token){
+  const res = await fetch(CFG.graphql, {
+    method:"POST",
+    headers:{ "Content-Type":"application/json", "x-api-key": CFG.apiKey },
+    body: JSON.stringify({ query: Q, variables:{ t: token } }),
+  });
+  const data = await res.json();
+  if(data.errors) throw new Error(data.errors.map(e=>e.message).join("; "));
+  return data.data.getPackagePickupShare;
+}
+
+const TYPES = { CAJA:"Caja", SOBRE:"Sobre", BOLSA:"Bolsa", OTRO:"Paquete" };
+const fmt = iso => new Date(iso).toLocaleString("es-MX",{ day:"numeric", month:"short", hour:"2-digit", minute:"2-digit", timeZone:"America/Mexico_City" });
+
+const STATES = {
+  RECIBIDO:   { cls:"",      text:"Listo para recoger", showQr:true },
+  NOTIFICADO: { cls:"",      text:"Listo para recoger", showQr:true },
+  ENTREGADO:  { cls:"ended", text:"Ya fue entregado",   showQr:false },
+  DEVUELTO:   { cls:"bad",   text:"Devuelto a la paquetería", showQr:false },
+};
+
+function renderError(msg){
+  document.getElementById("card").innerHTML =
+    `<div class="error"><div style="font-size:34px;margin-bottom:10px">📦</div>${esc(msg)}</div>`;
+}
+
+function render(p){
+  const dept = [p.towerName, p.unitNumber ? ("Depto "+p.unitNumber) : ""].filter(Boolean).join(" · ");
+  const st = STATES[p.status] || STATES.ENTREGADO;
+  const kind = p.packageType==="OTRO" && p.packageDescription ? p.packageDescription : (p.packageType ? TYPES[p.packageType] : "");
+  const what = [kind, p.carrier].filter(Boolean).join(" · ") || "Paquete";
+  document.getElementById("card").innerHTML = `
+    <div class="head">
+      <img class="logo-img" src="logo.png" alt="UrbantIA" width="200" height="58" />
+      <div class="tag">Ficha de retiro de paquete</div>
+    </div>
+    <div class="body">
+      <div class="label">${p.pickerName ? "Recoge" : "Paquete de"}</div>
+      <div class="name">${esc(p.pickerName || dept || "—")}</div>
+      <div class="dept">${esc([p.buildingName, p.pickerName ? dept : ""].filter(Boolean).join(" · ") || "")}</div>
+      <div class="status ${st.cls}"><span class="dot"></span>${st.text}${p.status==="ENTREGADO" && p.deliveredAt ? " · "+esc(fmt(p.deliveredAt)) : ""}</div>
+      <div class="meta">
+        <div><span class="label">Paquete</span><b>${esc(what)}</b></div>
+        <div><span class="label">Llegó</span><b>${esc(fmt(p.arrivedAt))}</b></div>
+        ${p.recipientName ? `<div class="wide"><span class="label">A nombre de</span><b>${esc(p.recipientName)}</b></div>` : ""}
+      </div>
+      ${st.showQr ? `
+        <div class="qr-wrap"><div id="qr"></div></div>
+        <div class="qr-hint">Muestra este código QR al guardia en la caseta.</div>
+        ${p.pickupCode ? `<div class="code-box"><div class="label">Si no puede escanearlo, dicta este código</div><div class="code">${esc(p.pickupCode)}</div></div>` : ""}
+        <ol class="steps">
+          <li><b>1</b><span>Ve a la caseta${p.buildingName ? " de "+esc(p.buildingName) : ""} y di el departamento: <strong>${esc(dept || "—")}</strong>.</span></li>
+          <li><b>2</b><span>Muestra este QR. El guardia lo escanea y te entrega el paquete.</span></li>
+          <li><b>3</b><span>El residente recibe un aviso cuando lo recoges.</span></li>
+        </ol>
+      ` : `<div class="qr-hint">Esta ficha ya no se puede usar.</div>`}
+    </div>
+    <div class="foot">UrbantIA · Paquetería</div>`;
+
+  if(st.showQr){
+    // "PKGPICKUP:" tells the guard app this is a package slip, not a visit pass.
+    new QRCode(document.getElementById("qr"), {
+      text: "PKGPICKUP:" + p.shareToken, width: 200, height: 200,
+      colorDark:"#0f172a", colorLight:"#ffffff",
+    });
+  }
+}
+
+(async function init(){
+  const token = (location.hash || "").replace(/^#/, "").trim();
+  if(!token){ return renderError("Ficha inválida: falta el código."); }
+  try{
+    const p = await fetchShare(token);
+    if(!p){ return renderError("Esta ficha ya no es válida. Pide al residente que te la comparta de nuevo."); }
+    render(p);
+  }catch(e){
+    renderError("No se pudo cargar la ficha. Revisa tu conexión e intenta de nuevo.");
+  }
+})();
+</script>
+</body>
+</html>
