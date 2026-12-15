@@ -379,6 +379,7 @@
   .rc-form{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px;padding-top:16px;border-top:1px solid #EEF1F6}
   @media (max-width:768px){ .rc-detail,.rc-form{grid-template-columns:1fr} .rc-grid{grid-template-columns:repeat(2,minmax(0,1fr));padding:12px} }
 .pill-warn{display:inline-block;font-size:11px;font-weight:700;color:#9A5B00;background:#FFF3DF;border-radius:999px;padding:1px 8px;margin-top:3px}
+.pill-danger{display:inline-block;font-size:11px;font-weight:700;color:#B42318;background:#FDECEC;border-radius:999px;padding:1px 8px;margin-top:3px}
 </style>
 </head>
 <body>
@@ -541,7 +542,9 @@ const Q = {
   listResidents: `query($b:ID!){ listResidents(buildingId:$b,limit:500){ items{ id fullName phone email towerName unitNumber towerId unitId householdNames appStatus createdAt } } }`,
   listGuards: `query($b:ID!){ listGuards(buildingId:$b){ items{ id fullName email phone status createdAt } } }`,
   searchDelivered: `query($b:ID!,$f:DeliveredPackagesFilter){ searchDeliveredPackages(buildingId:$b,filter:$f){ id residentName recipientName towerName unitNumber carrier trackingNumber packageType packageDescription createdAt receivedByName deliveredAt deliveredByName deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl signatureMissing evidenceMissing registeredOffline } }`,
-  listPackages: `query($b:ID!,$s:PackageStatus!){ listPackagesByStatus(buildingId:$b,status:$s,limit:200){ items{ id residentName recipientName towerName unitNumber carrier trackingNumber pickupCode status receivedByName createdAt deliveredAt deliveredByName deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl registeredOffline noticeVia noticeAt noticeBy } } }`,
+  listPackages: `query($b:ID!,$s:PackageStatus!){ listPackagesByStatus(buildingId:$b,status:$s,limit:200){ items{ id residentName recipientName towerName unitNumber carrier trackingNumber pickupCode status receivedByName createdAt deliveredAt deliveredByName deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl registeredOffline noticeVia noticeAt noticeBy reminderCount returnedAt returnedByName returnReason } } }`,
+  listForgotten: `query($b:ID!){ listForgottenPackages(buildingId:$b){ package{ id residentName recipientName towerName unitNumber carrier trackingNumber receivedByName createdAt } daysWaiting stage returnDate reminderCount lastReminderAt residentPhone residentHasApp } }`,
+  markReturned: `mutation($b:ID!,$p:ID!,$r:String){ markPackageReturned(buildingId:$b,packageId:$p,reason:$r){ id status } }`,
   listAmenities: `query($b:ID!){ listAmenities(buildingId:$b){ items{ id name category capacity slotMinutes openTime closeTime days status } } }`,
   listReservations: `query($b:ID!,$f:String!,$t:String!){ listReservations(buildingId:$b,fromDate:$f,toDate:$t){ items{ id amenityName residentName towerName unitNumber date startTime endTime createdByStaff } } }`,
   getAmenityAvailability: `query($b:ID!,$a:ID!,$d:String!){ getAmenityAvailability(buildingId:$b,amenityId:$a,date:$d){ startTime endTime available } }`,
@@ -978,10 +981,12 @@ async function renderPackages(){
     <div class="page-sub">Gestión de paquetes del edificio</div>
     <div class="tabs" id="pkgTabs">
       ${STATUSES.map(s=>`<div class="tab ${s===pkgStatus?"active":""}" data-s="${s}">${STATUS_LABEL[s]}</div>`).join("")}
+      <div class="tab ${pkgStatus==="OLVIDADOS"?"active":""}" data-s="OLVIDADOS">Olvidados</div>
     </div>
     <div id="pkgList"><div class="loading"><div class="spinner"></div>Cargando…</div></div>`;
   document.querySelectorAll("#pkgTabs .tab").forEach(t=>t.onclick=()=>{ pkgStatus=t.dataset.s; renderPackages(); });
   if(pkgStatus==="ENTREGADO") return renderDelivered();
+  if(pkgStatus==="OLVIDADOS") return renderForgotten();
   let items=[];
   try{ const d=await gql(Q.listPackages,{b:S.building,s:pkgStatus}); items=d.listPackagesByStatus.items||[]; }
   catch(e){ $("#pkgList").innerHTML=`<div class="empty">Error: ${esc(e.message)}</div>`; return; }
@@ -997,9 +1002,51 @@ async function renderPackages(){
       ${pkgStatus==="ENTREGADO"?`<td>${p.deliveryMethod==="SIGNATURE"||p.deliveryMethod==="OFFLINE_SIGNATURE"||p.deliveryMethod==="SIGNATURE_NO_CODE"
         ? `<strong>Firma</strong>${p.deliveryMethod==="OFFLINE_SIGNATURE"?` <span class="pill-warn" title="Entregado sin internet: no se pudo verificar el código ni la cuenta del residente">Sin conexión</span>`:""}${p.deliveryMethod==="SIGNATURE_NO_CODE"?` <span class="pill-warn" title="El departamento tiene app pero quien recogió no traía el código: firmó y se tomó foto de su identificación. Se avisó al residente.">Sin código</span>`:""}${p.evidencePhotoUrl?`<br/><a href="${esc(p.evidencePhotoUrl)}" target="_blank" rel="noopener" style="font-size:12px">${p.deliveryMethod==="SIGNATURE_NO_CODE"?"Ver identificación":"Ver foto"}</a>`:""}${p.pickedUpByName?`<br/><span class="muted" style="font-size:12px">${esc(p.pickedUpByName)}</span>`:""}${p.signatureUrl?`<br/><a href="#" style="font-size:12px" onclick='showSignature(${esc(JSON.stringify(p.signatureUrl))},${esc(JSON.stringify(p.pickedUpByName||""))});return false'>Ver firma</a>`:""}`
         : `<span class="muted">Código</span>`}<br/><span class="muted" style="font-size:12px">${p.deliveredAt?fmtDate(p.deliveredAt):""}${p.deliveredByName?` · entregó ${esc(p.deliveredByName)}`:""}</span></td>`:""}
-      <td>${badge(p.status)}${p.noticeAt&&pkgStatus!=="ENTREGADO"?`<br/><span class="muted" style="font-size:12px" title="${esc(p.noticeBy||"")}">Avisado ${NOTICE_LABEL[p.noticeVia]||""} · ${fmtDate(p.noticeAt)}${p.noticeBy?` · ${esc(p.noticeBy)}`:""}</span>`:""}</td>
+      <td>${badge(p.status)}${p.status==="DEVUELTO"&&(p.returnReason||p.returnedByName)?`<br/><span class="muted" style="font-size:12px">${esc(p.returnReason||"")}${p.returnedAt?` · ${fmtDate(p.returnedAt)}`:""}${p.returnedByName?` · ${esc(p.returnedByName)}`:""}</span>`:""}${p.reminderCount&&(pkgStatus==="RECIBIDO"||pkgStatus==="NOTIFICADO")?`<br/><span class="muted" style="font-size:12px">${p.reminderCount} recordatorio${p.reminderCount===1?"":"s"}</span>`:""}${p.noticeAt&&pkgStatus!=="ENTREGADO"?`<br/><span class="muted" style="font-size:12px" title="${esc(p.noticeBy||"")}">Avisado ${NOTICE_LABEL[p.noticeVia]||""} · ${fmtDate(p.noticeAt)}${p.noticeBy?` · ${esc(p.noticeBy)}`:""}</span>`:""}</td>
       <td class="muted">${fmtDate(p.createdAt)}${p.registeredOffline?`<br/><span class="pill-warn" title="El guardia lo registró sin internet; se sincronizó después">Sin conexión</span>`:""}</td>
     </tr>`).join("")}</tbody></table></div></div>`;
+}
+
+/* Olvidados: escalamiento 3 / 15 / 30 días */
+const STAGE_UI = {
+  RECORDATORIO:{label:"Recordatorio", cls:"pill", hint:"3+ días · el residente recibe un recordatorio cada 4 días"},
+  ADMINISTRACION:{label:"15+ días", cls:"pill-warn", hint:"Último aviso enviado con la fecha de devolución"},
+  POR_DEVOLVER:{label:"Por devolver", cls:"pill-danger", hint:"30+ días · entrégalo a la paquetería y márcalo como devuelto"},
+};
+const RETURN_REASONS = ["Nadie lo recogió en 30 días","El residente lo rechazó","Domicilio equivocado"];
+let forgottenItems = [];
+async function renderForgotten(){
+  try{ const d=await gql(Q.listForgotten,{b:S.building}); forgottenItems=d.listForgottenPackages||[]; }
+  catch(e){ $("#pkgList").innerHTML=`<div class="empty">Error: ${esc(e.message)}</div>`; return; }
+  if(!forgottenItems.length){ $("#pkgList").innerHTML=emptyHtml("inbox","Ningún paquete lleva más de 3 días en caseta"); return; }
+  const count = st => forgottenItems.filter(x=>x.stage===st).length;
+  $("#pkgList").innerHTML = `
+    <div class="page-sub" style="margin-bottom:12px">${count("POR_DEVOLVER")} por devolver · ${count("ADMINISTRACION")} con 15+ días · ${count("RECORDATORIO")} en recordatorio. A los 3 días el residente recibe un recordatorio (cada 4 días), a los 15 un último aviso con la fecha de devolución y a los 30 se devuelve a la paquetería.</div>
+    <div class="card"><div class="card-body"><table>
+    <thead><tr><th>Residente</th><th>Ubicación</th><th>Paquetería</th><th>Días</th><th>Etapa</th><th>Se devuelve</th><th>Avisos</th><th></th></tr></thead>
+    <tbody>${forgottenItems.map((x,i)=>{ const p=x.package, ui=STAGE_UI[x.stage]||STAGE_UI.RECORDATORIO; return `<tr>
+      <td><strong>${esc(p.recipientName||p.residentName)}</strong>${!x.residentHasApp?`<br/><span class="pill-warn" title="Sin app: los recordatorios no le llegan, avísale por WhatsApp o interfón">Sin app</span>`:""}${x.residentPhone?`<br/><span class="muted" style="font-size:12px">${esc(x.residentPhone)}</span>`:""}</td>
+      <td class="muted">${esc(p.towerName||"")} ${esc(p.unitNumber||"")}</td>
+      <td>${esc(p.carrier||"—")}<br/><span class="muted" style="font-size:12px">${esc(p.trackingNumber||"")}</span></td>
+      <td><strong>${x.daysWaiting}</strong></td>
+      <td><span class="${ui.cls}" title="${esc(ui.hint)}">${ui.label}</span></td>
+      <td class="muted">${x.stage==="POR_DEVOLVER"?"Ya":fmtYmd(x.returnDate)}</td>
+      <td class="muted">${x.reminderCount||0}${x.lastReminderAt?`<br/><span style="font-size:12px">último ${fmtDate(x.lastReminderAt)}</span>`:""}</td>
+      <td style="text-align:right">${x.stage==="POR_DEVOLVER"?`<button class="btn btn-danger btn-sm" data-ret="${i}">Marcar devuelto</button>`:""}</td>
+    </tr>`; }).join("")}</tbody></table></div></div>`;
+  document.querySelectorAll("[data-ret]").forEach(b=>b.onclick=()=>openReturnModal(forgottenItems[+b.dataset.ret]));
+}
+function openReturnModal(x){
+  const p=x.package;
+  openModal("Devolver al remitente",
+    `<p style="margin:0 0 12px">${esc(p.carrier||"Paquete")} de <strong>${esc(p.recipientName||p.residentName)}</strong> (${esc(p.towerName||"")} ${esc(p.unitNumber||"")}), ${x.daysWaiting} días en caseta. Márcalo cuando se entregue a la paquetería; avisaremos al residente.</p>
+     <div class="field"><label>Motivo</label><select id="ret_reason">${RETURN_REASONS.map(r=>`<option>${esc(r)}</option>`).join("")}</select></div>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-danger" id="ret_ok">Marcar devuelto</button>`);
+  $("#ret_ok").onclick=async()=>{
+    $("#ret_ok").disabled=true;
+    try{ await gql(Q.markReturned,{b:S.building,p:p.id,r:$("#ret_reason").value}); closeModal(); toast("Paquete marcado como devuelto"); renderPackages(); }
+    catch(e){ toast(e.message,"err"); $("#ret_ok").disabled=false; }
+  };
 }
 
 /* Entregados: búsqueda con filtros y evidencia (firma + identificación/foto) */
