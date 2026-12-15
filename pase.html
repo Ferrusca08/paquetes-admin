@@ -74,7 +74,7 @@ const CFG = {
 
 const esc = s => (s==null?"":String(s)).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
-const Q_PASS = `query($t:String!){ getVisitPass(token:$t){ visitorName buildingName towerName unitNumber validFrom validUntil maxUses uses state passToken kind } }`;
+const Q_PASS = `query($t:String!){ getVisitPass(token:$t){ visitorName buildingName towerName unitNumber validFrom validUntil maxUses uses state passToken kind days startTime endTime } }`;
 
 async function fetchPass(token){
   const res = await fetch(CFG.graphql, {
@@ -96,7 +96,19 @@ const STATES = {
   USED_UP: { cls:"ended", text:"Pase ya utilizado",      showQr:false },
   EXPIRED: { cls:"ended", text:"Pase vencido",           showQr:false },
   REVOKED: { cls:"bad",   text:"Pase cancelado",         showQr:false },
+  OFF_SCHEDULE: { cls:"soon", text:"Fuera de tu horario",  showQr:true,  hint:"Muestra este código al guardia cuando llegues en tu horario." },
 };
+const DAY = ["dom","lun","mar","mié","jue","vie","sáb"];
+function scheduleText(p){
+  const order=[1,2,3,4,5,6,0], days=order.filter(d => (p.days||[]).includes(d));
+  if(!days.length) return "";
+  let t = days.length===7 ? "Todos los días"
+    : (days.length===5 && [1,2,3,4,5].every(d=>days.includes(d))) ? "Lunes a viernes"
+    : days.map(d=>DAY[d]).join(", ").replace(/, ([^,]*)$/," y $1");
+  t = t.charAt(0).toUpperCase()+t.slice(1);
+  return p.startTime && p.endTime ? `${t} · ${p.startTime} a ${p.endTime}` : t;
+}
+const TAGS = { GROUP:"Pase de Evento", STAFF:"Pase de Personal", GUEST:"Pase de Huésped" };
 
 function renderError(msg){
   document.getElementById("card").innerHTML =
@@ -107,28 +119,29 @@ function renderPass(p){
   const dept = [p.towerName, p.unitNumber ? ("Depto "+p.unitNumber) : ""].filter(Boolean).join(" · ");
   const st = STATES[p.state] || STATES.EXPIRED;
   const when = p.validFrom === p.validUntil ? fmtDate(p.validFrom) : `${fmtDate(p.validFrom)} – ${fmtDate(p.validUntil)}`;
-  const group = p.kind === "GROUP";
+  const group = p.kind === "GROUP", staff = p.kind === "STAFF";
   const entries = group
     ? "Mismo código para todos los invitados"
+    : staff ? scheduleText(p)
     : p.maxUses == null ? "Ilimitadas" : (p.maxUses === 1 ? "Una entrada" : `${Math.max(p.maxUses - p.uses, 0)} de ${p.maxUses} disponibles`);
   const usedUpText = group ? "Cupo del evento lleno" : st.text;
   document.getElementById("card").innerHTML = `
     <div class="head">
       <img class="logo-img" src="logo.png" alt="UrbantIA" width="200" height="58" />
-      <div class="tag">${group ? "Pase de Evento" : "Pase de Visita"}</div>
+      <div class="tag">${TAGS[p.kind] || "Pase de Visita"}</div>
     </div>
     <div class="body">
-      <div class="label">${group ? "Evento" : "Visitante"}</div>
+      <div class="label">${group ? "Evento" : staff ? "Persona autorizada" : p.kind === "GUEST" ? "Huésped" : "Visitante"}</div>
       <div class="name">${esc(p.visitorName)}</div>
       <div class="dept">${esc([p.buildingName, dept].filter(Boolean).join(" · ") || "—")}</div>
       <div class="status ${st.cls}"><span class="dot"></span>${p.state === "USED_UP" ? usedUpText : st.text}</div>
       <div class="meta">
         <div><span class="label">Válido</span><b>${esc(when)}</b></div>
-        <div><span class="label">${group ? "Acceso" : "Entradas"}</span><b>${esc(entries)}</b></div>
+        <div><span class="label">${group ? "Acceso" : staff ? "Horario" : "Entradas"}</span><b>${esc(entries)}</b></div>
       </div>
       ${st.showQr ? `
         <div class="qr-wrap"><div id="qr"></div></div>
-        <div class="qr-hint">${st.hint}</div>
+        <div class="qr-hint">${staff && p.state === "VALID" ? "Muestra este código al guardia cada vez que llegues." : st.hint}</div>
       ` : ""}
     </div>
     <div class="foot">UrbantIA · Control de acceso</div>`;

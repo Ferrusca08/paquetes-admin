@@ -1601,7 +1601,7 @@ function announcementForm(){
 async function delAnnouncement(id,title){ if(!confirm(`¿Eliminar el aviso "${title}"?`)) return; try{ await gql(M.deleteAnnouncement,{b:S.building,a:id}); toast("Aviso eliminado"); renderAnnouncements(); }catch(e){ toast(e.message,"err"); } }
 
 /* ---- Residentes sin app: helpers compartidos ---- */
-const NOTICE_LABEL = { INTERFON:"por interfón", PRESENCIAL:"en persona", LLAMADA:"por llamada", NOTA:"con nota" };
+const NOTICE_LABEL = { INTERFON:"por interfón", PRESENCIAL:"en persona", LLAMADA:"por llamada", NOTA:"con nota", WHATSAPP:"por WhatsApp" };
 function appBadge(st){
   if(st==="PUSH") return `<span class="badge b-entregado" title="Recibe notificaciones">App</span>`;
   if(st==="ACCOUNT") return `<span class="pill-warn" title="Tiene cuenta pero no recibe notificaciones (no instaló la app o las desactivó)">Sin avisos</span>`;
