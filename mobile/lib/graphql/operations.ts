@@ -122,6 +122,12 @@ export const removeHouseholdMember = /* GraphQL */ `
   }
 `;
 
+export const deleteMyAccount = /* GraphQL */ `
+  mutation DeleteMyAccount {
+    deleteMyAccount
+  }
+`;
+
 export const listBuildings = /* GraphQL */ `
   query ListBuildings($limit: Int) {
     listBuildings(limit: $limit) {

@@ -181,6 +181,8 @@ export const handler = async (event: AppSyncResolverEvent<any>) => {
       return addHouseholdMember(event);
     case "removeHouseholdMember":
       return removeHouseholdMember(event);
+    case "deleteMyAccount":
+      return deleteMyAccount(event);
 
     // ─── Building Mutations ──────────────────────────────────────────
     case "createBuilding":
@@ -825,6 +827,43 @@ async function removeHouseholdMember(event: AppSyncResolverEvent<{ id: string }>
     throw e;
   }
   return id;
+}
+
+/**
+ * Resident self-service account deletion (required by Apple and Google).
+ * Deletes the app login and the data the app itself collected (email, push
+ * token, household members). The resident's name and unit stay in the
+ * building's roll, which belongs to the administration, so the guard booth
+ * keeps receiving their packages without the app.
+ */
+async function deleteMyAccount(event: AppSyncResolverEvent<any>) {
+  const me = await currentResident(event);
+  const identity = (event.identity || {}) as { username?: string; sub?: string };
+  const username = identity.username || me.email || identity.sub;
+  if (!username) throw new Error("Unauthorized: resident account required");
+
+  const members = (await listBuildingMembers(me.buildingId)).filter((m) => m.residentId === me.id);
+  await Promise.all(
+    members.map((m) =>
+      docClient.send(
+        new DeleteCommand({ TableName: TABLE_NAME, Key: { PK: PK.building(me.buildingId), SK: SK.member(m.id) } }),
+      ),
+    ),
+  );
+  await docClient.send(
+    new UpdateCommand({
+      TableName: TABLE_NAME,
+      Key: { PK: PK.building(me.buildingId), SK: SK.resident(me.id) },
+      UpdateExpression: "REMOVE cognitoUserId, email, pushToken SET accountDeletedAt = :t",
+      ExpressionAttributeValues: { ":t": now() },
+    }),
+  );
+  try {
+    await cognito.send(new AdminDeleteUserCommand({ UserPoolId: USER_POOL_ID, Username: username }));
+  } catch (e: any) {
+    if (e?.name !== "UserNotFoundException") throw e;
+  }
+  return true;
 }
 
 async function createResident(

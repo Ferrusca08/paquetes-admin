@@ -20,6 +20,7 @@ import {
   listMyVisitPasses,
   listMyHousehold,
   listAssemblies,
+  deleteMyAccount,
 } from '../../../lib/graphql/operations';
 import { colors, fonts, fontSize, radius, spacing, statusConfig } from '../../../lib/theme';
 import {
@@ -132,6 +133,37 @@ export default function ResidentHome() {
       { text: 'Cancelar', style: 'cancel' },
       { text: 'Salir', style: 'destructive', onPress: signOut },
     ]);
+
+  const [deleting, setDeleting] = useState(false);
+  const runDelete = async () => {
+    setDeleting(true);
+    try {
+      await client.graphql({ query: deleteMyAccount });
+      Alert.alert('Cuenta eliminada', 'Borramos tu acceso a la app. La caseta seguirá recibiendo tus paquetes.', [
+        { text: 'Entendido', onPress: signOut },
+      ]);
+    } catch {
+      setDeleting(false);
+      Alert.alert('No se pudo eliminar', 'Revisa tu conexión e inténtalo de nuevo.');
+    }
+  };
+  const confirmDelete = () =>
+    Alert.alert(
+      'Eliminar mi cuenta',
+      'Se borra tu acceso a la app, tu correo, las notificaciones y las personas de tu hogar. Tu nombre y departamento siguen en el padrón del condominio para que la caseta reciba tus paquetes. Esto no se puede deshacer.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Continuar',
+          style: 'destructive',
+          onPress: () =>
+            Alert.alert('¿Seguro?', 'Tu cuenta se eliminará ahora.', [
+              { text: 'Cancelar', style: 'cancel' },
+              { text: 'Eliminar', style: 'destructive', onPress: runDelete },
+            ]),
+        },
+      ],
+    );
 
   if (!user?.residentId) {
     return (
@@ -310,6 +342,26 @@ export default function ResidentHome() {
 
           {/* Building today */}
           {user.buildingId ? <BuildingOps buildingId={user.buildingId} /> : null}
+
+          {/* Account */}
+          <SectionHeader title="Mi cuenta" />
+          <Card padded={false}>
+            <ListItem
+              icon="log-out"
+              title="Cerrar sesión"
+              onPress={confirmSignOut}
+              accessibilityLabel="Cerrar sesión"
+            />
+            <ListItem
+              icon="trash-2"
+              iconColor={colors.error}
+              iconBg={colors.errorLight}
+              title={deleting ? 'Eliminando…' : 'Eliminar mi cuenta'}
+              subtitle="Borra tu acceso y tus datos de la app"
+              onPress={deleting ? undefined : confirmDelete}
+              accessibilityLabel="Eliminar mi cuenta"
+            />
+          </Card>
         </View>
       </ScrollView>
     </View>

@@ -1343,6 +1343,8 @@ type Mutation {
   markAttendance(buildingId: ID!, assemblyId: ID!, unitId: ID!, present: Boolean!): Boolean!
   setUnitOwnership(buildingId: ID!, items: [UnitOwnershipInput!]!): [UnitOwnership!]!
   removeHouseholdMember(id: ID!): ID!
+  # Resident: delete my own app account (login, email, push token, household).
+  deleteMyAccount: Boolean!
 
   # --- Packages (Guard) ---
   registerPackage(input: RegisterPackageInput!): Package!

@@ -201,6 +201,7 @@ locals {
     "Query-listMyHousehold"          = { type = "Query", field = "listMyHousehold" }
     "Mutation-addHouseholdMember"    = { type = "Mutation", field = "addHouseholdMember" }
     "Mutation-removeHouseholdMember" = { type = "Mutation", field = "removeHouseholdMember" }
+    "Mutation-deleteMyAccount"       = { type = "Mutation", field = "deleteMyAccount" }
     "Mutation-createGuard"           = { type = "Mutation", field = "createGuard" }
     "Mutation-deleteGuard"           = { type = "Mutation", field = "deleteGuard" }
     # Community: announcements / reports / documents
