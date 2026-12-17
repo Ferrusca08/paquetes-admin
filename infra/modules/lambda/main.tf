@@ -1,5 +1,5 @@
 # =============================================================================
-# PackTrack — Lambda Module
+# UrbantIA — Lambda Module
 # =============================================================================
 # Creates Lambda functions, IAM roles, and policies for all resolvers.
 # Each function is bundled by esbuild and zipped by Terraform's archive_file.
@@ -35,7 +35,7 @@ locals {
       description = "Generates presigned S3 upload URLs"
     }
     packages-resolver = {
-      description = "Multi-resolver for package queries and markPackageReturned"
+      description = "Multi-resolver for package queries, markPackageReturned and dictation parsing"
     }
     admin-resolver = {
       description = "Multi-resolver for admin CRUD operations"
@@ -51,6 +51,15 @@ locals {
     }
     reminder-handler = {
       description = "Daily EventBridge job that reminds residents of un-picked-up packages"
+    }
+    finance-resolver = {
+      description = "Multi-resolver for finance: charges, payments, balances, SPEI references"
+    }
+    assemblies-resolver = {
+      description = "Multi-resolver for digital assemblies: convocation, attendance, weighted voting"
+    }
+    operations-resolver = {
+      description = "Multi-resolver for operations: service schedules, staff shifts, maintenance"
     }
   }
 }
@@ -164,10 +173,31 @@ resource "aws_iam_role_policy" "ocr" {
   })
 }
 
+# Bedrock access — Claude Haiku 4.5 interprets the guard's package dictation
+# (packages-resolver: parsePackageDictation). The "us." cross-region inference
+# profile may route to us-east-1, us-east-2 or us-west-2, so the foundation
+# model ARN is allowed in any region.
+resource "aws_iam_role_policy" "bedrock" {
+  name = "${var.project}-${var.environment}-lambda-bedrock"
+  role = aws_iam_role.lambda.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = ["bedrock:InvokeModel"]
+        Resource = [
+          "arn:aws:bedrock:*:*:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+          "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
+        ]
+      }
+    ]
+  })
+}
+
 # Cognito admin access (for provisioning resident/guard logins from the panel)
 resource "aws_iam_role_policy" "cognito" {
-  count = var.cognito_user_pool_arn != "" ? 1 : 0
-
   name = "${var.project}-${var.environment}-lambda-cognito"
   role = aws_iam_role.lambda.id
 
@@ -184,6 +214,7 @@ resource "aws_iam_role_policy" "cognito" {
           "cognito-idp:AdminDeleteUser",
           "cognito-idp:AdminUpdateUserAttributes",
           "cognito-idp:ListUsersInGroup",
+          "cognito-idp:ListUsers",
         ]
         Resource = var.cognito_user_pool_arn
       }

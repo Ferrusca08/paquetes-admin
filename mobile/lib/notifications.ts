@@ -1,5 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { generateClient } from 'aws-amplify/api';
 import { registerPushToken } from './graphql/operations';
 
@@ -25,6 +26,12 @@ export async function setupPushNotifications(
   buildingId: string,
 ): Promise<void> {
   // Push notifications don't work in simulators/emulators
+  // Expo Go (SDK 53+) has no remote push on Android, and the channel call
+  // throws there — skip it so the error banner doesn't cover the tab bar.
+  if (Constants.executionEnvironment === ExecutionEnvironment.StoreClient) {
+    console.log('[notifications] Skipping push setup in Expo Go');
+    return;
+  }
   if (!isPhysicalDevice()) {
     console.log('[notifications] Skipping push setup on simulator');
     return;
@@ -44,16 +51,16 @@ export async function setupPushNotifications(
   }
 
   // Android requires an explicit notification channel
-  if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync('paquetes', {
-      name: 'Paquetes',
-      importance: Notifications.AndroidImportance.HIGH,
-      vibrationPattern: [0, 250, 250, 250],
-      lightColor: '#2563EB',
-    });
-  }
-
   try {
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync('paquetes', {
+        name: 'Paquetes',
+        importance: Notifications.AndroidImportance.HIGH,
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: '#2563EB',
+      });
+    }
+
     const tokenData = await Notifications.getExpoPushTokenAsync({
       projectId: process.env.EXPO_PUBLIC_PROJECT_ID,
     });

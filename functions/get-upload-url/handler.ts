@@ -1,5 +1,5 @@
 /**
- * PackTrack — getUploadUrl Lambda Handler
+ * UrbantIA — getUploadUrl Lambda Handler
  *
  * Generates a presigned S3 PUT URL so the mobile app can
  * upload photos directly to S3 without proxying through a server.

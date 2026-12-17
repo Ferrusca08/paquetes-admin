@@ -1,5 +1,5 @@
 # =============================================================================
-# PackTrack — Root Outputs
+# UrbantIA — Root Outputs
 # =============================================================================
 # These outputs are the values needed by the mobile app, Lambda functions,
 # and downstream Terraform modules (Phases 2-5).

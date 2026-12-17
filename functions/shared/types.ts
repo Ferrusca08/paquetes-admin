@@ -1,5 +1,5 @@
 /**
- * PackTrack — TypeScript interfaces matching the GraphQL schema
+ * UrbantIA — TypeScript interfaces matching the GraphQL schema
  */
 
 export enum PackageStatus {
@@ -34,6 +34,8 @@ export interface PackageItem {
   residentId: string;
   residentName: string;
   recipientName?: string;
+  packageType?: string;
+  packageDescription?: string;
   towerName?: string;
   unitNumber?: string;
   status: PackageStatus;
@@ -46,12 +48,48 @@ export interface PackageItem {
   registeredBy: string;
   receivedByName?: string;
   deliveredBy?: string;
+  deliveredByName?: string;
   deliveredAt?: string;
+  deliveryMethod?: "CODE" | "SHARED" | "SIGNATURE" | "SIGNATURE_NO_CODE" | "OFFLINE_SIGNATURE";
+  /** Token of the pickup slip the resident shared (someone else picks it up). */
+  shareToken?: string;
+  sharePickerName?: string;
+  /** Guard told the resident in person / by intercom (units without the app). */
+  noticeVia?: string;
+  noticeAt?: string;
+  noticeBy?: string;
+  /** Forgotten-package escalation (reminder-handler): see shared/forgotten.ts. */
+  escalationStage?: "NINGUNO" | "RECORDATORIO" | "ADMINISTRACION" | "POR_DEVOLVER";
+  escalatedAt?: string;
+  reminderCount?: number;
+  lastReminderAt?: string;
+  /** Returned to the carrier (DEVUELTO). */
+  returnedAt?: string;
+  returnedByName?: string;
+  returnReason?: string;
+  /** Registered while the guard had no connection (synced later). */
+  registeredOffline?: boolean;
+  pickedUpByName?: string;
+  signatureKey?: string;
   notifiedAt?: string;
   createdAt: string;
   updatedAt: string;
   expiresAt?: string;
   ttl?: number;
+}
+
+/** Lookup item for a shared pickup slip: PK=PKGSHARE#<token>, SK=META. */
+export interface PackageShareItem {
+  PK: string;
+  SK: string;
+  entityType: "PACKAGE_SHARE";
+  token: string;
+  buildingId: string;
+  packageId: string;
+  residentId: string;
+  pickerName?: string;
+  createdAt: string;
+  ttl: number;
 }
 
 export interface BuildingItem {
@@ -169,6 +207,68 @@ export enum VisitStatus {
   ENDED = "ENDED",
 }
 
+export enum VisitPassStatus {
+  ACTIVE = "ACTIVE",
+  REVOKED = "REVOKED",
+}
+
+/** A QR pass a resident issues ahead of time for their visitor. */
+export interface VisitPassItem {
+  PK: string;
+  SK: string;
+  gsi1pk: string;
+  gsi1sk: string;
+  gsi3pk: string;
+  entityType: "VISIT_PASS";
+  id: string;
+  buildingId: string;
+  residentId: string;
+  residentName?: string;
+  towerId: string;
+  towerName?: string;
+  unitId: string;
+  unitNumber?: string;
+  visitorName: string;
+  notes?: string;
+  /** Inclusive YYYY-MM-DD window, America/Mexico_City */
+  validFrom: string;
+  validUntil: string;
+  /** null/undefined = unlimited entries within the window */
+  maxUses?: number | null;
+  uses: number;
+  lastUsedAt?: string;
+  status: VisitPassStatus;
+  passToken: string;
+  createdAt: string;
+  ttl?: number;
+  /**
+   * GROUP = event pass (one QR, `uses` counts people). STAFF = recurring pass
+   * for household staff (days + hours). GUEST = short-stay guest (Airbnb).
+   * Absent = INDIVIDUAL.
+   */
+  kind?: "INDIVIDUAL" | "GROUP" | "STAFF" | "GUEST";
+  /** STAFF: weekdays allowed (0 = domingo … 6 = sábado), building timezone. */
+  days?: number[];
+  /** STAFF: allowed hours "HH:mm" (building timezone). */
+  startTime?: string;
+  endTime?: string;
+}
+
+export interface CreateVisitPassInput {
+  visitorName: string;
+  validFrom: string;
+  validUntil: string;
+  maxUses?: number | null;
+  notes?: string;
+  kind?: string;
+  days?: number[];
+  startTime?: string;
+  endTime?: string;
+  /** Staff only: create the pass on behalf of this resident. */
+  buildingId?: string;
+  residentId?: string;
+}
+
 export interface VisitItem {
   PK: string;
   SK: string;
@@ -189,6 +289,177 @@ export interface VisitItem {
   checkInAt: string;
   checkOutAt?: string;
   registeredBy: string;
+  /** Set when the visit was admitted from a resident's pass */
+  passId?: string;
+}
+
+// ─── Finance ────────────────────────────────────────────────────────────
+
+export enum ChargeType {
+  MONTHLY = "MONTHLY",
+  EXTRAORDINARY = "EXTRAORDINARY",
+}
+
+export enum ChargeStatus {
+  PENDING = "PENDING",
+  PAID = "PAID",
+  OVERDUE = "OVERDUE",
+  PARTIAL = "PARTIAL",
+}
+
+export enum PaymentMethod {
+  SPEI = "SPEI",
+  CASH = "CASH",
+  CHECK = "CHECK",
+  DEPOSIT = "DEPOSIT",
+  OTHER = "OTHER",
+}
+
+export interface FinanceConfigItem {
+  PK: string;
+  SK: string;
+  entityType: "FINANCE_CONFIG";
+  buildingId: string;
+  monthlyFee: number;
+  gracePeriodDays: number;
+  lateFeePercent: number;
+  bankName?: string;
+  bankClabe?: string;
+  bankHolder?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChargeItem {
+  PK: string;
+  SK: string;
+  gsi1pk: string;
+  gsi1sk: string;
+  gsi2pk: string;
+  gsi2sk: string;
+  entityType: "CHARGE";
+  id: string;
+  buildingId: string;
+  unitId: string;
+  towerName?: string;
+  unitNumber?: string;
+  residentName?: string;
+  type: ChargeType;
+  status: ChargeStatus;
+  description: string;
+  amount: number;
+  lateFee: number;
+  totalDue: number;
+  period: string; // YYYY-MM
+  dueDate: string; // YYYY-MM-DD
+  paidAmount: number;
+  paidAt?: string;
+  createdAt: string;
+}
+
+export type ReceiptStatus = "PENDING" | "APPROVED" | "REJECTED";
+
+/** Proof of payment (photo of a transfer/deposit) uploaded by a resident. */
+export interface PaymentReceiptItem {
+  PK: string;
+  SK: string;
+  gsi1pk: string;
+  gsi1sk: string;
+  entityType: "PAYMENT_RECEIPT";
+  id: string;
+  buildingId: string;
+  unitId: string;
+  residentId: string;
+  residentName?: string;
+  towerName?: string;
+  unitNumber?: string;
+  amount: number;
+  paidDate: string; // YYYY-MM-DD
+  method: PaymentMethod;
+  notes?: string;
+  s3Key: string;
+  status: ReceiptStatus;
+  reviewNote?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  paymentId?: string;
+  createdAt: string;
+}
+
+export interface PaymentItem {
+  PK: string;
+  SK: string;
+  gsi1pk: string;
+  gsi1sk: string;
+  gsi2pk: string;
+  gsi2sk: string;
+  entityType: "PAYMENT";
+  id: string;
+  buildingId: string;
+  unitId: string;
+  chargeId?: string;
+  towerName?: string;
+  unitNumber?: string;
+  residentName?: string;
+  amount: number;
+  method: PaymentMethod;
+  speiReference?: string;
+  notes?: string;
+  registeredBy: string;
+  createdAt: string;
+}
+
+export interface UnitBalanceItem {
+  PK: string;
+  SK: string;
+  entityType: "BALANCE";
+  unitId: string;
+  buildingId: string;
+  towerName?: string;
+  unitNumber?: string;
+  residentName?: string;
+  balance: number; // positive = owes money, negative = credit
+  speiReference: string;
+  lastPaymentAt?: string;
+  updatedAt: string;
+}
+
+// ─── Finance Input Types ────────────────────────────────────────────────
+
+export interface SetFinanceConfigInput {
+  buildingId: string;
+  monthlyFee: number;
+  gracePeriodDays?: number;
+  lateFeePercent?: number;
+  bankName?: string;
+  bankClabe?: string;
+  bankHolder?: string;
+}
+
+export interface CreateChargeInput {
+  buildingId: string;
+  unitId: string;
+  type: ChargeType;
+  description: string;
+  amount: number;
+  dueDate: string;
+  period: string;
+}
+
+export interface GenerateMonthlyChargesInput {
+  buildingId: string;
+  period: string;
+  dueDate: string;
+}
+
+export interface RegisterPaymentInput {
+  buildingId: string;
+  unitId: string;
+  chargeId?: string;
+  amount: number;
+  method: PaymentMethod;
+  speiReference?: string;
+  notes?: string;
 }
 
 // ─── AppSync Event Types ─────────────────────────────────────────────────
@@ -226,13 +497,25 @@ export interface RegisterPackageInput {
   labelPhotoKey?: string;
   receivedByName?: string;
   recipientName?: string;
+  packageType?: string;
+  packageDescription?: string;
+  clientId?: string;
+  receivedAt?: string;
 }
 
 export interface ConfirmPickupInput {
   buildingId: string;
   packageId: string;
-  pickupCode: string;
+  pickupCode?: string;
   evidencePhotoKey?: string;
+  signatureSvg?: string;
+  pickedUpByName?: string;
+  offline?: boolean;
+  deliveredAt?: string;
+  /** Unit has the app but the person has no code: signature + ID photo. */
+  noCode?: boolean;
+  /** The person showed the pickup slip the resident shared (QR). */
+  shareToken?: string;
 }
 
 export interface GetUploadUrlInput {
@@ -320,6 +603,10 @@ export interface CheckInVisitInput {
   towerId: string;
   unitId: string;
   residentId?: string;
+  /** Offline replay: idempotency key (becomes the visit id), real time and badge token. */
+  clientId?: string;
+  at?: string;
+  badgeToken?: string;
 }
 
 // ─── Community: announcements, reports, documents ────────────────────────────
@@ -358,6 +645,136 @@ export interface ReportItem {
   status: ReportStatus;
   createdAt: string;
   resolvedAt?: string;
+}
+
+// ─── Operations: service schedules, staff shifts, maintenance ────────────────
+
+export enum ServiceCategory {
+  GARBAGE = "GARBAGE",
+  CLEANING = "CLEANING",
+  GARDENING = "GARDENING",
+  FUMIGATION = "FUMIGATION",
+  WATER = "WATER",
+  OTHER = "OTHER",
+}
+
+export interface ServiceScheduleItem {
+  PK: string;
+  SK: string;
+  entityType: "SERVICE_SCHEDULE";
+  id: string;
+  buildingId: string;
+  title: string;
+  category: ServiceCategory;
+  days: number[]; // 0=domingo … 6=sábado
+  startTime: string; // HH:MM
+  endTime?: string; // HH:MM
+  notes?: string;
+  visibleToResidents: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export enum StaffRole {
+  GUARD = "GUARD",
+  CLEANING = "CLEANING",
+  MAINTENANCE = "MAINTENANCE",
+  CONCIERGE = "CONCIERGE",
+  ADMINISTRATION = "ADMINISTRATION",
+  OTHER = "OTHER",
+}
+
+export interface ShiftItem {
+  PK: string;
+  SK: string;
+  entityType: "SHIFT";
+  id: string;
+  buildingId: string;
+  personName: string;
+  role: StaffRole;
+  phone?: string;
+  guardId?: string;
+  days: number[];
+  startTime: string; // HH:MM
+  endTime: string; // HH:MM — earlier than startTime means the shift crosses midnight
+  notes?: string;
+  visibleToResidents: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export enum MaintenanceStatus {
+  PENDING = "PENDING",
+  IN_PROGRESS = "IN_PROGRESS",
+  DONE = "DONE",
+  CANCELLED = "CANCELLED",
+}
+
+export enum MaintenancePriority {
+  LOW = "LOW",
+  MEDIUM = "MEDIUM",
+  HIGH = "HIGH",
+}
+
+export interface MaintenanceItem {
+  PK: string;
+  SK: string;
+  entityType: "MAINTENANCE";
+  id: string;
+  buildingId: string;
+  title: string;
+  description?: string;
+  area?: string;
+  priority: MaintenancePriority;
+  status: MaintenanceStatus;
+  scheduledDate: string; // YYYY-MM-DD
+  scheduledTime?: string; // HH:MM
+  assignedTo?: string;
+  cost?: number;
+  visibleToResidents: boolean;
+  completedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveServiceScheduleInput {
+  id?: string;
+  buildingId: string;
+  title: string;
+  category: ServiceCategory;
+  days: number[];
+  startTime: string;
+  endTime?: string;
+  notes?: string;
+  visibleToResidents?: boolean;
+}
+
+export interface SaveShiftInput {
+  id?: string;
+  buildingId: string;
+  personName: string;
+  role: StaffRole;
+  phone?: string;
+  guardId?: string;
+  days: number[];
+  startTime: string;
+  endTime: string;
+  notes?: string;
+  visibleToResidents?: boolean;
+}
+
+export interface SaveMaintenanceInput {
+  id?: string;
+  buildingId: string;
+  title: string;
+  description?: string;
+  area?: string;
+  priority?: MaintenancePriority;
+  scheduledDate: string;
+  scheduledTime?: string;
+  assignedTo?: string;
+  cost?: number;
+  visibleToResidents?: boolean;
 }
 
 export interface DocumentItem {

@@ -11,6 +11,8 @@ import { useLocalSearchParams, useNavigation } from 'expo-router';
 import { generateClient } from 'aws-amplify/api';
 import { getPackage } from '../../lib/graphql/operations';
 import { colors, spacing, fontSize, radius, statusConfig } from '../../lib/theme';
+import { Button } from '../../components/ui';
+import { PickupShareSheet } from '../../components/PickupShareSheet';
 
 type Package = {
   id: string;
@@ -26,7 +28,14 @@ type Package = {
   deliveredAt?: string;
   createdAt: string;
   expiresAt?: string;
+  buildingId: string;
+  shareToken?: string | null;
+  sharedPickerName?: string | null;
+  returnedAt?: string | null;
+  returnReason?: string | null;
 };
+
+const DAY = 86_400_000;
 
 const client = generateClient();
 
@@ -35,6 +44,7 @@ export default function PackageDetailScreen() {
   const navigation = useNavigation();
   const [pkg, setPkg] = useState<Package | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sharing, setSharing] = useState(false);
 
   useEffect(() => {
     navigation.setOptions({ title: 'Detalle de paquete', headerShown: true });
@@ -76,6 +86,9 @@ export default function PackageDetailScreen() {
   const cfg = statusConfig[pkg.status] ?? statusConfig.RECIBIDO;
   const isPending = pkg.status === 'RECIBIDO' || pkg.status === 'NOTIFICADO';
   const isDelivered = pkg.status === 'ENTREGADO';
+  // Forgotten-package escalation: from day 15 the resident sees the return date.
+  const days = Math.floor((Date.now() - new Date(pkg.createdAt).getTime()) / DAY);
+  const returnOn = new Date(new Date(pkg.createdAt).getTime() + 30 * DAY).toLocaleDateString('es-MX', { day: 'numeric', month: 'long' });
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
@@ -89,7 +102,26 @@ export default function PackageDetailScreen() {
             })}
           </Text>
         )}
+        {pkg.status === 'DEVUELTO' && (
+          <Text style={[styles.statusDate, { color: cfg.color }]}>
+            Devuelto a la paquetería{pkg.returnedAt ? ` el ${new Date(pkg.returnedAt).toLocaleDateString('es-MX', { day: 'numeric', month: 'long' })}` : ''}
+            {pkg.returnReason ? ` · ${pkg.returnReason}` : ''}
+          </Text>
+        )}
       </View>
+
+      {isPending && days >= 15 && (
+        <View style={[styles.returnWarn, days >= 30 && { backgroundColor: colors.errorLight, borderColor: colors.error }]}>
+          <Text style={[styles.returnWarnTitle, days >= 30 && { color: colors.error }]}>
+            {days >= 30 ? '⚠️ Este paquete se va a devolver' : `⏳ Lleva ${days} días en caseta`}
+          </Text>
+          <Text style={styles.returnWarnText}>
+            {days >= 30
+              ? 'Ya pasaron 30 días. Recógelo hoy o la caseta lo devolverá a la paquetería.'
+              : `Si no lo recoges antes del ${returnOn}, se devolverá al remitente.`}
+          </Text>
+        </View>
+      )}
 
       {/* Pickup code — only shown when pending */}
       {isPending && (
@@ -107,6 +139,22 @@ export default function PackageDetailScreen() {
               })}
             </Text>
           )}
+          <View style={styles.shareBlock}>
+            {pkg.shareToken ? (
+              <Text style={styles.sharedNote}>
+                Ficha compartida{pkg.sharedPickerName ? ` con ${pkg.sharedPickerName}` : ''}
+              </Text>
+            ) : (
+              <Text style={styles.shareLead}>¿Lo recoge alguien más? Compártele una ficha con QR.</Text>
+            )}
+            <Button
+              title={pkg.shareToken ? 'Ver ficha de retiro' : 'Compartir ficha de retiro'}
+              icon={pkg.shareToken ? 'maximize' : 'share-2'}
+              variant="secondary"
+              size="md"
+              onPress={() => setSharing(true)}
+            />
+          </View>
         </View>
       )}
 
@@ -135,6 +183,11 @@ export default function PackageDetailScreen() {
           />
         )}
       </View>
+      <PickupShareSheet
+        pkg={sharing ? pkg : null}
+        onClose={() => setSharing(false)}
+        onChanged={(_, shareToken, sharedPickerName) => setPkg((p) => (p ? { ...p, shareToken, sharedPickerName } : p))}
+      />
     </ScrollView>
   );
 }
@@ -155,6 +208,18 @@ const styles = StyleSheet.create({
   content: { paddingBottom: spacing.xxl },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: spacing.xl },
   errorText: { fontSize: fontSize.base, color: colors.error },
+  returnWarn: {
+    margin: spacing.md,
+    marginBottom: 0,
+    padding: spacing.md,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.warning,
+    backgroundColor: colors.warningLight,
+    gap: 4,
+  },
+  returnWarnTitle: { fontSize: fontSize.base, fontWeight: '700', color: colors.warning },
+  returnWarnText: { fontSize: fontSize.sm, color: colors.text, lineHeight: 19 },
   statusHeader: {
     padding: spacing.lg,
     alignItems: 'center',
@@ -200,6 +265,9 @@ const styles = StyleSheet.create({
     color: colors.white,
     letterSpacing: 8,
   },
+  shareBlock: { alignSelf: 'stretch', marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.gray100, gap: spacing.sm },
+  shareLead: { fontSize: fontSize.sm, color: colors.gray600, textAlign: 'center' },
+  sharedNote: { fontSize: fontSize.sm, color: colors.success, fontWeight: '600', textAlign: 'center' },
   codeExpiry: {
     fontSize: fontSize.xs,
     color: colors.gray400,

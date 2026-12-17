@@ -1,5 +1,5 @@
 # =============================================================================
-# PackTrack — Remote State Bootstrap
+# UrbantIA — Remote State Bootstrap
 # =============================================================================
 # Run this ONCE to create the S3 bucket and DynamoDB table for Terraform state.
 # After apply, migrate with: terraform init -migrate-state (from infra/)
@@ -21,21 +21,21 @@ terraform {
 }
 
 provider "aws" {
-  region = "us-east-1"
+  region = "us-east-2"
 }
 
 # -----------------------------------------------------------------------------
 # S3 Bucket — Terraform State
 # -----------------------------------------------------------------------------
 resource "aws_s3_bucket" "state" {
-  bucket = "packtrack-terraform-state-806156384483"
+  bucket = "urbantia-terraform-state-903253747417"
 
   lifecycle {
     prevent_destroy = true
   }
 
   tags = {
-    Name      = "packtrack-terraform-state"
+    Name      = "urbantia-terraform-state"
     ManagedBy = "terraform"
     Purpose   = "terraform-remote-state"
   }
@@ -69,7 +69,7 @@ resource "aws_s3_bucket_public_access_block" "state" {
 # DynamoDB Table — State Locking
 # -----------------------------------------------------------------------------
 resource "aws_dynamodb_table" "locks" {
-  name         = "packtrack-terraform-locks"
+  name         = "urbantia-terraform-locks"
   billing_mode = "PAY_PER_REQUEST"
   hash_key     = "LockID"
 
@@ -83,7 +83,7 @@ resource "aws_dynamodb_table" "locks" {
   }
 
   tags = {
-    Name      = "packtrack-terraform-locks"
+    Name      = "urbantia-terraform-locks"
     ManagedBy = "terraform"
     Purpose   = "terraform-state-locking"
   }

@@ -1,5 +1,5 @@
 # =============================================================================
-# PackTrack — DynamoDB Module Variables
+# UrbantIA — DynamoDB Module Variables
 # =============================================================================
 
 variable "project" {

@@ -1,5 +1,5 @@
 # =============================================================================
-# PackTrack — AppSync Module
+# UrbantIA — AppSync Module
 # =============================================================================
 # Creates the GraphQL API with Cognito User Pool authentication.
 # Phase 1: Schema + NONE data source.
@@ -154,17 +154,30 @@ resource "aws_appsync_resolver" "get_upload_url" {
 locals {
   packages_resolver_fields = {
     # Queries
-    "Query-getPackage"           = { type = "Query", field = "getPackage" }
-    "Query-listPackagesByStatus" = { type = "Query", field = "listPackagesByStatus" }
-    "Query-listMyPackages"       = { type = "Query", field = "listMyPackages" }
-    "Query-verifyPickupCode"     = { type = "Query", field = "verifyPickupCode" }
+    "Query-getPackage"              = { type = "Query", field = "getPackage" }
+    "Query-listPackagesByStatus"    = { type = "Query", field = "listPackagesByStatus" }
+    "Query-listMyPackages"          = { type = "Query", field = "listMyPackages" }
+    "Query-verifyPickupCode"        = { type = "Query", field = "verifyPickupCode" }
+    "Query-findUnitPendingPackages" = { type = "Query", field = "findUnitPendingPackages" }
+    "Query-findUnitDeliveredPackages" = { type = "Query", field = "findUnitDeliveredPackages" }
+    "Query-searchDeliveredPackages"   = { type = "Query", field = "searchDeliveredPackages" }
+    "Query-getPackagePickupShare"     = { type = "Query", field = "getPackagePickupShare" } # public (API key)
+    "Query-verifyPackagePickupShare"  = { type = "Query", field = "verifyPackagePickupShare" }
+    "Mutation-sharePackagePickup"     = { type = "Mutation", field = "sharePackagePickup" }
+    "Mutation-revokePackagePickupShare" = { type = "Mutation", field = "revokePackagePickupShare" }
+    "Query-pendingPickupSnapshot"   = { type = "Query", field = "pendingPickupSnapshot" }
+    "Query-listPackagesToNotice"    = { type = "Query", field = "listPackagesToNotice" }
+    "Query-listForgottenPackages"   = { type = "Query", field = "listForgottenPackages" }
+    "Mutation-markPackageNoticed"   = { type = "Mutation", field = "markPackageNoticed" }
     # Mutations
-    "Mutation-markPackageReturned" = { type = "Mutation", field = "markPackageReturned" }
+    "Mutation-markPackageReturned"   = { type = "Mutation", field = "markPackageReturned" }
+    "Mutation-parsePackageDictation" = { type = "Mutation", field = "parsePackageDictation" }
   }
 
   admin_resolver_fields = {
     # Queries
     "Query-getBuilding"     = { type = "Query", field = "getBuilding" }
+    "Query-getMyProfile"    = { type = "Query", field = "getMyProfile" }
     "Query-listBuildings"   = { type = "Query", field = "listBuildings" }
     "Query-listTowers"      = { type = "Query", field = "listTowers" }
     "Query-listUnits"       = { type = "Query", field = "listUnits" }
@@ -183,15 +196,19 @@ locals {
     "Mutation-deleteResident"    = { type = "Mutation", field = "deleteResident" }
     "Mutation-registerPushToken" = { type = "Mutation", field = "registerPushToken" }
     # Guards (Cognito-only staff users)
-    "Query-listGuards"     = { type = "Query", field = "listGuards" }
-    "Mutation-createGuard" = { type = "Mutation", field = "createGuard" }
-    "Mutation-deleteGuard" = { type = "Mutation", field = "deleteGuard" }
+    "Query-listGuards"               = { type = "Query", field = "listGuards" }
+    "Query-listGuardNames"           = { type = "Query", field = "listGuardNames" }
+    "Query-listMyHousehold"          = { type = "Query", field = "listMyHousehold" }
+    "Mutation-addHouseholdMember"    = { type = "Mutation", field = "addHouseholdMember" }
+    "Mutation-removeHouseholdMember" = { type = "Mutation", field = "removeHouseholdMember" }
+    "Mutation-createGuard"           = { type = "Mutation", field = "createGuard" }
+    "Mutation-deleteGuard"           = { type = "Mutation", field = "deleteGuard" }
     # Community: announcements / reports / documents
-    "Query-listAnnouncements"    = { type = "Query", field = "listAnnouncements" }
-    "Query-listReports"          = { type = "Query", field = "listReports" }
-    "Query-listMyReports"        = { type = "Query", field = "listMyReports" }
-    "Query-listDocuments"        = { type = "Query", field = "listDocuments" }
-    "Query-getDocumentUrl"       = { type = "Query", field = "getDocumentUrl" }
+    "Query-listAnnouncements"     = { type = "Query", field = "listAnnouncements" }
+    "Query-listReports"           = { type = "Query", field = "listReports" }
+    "Query-listMyReports"         = { type = "Query", field = "listMyReports" }
+    "Query-listDocuments"         = { type = "Query", field = "listDocuments" }
+    "Query-getDocumentUrl"        = { type = "Query", field = "getDocumentUrl" }
     "Mutation-createAnnouncement" = { type = "Mutation", field = "createAnnouncement" }
     "Mutation-deleteAnnouncement" = { type = "Mutation", field = "deleteAnnouncement" }
     "Mutation-createReport"       = { type = "Mutation", field = "createReport" }
@@ -254,11 +271,21 @@ resource "aws_appsync_resolver" "amenities" {
 locals {
   visitors_resolver_fields = {
     # Queries
-    "Query-listActiveVisits" = { type = "Query", field = "listActiveVisits" }
-    "Query-getVisitBadge"    = { type = "Query", field = "getVisitBadge" } # public (API key)
+    "Query-listActiveVisits"   = { type = "Query", field = "listActiveVisits" }
+    "Query-listExpectedVisits" = { type = "Query", field = "listExpectedVisits" }
+    "Query-listOfflinePasses"  = { type = "Query", field = "listOfflinePasses" }
+    "Query-getVisitBadge"      = { type = "Query", field = "getVisitBadge" } # public (API key)
+    "Query-listMyVisitPasses"  = { type = "Query", field = "listMyVisitPasses" }
+    "Query-getVisitPass"       = { type = "Query", field = "getVisitPass" } # public (API key)
+    "Query-verifyVisitPass"    = { type = "Query", field = "verifyVisitPass" }
+    "Query-listGroupPasses"    = { type = "Query", field = "listGroupPasses" }
     # Mutations
-    "Mutation-checkInVisit"  = { type = "Mutation", field = "checkInVisit" }
-    "Mutation-checkOutVisit" = { type = "Mutation", field = "checkOutVisit" }
+    "Mutation-checkInVisit"    = { type = "Mutation", field = "checkInVisit" }
+    "Mutation-checkOutVisit"   = { type = "Mutation", field = "checkOutVisit" }
+    "Mutation-redeemVisitPass" = { type = "Mutation", field = "redeemVisitPass" }
+    "Mutation-admitGroupPass"  = { type = "Mutation", field = "admitGroupPass" }
+    "Mutation-createVisitPass" = { type = "Mutation", field = "createVisitPass" }
+    "Mutation-cancelVisitPass" = { type = "Mutation", field = "cancelVisitPass" }
   }
 }
 
@@ -269,6 +296,68 @@ resource "aws_appsync_resolver" "visitors" {
   type        = each.value.type
   field       = each.value.field
   data_source = aws_appsync_datasource.lambda["visitors-resolver"].name
+}
+
+# -----------------------------------------------------------------------------
+# Resolvers — Finance multi-resolver
+# -----------------------------------------------------------------------------
+locals {
+  finance_resolver_fields = {
+    # Queries
+    "Query-getFinanceConfig"      = { type = "Query", field = "getFinanceConfig" }
+    "Query-listCharges"           = { type = "Query", field = "listCharges" }
+    "Query-listUnitCharges"       = { type = "Query", field = "listUnitCharges" }
+    "Query-listPayments"          = { type = "Query", field = "listPayments" }
+    "Query-listUnitPayments"      = { type = "Query", field = "listUnitPayments" }
+    "Query-getUnitBalance"        = { type = "Query", field = "getUnitBalance" }
+    "Query-listBalances"          = { type = "Query", field = "listBalances" }
+    "Query-getFinanceSummary"     = { type = "Query", field = "getFinanceSummary" }
+    "Query-listMyPaymentReceipts" = { type = "Query", field = "listMyPaymentReceipts" }
+    "Query-listPaymentReceipts"   = { type = "Query", field = "listPaymentReceipts" }
+    # Mutations
+    "Mutation-setFinanceConfig"       = { type = "Mutation", field = "setFinanceConfig" }
+    "Mutation-createCharge"           = { type = "Mutation", field = "createCharge" }
+    "Mutation-generateMonthlyCharges" = { type = "Mutation", field = "generateMonthlyCharges" }
+    "Mutation-registerPayment"        = { type = "Mutation", field = "registerPayment" }
+    "Mutation-applyLateFees"          = { type = "Mutation", field = "applyLateFees" }
+    "Mutation-getReceiptUploadUrl"    = { type = "Mutation", field = "getReceiptUploadUrl" }
+    "Mutation-createPaymentReceipt"   = { type = "Mutation", field = "createPaymentReceipt" }
+    "Mutation-reviewPaymentReceipt"   = { type = "Mutation", field = "reviewPaymentReceipt" }
+  }
+}
+
+resource "aws_appsync_resolver" "finance" {
+  for_each = contains(keys(var.lambda_function_arns), "finance-resolver") ? local.finance_resolver_fields : {}
+
+  api_id      = aws_appsync_graphql_api.main.id
+  type        = each.value.type
+  field       = each.value.field
+  data_source = aws_appsync_datasource.lambda["finance-resolver"].name
+}
+
+locals {
+  operations_resolver_fields = {
+    "Query-listServiceSchedules"     = { type = "Query", field = "listServiceSchedules" }
+    "Query-listShifts"               = { type = "Query", field = "listShifts" }
+    "Query-getOnDuty"                = { type = "Query", field = "getOnDuty" }
+    "Query-listMaintenance"          = { type = "Query", field = "listMaintenance" }
+    "Mutation-saveServiceSchedule"   = { type = "Mutation", field = "saveServiceSchedule" }
+    "Mutation-deleteServiceSchedule" = { type = "Mutation", field = "deleteServiceSchedule" }
+    "Mutation-saveShift"             = { type = "Mutation", field = "saveShift" }
+    "Mutation-deleteShift"           = { type = "Mutation", field = "deleteShift" }
+    "Mutation-saveMaintenance"       = { type = "Mutation", field = "saveMaintenance" }
+    "Mutation-setMaintenanceStatus"  = { type = "Mutation", field = "setMaintenanceStatus" }
+    "Mutation-deleteMaintenance"     = { type = "Mutation", field = "deleteMaintenance" }
+  }
+}
+
+resource "aws_appsync_resolver" "operations" {
+  for_each = contains(keys(var.lambda_function_arns), "operations-resolver") ? local.operations_resolver_fields : {}
+
+  api_id      = aws_appsync_graphql_api.main.id
+  type        = each.value.type
+  field       = each.value.field
+  data_source = aws_appsync_datasource.lambda["operations-resolver"].name
 }
 
 # -----------------------------------------------------------------------------
@@ -356,3 +445,33 @@ resource "aws_iam_role_policy_attachment" "appsync_logs" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSAppSyncPushToCloudWatchLogs"
 }
 
+
+# -----------------------------------------------------------------------------
+# Resolvers — Assemblies multi-resolver
+# -----------------------------------------------------------------------------
+locals {
+  assemblies_resolver_fields = {
+    "Query-listAssemblies"       = { type = "Query", field = "listAssemblies" }
+    "Query-getAssembly"          = { type = "Query", field = "getAssembly" }
+    "Query-getAssemblyResults"   = { type = "Query", field = "getAssemblyResults" }
+    "Query-listUnitOwnership"    = { type = "Query", field = "listUnitOwnership" }
+    "Mutation-createAssembly"    = { type = "Mutation", field = "createAssembly" }
+    "Mutation-updateAssembly"    = { type = "Mutation", field = "updateAssembly" }
+    "Mutation-deleteAssembly"    = { type = "Mutation", field = "deleteAssembly" }
+    "Mutation-setAssemblyStatus" = { type = "Mutation", field = "setAssemblyStatus" }
+    "Mutation-castVote"          = { type = "Mutation", field = "castVote" }
+    "Mutation-checkInAssembly"   = { type = "Mutation", field = "checkInAssembly" }
+    "Mutation-recordVote"        = { type = "Mutation", field = "recordVote" }
+    "Mutation-markAttendance"    = { type = "Mutation", field = "markAttendance" }
+    "Mutation-setUnitOwnership"  = { type = "Mutation", field = "setUnitOwnership" }
+  }
+}
+
+resource "aws_appsync_resolver" "assemblies" {
+  for_each = contains(keys(var.lambda_function_arns), "assemblies-resolver") ? local.assemblies_resolver_fields : {}
+
+  api_id      = aws_appsync_graphql_api.main.id
+  type        = each.value.type
+  field       = each.value.field
+  data_source = aws_appsync_datasource.lambda["assemblies-resolver"].name
+}

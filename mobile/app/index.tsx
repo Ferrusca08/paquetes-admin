@@ -16,7 +16,7 @@ export default function Index() {
 
   if (!user) return <Redirect href="/(auth)/login" />;
 
-  if (user.role === 'RESIDENT') return <Redirect href="/(resident)/" />;
+  if (user.role === 'RESIDENT') return <Redirect href="/(resident)/(tabs)" />;
 
-  return <Redirect href="/(guard)/" />;
+  return <Redirect href="/(guard)/(tabs)" />;
 }

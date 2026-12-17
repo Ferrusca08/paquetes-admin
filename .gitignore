@@ -64,3 +64,9 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+
+# Local caches
+mobile/.npm-cache/
+__pycache__/
+*.pyc
+mobile/android/app/debug.keystore

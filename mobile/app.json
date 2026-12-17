@@ -1,34 +1,33 @@
 {
   "expo": {
-    "name": "PackTrack",
-    "slug": "packtrack",
+    "name": "UrbantIA",
+    "slug": "urbantia",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "newArchEnabled": true,
-    "scheme": "packtrack",
+    "scheme": "urbantia",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.packtrack.app"
+      "bundleIdentifier": "com.urbantia.app"
     },
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#2563EB"
       },
-      "package": "com.packtrack.app"
+      "package": "com.urbantia.app"
     },
     "plugins": [
       "expo-router",
       [
         "expo-camera",
         {
-          "cameraPermission": "PackTrack necesita acceso a la cámara para tomar fotos de etiquetas y evidencia de entrega."
+          "cameraPermission": "UrbantIA necesita acceso a la cámara para tomar fotos de etiquetas y evidencia de entrega."
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "PackTrack necesita acceso a tus fotos para adjuntar evidencia de entrega."
+          "photosPermission": "UrbantIA necesita acceso a tus fotos para adjuntar evidencias y comprobantes de pago."
         }
       ],
       [
@@ -39,7 +38,19 @@
           "defaultChannel": "paquetes",
           "sounds": []
         }
-      ]
+      ],
+      "expo-status-bar",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "UrbantIA necesita el micrófono para dictar los datos de los paquetes.",
+          "speechRecognitionPermission": "UrbantIA usa el reconocimiento de voz para llenar el registro de paquetes por dictado.",
+          "androidSpeechServicePackages": [
+            "com.google.android.googlequicksearchbox"
+          ]
+        }
+      ],
+      "expo-font"
     ]
   }
 }

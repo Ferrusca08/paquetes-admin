@@ -1,5 +1,5 @@
 # =============================================================================
-# PackTrack — Cognito Module
+# UrbantIA — Cognito Module
 # =============================================================================
 # Creates: User Pool, App Client (mobile SRP), 3 user groups.
 # =============================================================================
@@ -89,7 +89,7 @@ resource "aws_cognito_user_pool" "main" {
 
   verification_message_template {
     default_email_option = "CONFIRM_WITH_CODE"
-    email_subject        = "PackTrack — Código de verificación"
+    email_subject        = "UrbantIA — Código de verificación"
     email_message        = "Tu código de verificación es: {####}"
   }
 }

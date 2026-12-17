@@ -1,8 +1,8 @@
 # =============================================================================
-# PackTrack — S3 Module
+# UrbantIA — S3 Module
 # =============================================================================
 # Bucket for package label photos and delivery evidence.
-# Globally unique name: packtrack-<env>-uploads-<accountId>
+# Globally unique name: urbantia-<env>-uploads-<accountId>
 # =============================================================================
 
 # -----------------------------------------------------------------------------

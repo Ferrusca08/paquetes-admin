@@ -1,5 +1,5 @@
 /**
- * PackTrack — admin-resolver Lambda Handler
+ * UrbantIA — admin-resolver Lambda Handler
  *
  * Multi-resolver: handles all admin CRUD operations and resident management.
  *
@@ -27,6 +27,7 @@ import {
   AdminDeleteUserCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { requireStaff, listBuildingResidents, activeAccountKeys, isActiveIn } from "../shared/accounts.js";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { SNSClient, PublishCommand } from "@aws-sdk/client-sns";
 import { docClient } from "../shared/dynamo-client.js";
@@ -149,13 +150,15 @@ async function provisionUser(opts: {
   return sub || opts.email;
 }
 
-export const handler = async (event: AppSyncResolverEvent) => {
+export const handler = async (event: AppSyncResolverEvent<any>) => {
   const field = event.info.fieldName;
 
   if (ADMIN_ONLY.has(field)) requireAdmin(event);
 
   switch (field) {
     // ─── Queries ──────────────────────────────────────────────────────
+    case "getMyProfile":
+      return getMyProfile(event);
     case "getBuilding":
       return getBuilding(event);
     case "listBuildings":
@@ -164,10 +167,20 @@ export const handler = async (event: AppSyncResolverEvent) => {
       return listTowers(event);
     case "listUnits":
       return listUnits(event);
+    // Resident directory (names, contact, household): guards and admins only;
+    // a guard only for their own building.
     case "listResidents":
+      requireStaff(event, (event.arguments as { buildingId: string }).buildingId);
       return listResidents(event);
     case "searchResidents":
+      requireStaff(event, (event.arguments as { buildingId: string }).buildingId);
       return searchResidents(event);
+    case "listMyHousehold":
+      return listMyHousehold(event);
+    case "addHouseholdMember":
+      return addHouseholdMember(event);
+    case "removeHouseholdMember":
+      return removeHouseholdMember(event);
 
     // ─── Building Mutations ──────────────────────────────────────────
     case "createBuilding":
@@ -210,6 +223,25 @@ export const handler = async (event: AppSyncResolverEvent) => {
       return createGuard(event as AppSyncResolverEvent<{ input: CreateGuardInput }>);
     case "listGuards":
       return listGuards(event as AppSyncResolverEvent<{ buildingId: string }>);
+    case "listGuardNames": {
+      // Guards of the building may read just the names (autocomplete).
+      const b = (event.arguments as { buildingId: string }).buildingId;
+      requireStaff(event, b);
+      // Roster = guard shifts (real people; several may share one phone/account)
+      // + Cognito guard accounts. Shift names come first: they are the people.
+      const [{ items }, shifts] = await Promise.all([
+        listGuards({ ...event, arguments: { buildingId: b } } as AppSyncResolverEvent<{ buildingId: string }>),
+        docClient.send(new QueryCommand({
+          TableName: TABLE_NAME,
+          KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
+          ExpressionAttributeValues: { ":pk": PK.building(b), ":sk": SK.shiftPrefix },
+        })),
+      ]);
+      const roster = ((shifts.Items || []) as Array<{ role?: string; personName?: string }>)
+        .filter((s) => s.role === "GUARD" && s.personName).map((s) => s.personName!.trim()).sort();
+      const accounts = items.map((g) => g.fullName).filter((n) => n && !n.includes("@")).sort();
+      return [...new Set([...roster, ...(roster.length ? [] : accounts)])];
+    }
     case "deleteGuard":
       return deleteGuard(event as AppSyncResolverEvent<{ username: string }>);
 
@@ -267,6 +299,35 @@ export const handler = async (event: AppSyncResolverEvent) => {
 // ═══════════════════════════════════════════════════════════════════════════
 // BUILDING
 // ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * The signed-in resident's own profile (unit, tower, building name), resolved
+ * from their Cognito claims — never from client-sent ids.
+ */
+async function getMyProfile(event: AppSyncResolverEvent) {
+  const claims = (event.identity?.claims || {}) as Record<string, unknown>;
+  const buildingId = typeof claims["custom:buildingId"] === "string" ? (claims["custom:buildingId"] as string) : "";
+  const residentId = typeof claims["custom:residentId"] === "string" ? (claims["custom:residentId"] as string) : "";
+  if (!buildingId || !residentId) return null;
+  const [r, b] = await Promise.all([
+    docClient.send(new GetCommand({ TableName: TABLE_NAME, Key: { PK: PK.building(buildingId), SK: SK.resident(residentId) } })),
+    docClient.send(new GetCommand({ TableName: TABLE_NAME, Key: { PK: PK.building(buildingId), SK: SK.meta } })),
+  ]);
+  const res = r.Item as ResidentItem | undefined;
+  if (!res) return null;
+  return {
+    id: res.id,
+    buildingId,
+    buildingName: (b.Item as BuildingItem | undefined)?.name ?? null,
+    towerId: res.towerId,
+    towerName: res.towerName ?? null,
+    unitId: res.unitId,
+    unitNumber: res.unitNumber ?? null,
+    fullName: res.fullName,
+    email: res.email ?? null,
+    phone: res.phone ?? null,
+  };
+}
 
 async function getBuilding(event: AppSyncResolverEvent<{ id: string }>) {
   const { id } = event.arguments;
@@ -586,8 +647,18 @@ async function listResidents(
     }),
   );
 
+  const household = await householdByResident(buildingId);
+  // App status only when asked for (one ListUsers sweep of the pool).
+  const wantsStatus = (event.info.selectionSetList || []).some((f) => f.endsWith("appStatus"));
+  const active = wantsStatus ? await activeAccountKeys() : null;
   return {
-    items: (result.Items as ResidentItem[]).map(residentToGraphQL),
+    items: (result.Items as ResidentItem[]).map((r) => ({
+      ...residentToGraphQL(r),
+      householdNames: household.get(r.id) ?? [],
+      // PUSH: gets notifications · ACCOUNT: signed up but no push (sees the
+      // code only if they open the app) · NONE: no app account at all.
+      ...(active ? { appStatus: r.pushToken ? "PUSH" : isActiveIn(active, r) ? "ACCOUNT" : "NONE" } : {}),
+    })),
     nextToken: result.LastEvaluatedKey
       ? Buffer.from(JSON.stringify(result.LastEvaluatedKey)).toString("base64url")
       : null,
@@ -598,27 +669,162 @@ async function searchResidents(
   event: AppSyncResolverEvent<{ buildingId: string; query: string; limit?: number }>,
 ) {
   const { buildingId, query, limit = 10 } = event.arguments;
-  const normalizedQuery = normalizeName(query);
+  const q = normalizeName(query);
+  if (!q) return { items: [], nextToken: null };
 
-  // Query all residents in the building and filter by normalized name
-  const result = await docClient.send(
-    new QueryCommand({
-      TableName: TABLE_NAME,
-      KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
-      FilterExpression: "contains(nameNormalized, :query)",
-      ExpressionAttributeValues: {
-        ":pk": PK.building(buildingId),
-        ":sk": "RES#",
-        ":query": normalizedQuery,
-      },
-      Limit: limit * 5, // Over-fetch to account for filter
-    }),
+  // Load every resident (the old Limit-before-filter query missed matches in
+  // larger buildings) and also match the people who live with them.
+  const [residents, members] = await Promise.all([
+    listBuildingResidents(buildingId),
+    listBuildingMembers(buildingId),
+  ]);
+  const household = groupMembers(members);
+  const memberHit = new Set(
+    members.filter((m) => m.nameNormalized.includes(q)).map((m) => m.residentId),
   );
+  const items = residents
+    .filter((r) => r.nameNormalized.includes(q) || memberHit.has(r.id))
+    .slice(0, limit)
+    .map((r) => ({ ...residentToGraphQL(r), householdNames: household.get(r.id) ?? [] }));
+  return { items, nextToken: null };
+}
 
+// ═══════════════════════════════════════════════════════════════════════════
+// HOUSEHOLD — people who live with a resident (partner, family, roommate…)
+// ═══════════════════════════════════════════════════════════════════════════
+
+interface MemberItem {
+  PK: string;
+  SK: string;
+  entityType: "MEMBER";
+  id: string;
+  buildingId: string;
+  unitId: string;
+  residentId: string;
+  fullName: string;
+  nameNormalized: string;
+  relation?: string;
+  createdAt: string;
+}
+
+const MAX_MEMBERS = 10;
+
+async function listBuildingMembers(buildingId: string): Promise<MemberItem[]> {
+  const out: MemberItem[] = [];
+  let start: Record<string, unknown> | undefined;
+  do {
+    const r = await docClient.send(
+      new QueryCommand({
+        TableName: TABLE_NAME,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
+        ExpressionAttributeValues: { ":pk": PK.building(buildingId), ":sk": "MEMBER#" },
+        ExclusiveStartKey: start,
+      }),
+    );
+    out.push(...((r.Items as MemberItem[]) || []));
+    start = r.LastEvaluatedKey;
+  } while (start);
+  return out;
+}
+
+function groupMembers(members: MemberItem[]): Map<string, string[]> {
+  const m = new Map<string, string[]>();
+  for (const x of members) m.set(x.residentId, [...(m.get(x.residentId) || []), x.fullName]);
+  return m;
+}
+
+async function householdByResident(buildingId: string) {
+  return groupMembers(await listBuildingMembers(buildingId));
+}
+
+function memberOut(m: MemberItem) {
   return {
-    items: (result.Items as ResidentItem[]).slice(0, limit).map(residentToGraphQL),
-    nextToken: null,
+    id: m.id,
+    buildingId: m.buildingId,
+    unitId: m.unitId,
+    residentId: m.residentId,
+    fullName: m.fullName,
+    relation: m.relation ?? null,
+    createdAt: m.createdAt,
   };
+}
+
+/** The signed-in resident (from token claims) and their record. */
+async function currentResident(event: AppSyncResolverEvent<any>) {
+  const claims = (event.identity?.claims || {}) as Record<string, unknown>;
+  const buildingId = typeof claims["custom:buildingId"] === "string" ? (claims["custom:buildingId"] as string) : "";
+  const residentId = typeof claims["custom:residentId"] === "string" ? (claims["custom:residentId"] as string) : "";
+  if (!buildingId || !residentId) throw new Error("Unauthorized: resident account required");
+  const r = await docClient.send(
+    new GetCommand({ TableName: TABLE_NAME, Key: { PK: PK.building(buildingId), SK: SK.resident(residentId) } }),
+  );
+  const res = r.Item as ResidentItem | undefined;
+  if (!res) throw new NotFoundError("Resident", residentId);
+  return res;
+}
+
+async function listMyHousehold(event: AppSyncResolverEvent<any>) {
+  const me = await currentResident(event);
+  const members = await listBuildingMembers(me.buildingId);
+  return members
+    .filter((m) => m.residentId === me.id)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .map(memberOut);
+}
+
+async function addHouseholdMember(
+  event: AppSyncResolverEvent<{ input: { fullName: string; relation?: string } }>,
+) {
+  const me = await currentResident(event);
+  const fullName = (event.arguments.input.fullName || "").replace(/\s+/g, " ").trim();
+  if (fullName.length < 3 || fullName.length > 80 || !/[a-záéíóúñü]/i.test(fullName)) {
+    throw new ValidationError("Escribe el nombre completo (como aparece en sus paquetes).");
+  }
+  const relation = (event.arguments.input.relation || "").trim().slice(0, 30) || undefined;
+  const nameNormalized = normalizeName(fullName);
+
+  const mine = (await listBuildingMembers(me.buildingId)).filter((m) => m.residentId === me.id);
+  if (mine.length >= MAX_MEMBERS) throw new ValidationError(`Máximo ${MAX_MEMBERS} personas.`);
+  if (mine.some((m) => m.nameNormalized === nameNormalized) || me.nameNormalized === nameNormalized) {
+    throw new ValidationError("Esa persona ya está registrada.");
+  }
+
+  const item: MemberItem = {
+    PK: PK.building(me.buildingId),
+    SK: SK.member(generateId()),
+    entityType: "MEMBER",
+    id: "",
+    buildingId: me.buildingId,
+    unitId: me.unitId,
+    residentId: me.id,
+    fullName,
+    nameNormalized,
+    relation,
+    createdAt: now(),
+  };
+  item.id = item.SK.slice("MEMBER#".length);
+  await docClient.send(new PutCommand({ TableName: TABLE_NAME, Item: item }));
+  return memberOut(item);
+}
+
+async function removeHouseholdMember(event: AppSyncResolverEvent<{ id: string }>) {
+  const me = await currentResident(event);
+  const { id } = event.arguments;
+  try {
+    await docClient.send(
+      new DeleteCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: PK.building(me.buildingId), SK: SK.member(id) },
+        // Only the resident who added them can remove them.
+        ConditionExpression: "residentId = :me",
+        ExpressionAttributeValues: { ":me": me.id },
+      }),
+    );
+  } catch (e: any) {
+    if (e?.name === "ConditionalCheckFailedException") throw new NotFoundError("HouseholdMember", id);
+    throw e;
+  }
+  return id;
 }
 
 async function createResident(
@@ -918,7 +1124,7 @@ async function createAnnouncement(
       await sns.send(
         new PublishCommand({
           TopicArn: process.env.NOTIFICATION_TOPIC_ARN,
-          Subject: "PackTrack:ANNOUNCEMENT",
+          Subject: "UrbantIA:ANNOUNCEMENT",
           Message: JSON.stringify({
             type: "ANNOUNCEMENT",
             buildingId: input.buildingId,

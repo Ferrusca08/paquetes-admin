@@ -1,27 +1,30 @@
 // ============================================================
-// PackTrack — GraphQL Operations (Queries & Mutations)
+// UrbantIA — GraphQL Operations (Queries & Mutations)
 // ============================================================
 
 // ─── Fragment ────────────────────────────────────────────────
 
 const PACKAGE_FIELDS = /* GraphQL */ `
   id buildingId towerId unitId residentId
-  residentName recipientName towerName unitNumber
+  residentName recipientName packageType packageDescription towerName unitNumber
   status carrier trackingNumber
   labelPhotoKey evidencePhotoKey
-  pickupCode registeredBy receivedByName deliveredBy deliveredAt
-  notifiedAt createdAt updatedAt expiresAt
+  pickupCode registeredBy receivedByName deliveredBy deliveredByName deliveredAt
+  notifiedAt noticeVia noticeAt residentReachable createdAt updatedAt expiresAt
+  shareToken sharedPickerName
+  escalationStage reminderCount returnedAt returnedByName returnReason
 `;
 
 // Same as PACKAGE_FIELDS but WITHOUT pickupCode — the pickup code must only
 // ever reach the resident, never the guard's browseable lists.
 const GUARD_PACKAGE_FIELDS = /* GraphQL */ `
   id buildingId towerId unitId residentId
-  residentName recipientName towerName unitNumber
+  residentName recipientName packageType packageDescription towerName unitNumber
   status carrier trackingNumber
   labelPhotoKey evidencePhotoKey
-  registeredBy receivedByName deliveredBy deliveredAt
+  registeredBy receivedByName deliveredBy deliveredByName deliveredAt
   notifiedAt createdAt updatedAt expiresAt
+  escalationStage reminderCount returnedAt returnedByName returnReason
 `;
 
 // ─── Queries ─────────────────────────────────────────────────
@@ -75,8 +78,16 @@ export const searchResidents = /* GraphQL */ `
     searchResidents(buildingId: $buildingId, query: $query, limit: $limit) {
       items {
         id buildingId towerId unitId
-        fullName phone email towerName unitNumber createdAt
+        fullName phone email towerName unitNumber householdNames createdAt
       }
+    }
+  }
+`;
+
+export const listTowers = /* GraphQL */ `
+  query ListTowers($buildingId: ID!, $limit: Int) {
+    listTowers(buildingId: $buildingId, limit: $limit) {
+      items { id name }
     }
   }
 `;
@@ -86,9 +97,28 @@ export const listResidents = /* GraphQL */ `
     listResidents(buildingId: $buildingId, limit: $limit) {
       items {
         id buildingId towerId unitId
-        fullName phone email towerName unitNumber createdAt
+        fullName phone email towerName unitNumber householdNames createdAt
       }
     }
+  }
+`;
+
+// ─── Household (resident): people who live with them ─────────
+export const listMyHousehold = /* GraphQL */ `
+  query ListMyHousehold {
+    listMyHousehold { id fullName relation createdAt }
+  }
+`;
+
+export const addHouseholdMember = /* GraphQL */ `
+  mutation AddHouseholdMember($input: AddHouseholdMemberInput!) {
+    addHouseholdMember(input: $input) { id fullName relation createdAt }
+  }
+`;
+
+export const removeHouseholdMember = /* GraphQL */ `
+  mutation RemoveHouseholdMember($id: ID!) {
+    removeHouseholdMember(id: $id)
   }
 `;
 
@@ -110,6 +140,31 @@ export const registerPackage = /* GraphQL */ `
   }
 `;
 
+// ─── Shared pickup slip (resident → whoever picks up; guard scans) ─────
+
+export const sharePackagePickup = /* GraphQL */ `
+  mutation SharePackagePickup($buildingId: ID!, $packageId: ID!, $pickerName: String) {
+    sharePackagePickup(buildingId: $buildingId, packageId: $packageId, pickerName: $pickerName) {
+      shareToken pickerName shareUrlPath
+    }
+  }
+`;
+
+export const revokePackagePickupShare = /* GraphQL */ `
+  mutation RevokePackagePickupShare($buildingId: ID!, $packageId: ID!) {
+    revokePackagePickupShare(buildingId: $buildingId, packageId: $packageId)
+  }
+`;
+
+export const verifyPackagePickupShare = /* GraphQL */ `
+  query VerifyPackagePickupShare($token: String!) {
+    verifyPackagePickupShare(token: $token) {
+      ${GUARD_PACKAGE_FIELDS}
+      sharedPickerName
+    }
+  }
+`;
+
 export const confirmPickup = /* GraphQL */ `
   mutation ConfirmPickup($input: ConfirmPickupInput!) {
     confirmPickup(input: $input) {
@@ -118,9 +173,60 @@ export const confirmPickup = /* GraphQL */ `
   }
 `;
 
+// Guard: pending packages by unit ("Dublin 1003"), with app-account status.
+export const findUnitPendingPackages = /* GraphQL */ `
+  query FindUnitPendingPackages($buildingId: ID!, $query: String!) {
+    findUnitPendingPackages(buildingId: $buildingId, query: $query) {
+      unitId towerId towerName unitNumber hasActiveAccount residentNames
+      packages { ${GUARD_PACKAGE_FIELDS} }
+    }
+  }
+`;
+
+// Guard: packages of a unit delivered in the last N days (default 15), with proof.
+export const findUnitDeliveredPackages = /* GraphQL */ `
+  query FindUnitDeliveredPackages($buildingId: ID!, $query: String!, $days: Int) {
+    findUnitDeliveredPackages(buildingId: $buildingId, query: $query, days: $days) {
+      id residentName recipientName packageType packageDescription towerName unitNumber
+      carrier trackingNumber createdAt receivedByName
+      deliveredAt deliveredByName deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl
+      signatureMissing evidenceMissing
+    }
+  }
+`;
+
+// Staff: delivered packages + evidence, with filters (text, dates, method, carrier).
+export const searchDeliveredPackages = /* GraphQL */ `
+  query SearchDeliveredPackages($buildingId: ID!, $filter: DeliveredPackagesFilter) {
+    searchDeliveredPackages(buildingId: $buildingId, filter: $filter) {
+      id residentName recipientName packageType packageDescription towerName unitNumber
+      carrier trackingNumber createdAt receivedByName
+      deliveredAt deliveredByName deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl
+      signatureMissing evidenceMissing
+    }
+  }
+`;
+
+// Guard offline cache: every unit with pending packages.
+export const pendingPickupSnapshot = /* GraphQL */ `
+  query PendingPickupSnapshot($buildingId: ID!) {
+    pendingPickupSnapshot(buildingId: $buildingId) {
+      unitId towerId towerName unitNumber hasActiveAccount residentNames
+      packages { ${GUARD_PACKAGE_FIELDS} }
+    }
+  }
+`;
+
+// Guard names of the building, for the "received by" autocomplete.
+export const listGuardNames = /* GraphQL */ `
+  query ListGuardNames($buildingId: ID!) {
+    listGuardNames(buildingId: $buildingId)
+  }
+`;
+
 export const markPackageReturned = /* GraphQL */ `
-  mutation MarkPackageReturned($buildingId: ID!, $packageId: ID!) {
-    markPackageReturned(buildingId: $buildingId, packageId: $packageId) {
+  mutation MarkPackageReturned($buildingId: ID!, $packageId: ID!, $reason: String) {
+    markPackageReturned(buildingId: $buildingId, packageId: $packageId, reason: $reason) {
       ${GUARD_PACKAGE_FIELDS}
     }
   }
@@ -143,19 +249,29 @@ export const processLabel = /* GraphQL */ `
   }
 `;
 
+// Voice dictation → structured package fields (Claude on Bedrock).
+export const parsePackageDictation = /* GraphQL */ `
+  mutation ParsePackageDictation($buildingId: ID!, $text: String!) {
+    parsePackageDictation(buildingId: $buildingId, text: $text) {
+      suggestedName suggestedTowerName suggestedUnitNumber
+      suggestedTrackingNumber suggestedCarrier nameCandidates rawText confidence
+    }
+  }
+`;
+
 // ─── Visits (guard) ───────────────────────────────────────────
 
 export const checkInVisit = /* GraphQL */ `
   mutation CheckInVisit($input: CheckInVisitInput!) {
     checkInVisit(input: $input) {
-      id visitorName towerName unitNumber status badgeToken checkInAt
+      id visitorName towerName unitNumber status badgeToken checkInAt residentNotified
     }
   }
 `;
 
 export const checkOutVisit = /* GraphQL */ `
-  mutation CheckOutVisit($token: String!) {
-    checkOutVisit(token: $token) {
+  mutation CheckOutVisit($token: String!, $at: AWSDateTime) {
+    checkOutVisit(token: $token, at: $at) {
       id visitorName status checkOutAt
     }
   }
@@ -246,6 +362,186 @@ export const cancelReservation = /* GraphQL */ `
   }
 `;
 
+// ─── Finance (admin) ─────────────────────────────────────────
+
+export const getFinanceConfig = /* GraphQL */ `
+  query GetFinanceConfig($buildingId: ID!) {
+    getFinanceConfig(buildingId: $buildingId) {
+      buildingId monthlyFee gracePeriodDays lateFeePercent
+      bankName bankClabe bankHolder createdAt updatedAt
+    }
+  }
+`;
+
+export const listCharges = /* GraphQL */ `
+  query ListCharges(
+    $buildingId: ID!
+    $period: String
+    $status: ChargeStatus
+    $limit: Int
+    $nextToken: String
+  ) {
+    listCharges(
+      buildingId: $buildingId
+      period: $period
+      status: $status
+      limit: $limit
+      nextToken: $nextToken
+    ) {
+      items {
+        id buildingId unitId towerName unitNumber residentName
+        type status description amount lateFee totalDue
+        period dueDate paidAmount paidAt createdAt
+      }
+      nextToken
+    }
+  }
+`;
+
+export const listPayments = /* GraphQL */ `
+  query ListPayments(
+    $buildingId: ID!
+    $period: String
+    $limit: Int
+    $nextToken: String
+  ) {
+    listPayments(
+      buildingId: $buildingId
+      period: $period
+      limit: $limit
+      nextToken: $nextToken
+    ) {
+      items {
+        id buildingId unitId chargeId towerName unitNumber residentName
+        amount method speiReference notes registeredBy createdAt
+      }
+      nextToken
+    }
+  }
+`;
+
+export const listBalances = /* GraphQL */ `
+  query ListBalances($buildingId: ID!) {
+    listBalances(buildingId: $buildingId) {
+      items {
+        unitId buildingId towerName unitNumber residentName
+        balance speiReference lastPaymentAt updatedAt
+      }
+      nextToken
+    }
+  }
+`;
+
+export const getFinanceSummary = /* GraphQL */ `
+  query GetFinanceSummary($buildingId: ID!, $period: String!) {
+    getFinanceSummary(buildingId: $buildingId, period: $period) {
+      buildingId period totalCharged totalCollected totalPending
+      totalOverdue unitsTotal unitsPaid unitsOverdue
+    }
+  }
+`;
+
+export const setFinanceConfig = /* GraphQL */ `
+  mutation SetFinanceConfig($input: SetFinanceConfigInput!) {
+    setFinanceConfig(input: $input) {
+      buildingId monthlyFee gracePeriodDays lateFeePercent
+      bankName bankClabe bankHolder createdAt updatedAt
+    }
+  }
+`;
+
+export const createCharge = /* GraphQL */ `
+  mutation CreateCharge($input: CreateChargeInput!) {
+    createCharge(input: $input) {
+      id buildingId unitId towerName unitNumber residentName
+      type status description amount totalDue period dueDate createdAt
+    }
+  }
+`;
+
+export const generateMonthlyCharges = /* GraphQL */ `
+  mutation GenerateMonthlyCharges($input: GenerateMonthlyChargesInput!) {
+    generateMonthlyCharges(input: $input)
+  }
+`;
+
+export const registerPayment = /* GraphQL */ `
+  mutation RegisterPayment($input: RegisterPaymentInput!) {
+    registerPayment(input: $input) {
+      id buildingId unitId chargeId towerName unitNumber residentName
+      amount method speiReference notes registeredBy createdAt
+    }
+  }
+`;
+
+export const applyLateFees = /* GraphQL */ `
+  mutation ApplyLateFees($buildingId: ID!) {
+    applyLateFees(buildingId: $buildingId)
+  }
+`;
+
+// ─── Finance (resident) ──────────────────────────────────────
+
+export const listUnitCharges = /* GraphQL */ `
+  query ListUnitCharges($unitId: ID!, $limit: Int, $nextToken: String) {
+    listUnitCharges(unitId: $unitId, limit: $limit, nextToken: $nextToken) {
+      items {
+        id buildingId unitId towerName unitNumber residentName
+        type status description amount lateFee totalDue
+        period dueDate paidAmount paidAt createdAt
+      }
+      nextToken
+    }
+  }
+`;
+
+export const listUnitPayments = /* GraphQL */ `
+  query ListUnitPayments($unitId: ID!, $limit: Int, $nextToken: String) {
+    listUnitPayments(unitId: $unitId, limit: $limit, nextToken: $nextToken) {
+      items {
+        id buildingId unitId chargeId towerName unitNumber residentName
+        amount method speiReference notes registeredBy createdAt
+      }
+      nextToken
+    }
+  }
+`;
+
+export const getUnitBalance = /* GraphQL */ `
+  query GetUnitBalance($buildingId: ID!, $unitId: ID!) {
+    getUnitBalance(buildingId: $buildingId, unitId: $unitId) {
+      unitId buildingId towerName unitNumber residentName
+      balance speiReference lastPaymentAt updatedAt
+    }
+  }
+`;
+
+// ─── Operations (resident view) ──────────────────────────────
+
+export const getOnDuty = /* GraphQL */ `
+  query GetOnDuty($buildingId: ID!) {
+    getOnDuty(buildingId: $buildingId) {
+      id personName role phone startTime endTime
+    }
+  }
+`;
+
+export const listServiceSchedules = /* GraphQL */ `
+  query ListServiceSchedules($buildingId: ID!) {
+    listServiceSchedules(buildingId: $buildingId) {
+      items { id title category days startTime endTime notes }
+    }
+  }
+`;
+
+export const listMaintenance = /* GraphQL */ `
+  query ListMaintenance($buildingId: ID!) {
+    listMaintenance(buildingId: $buildingId) {
+      items { id title description area status scheduledDate scheduledTime }
+    }
+  }
+`;
+
 // ─── Subscriptions ────────────────────────────────────────────
 
 export const onPackageRegistered = /* GraphQL */ `
@@ -267,5 +563,194 @@ export const onMyPackageUpdated = /* GraphQL */ `
 export const registerPushToken = /* GraphQL */ `
   mutation RegisterPushToken($residentId: ID!, $buildingId: ID!, $pushToken: String!) {
     registerPushToken(residentId: $residentId, buildingId: $buildingId, pushToken: $pushToken)
+  }
+`;
+
+// ─── Visit passes (resident-issued QR) ─────────────────────────────────────
+const VISIT_PASS_FIELDS = `
+  id visitorName notes towerName unitNumber validFrom validUntil
+  maxUses uses lastUsedAt status state passToken createdAt kind days startTime endTime
+`;
+
+export const listMyVisitPasses = /* GraphQL */ `
+  query ListMyVisitPasses {
+    listMyVisitPasses { items { ${VISIT_PASS_FIELDS} } }
+  }
+`;
+
+export const createVisitPass = /* GraphQL */ `
+  mutation CreateVisitPass($input: CreateVisitPassInput!) {
+    createVisitPass(input: $input) { ${VISIT_PASS_FIELDS} }
+  }
+`;
+
+export const cancelVisitPass = /* GraphQL */ `
+  mutation CancelVisitPass($passId: ID!) {
+    cancelVisitPass(passId: $passId) { id state status }
+  }
+`;
+
+// Guard side
+export const verifyVisitPass = /* GraphQL */ `
+  query VerifyVisitPass($token: String!) {
+    verifyVisitPass(token: $token) {
+      ${VISIT_PASS_FIELDS} residentName
+    }
+  }
+`;
+
+// Group (event) pass: count people in with the same QR.
+export const admitGroupPass = /* GraphQL */ `
+  mutation AdmitGroupPass($token: String!, $guests: Int!, $guestName: String, $clientId: ID, $at: AWSDateTime) {
+    admitGroupPass(token: $token, guests: $guests, guestName: $guestName, clientId: $clientId, at: $at) {
+      ${VISIT_PASS_FIELDS} residentName
+    }
+  }
+`;
+
+export const listGroupPasses = /* GraphQL */ `
+  query ListGroupPasses($buildingId: ID!) {
+    listGroupPasses(buildingId: $buildingId) { ${VISIT_PASS_FIELDS} residentName }
+  }
+`;
+
+export const redeemVisitPass = /* GraphQL */ `
+  mutation RedeemVisitPass($token: String!, $clientId: ID, $at: AWSDateTime, $badgeToken: String) {
+    redeemVisitPass(token: $token, clientId: $clientId, at: $at, badgeToken: $badgeToken) {
+      id buildingId visitorName towerId towerName unitId unitNumber
+      residentId status badgeToken checkInAt checkOutAt registeredBy residentNotified
+    }
+  }
+`;
+
+// ─── Resident profile ──────────────────────────────────────────────────────
+export const getMyProfile = /* GraphQL */ `
+  query GetMyProfile {
+    getMyProfile {
+      id buildingId buildingName towerId towerName unitId unitNumber fullName email phone
+    }
+  }
+`;
+
+// ─── Guard dashboard ───────────────────────────────────────────────────────
+export const listActiveVisits = /* GraphQL */ `
+  query ListActiveVisits($buildingId: ID!) {
+    listActiveVisits(buildingId: $buildingId) {
+      items { id visitorName towerName unitNumber checkInAt badgeToken }
+    }
+  }
+`;
+
+export const getBuilding = /* GraphQL */ `
+  query GetBuilding($id: ID!) {
+    getBuilding(id: $id) { id name address }
+  }
+`;
+
+// ─── Payment receipts (resident uploads proof of transfer/deposit) ───
+export const getReceiptUploadUrl = /* GraphQL */ `
+  mutation GetReceiptUploadUrl($fileExtension: String!) {
+    getReceiptUploadUrl(fileExtension: $fileExtension) { uploadUrl uploadKey }
+  }
+`;
+
+export const createPaymentReceipt = /* GraphQL */ `
+  mutation CreatePaymentReceipt($input: CreatePaymentReceiptInput!) {
+    createPaymentReceipt(input: $input) {
+      id amount paidDate method notes status reviewNote imageUrl createdAt
+    }
+  }
+`;
+
+export const listMyPaymentReceipts = /* GraphQL */ `
+  query ListMyPaymentReceipts {
+    listMyPaymentReceipts {
+      items { id amount paidDate method notes status reviewNote reviewedAt imageUrl createdAt }
+    }
+  }
+`;
+
+// ─── Assemblies (digital assemblies & weighted voting) ───
+const ASSEMBLY_FIELDS = `
+  id title type status scheduledAt location description quorumRequired
+  convokedAt openedAt closedAt
+  agenda { id title description majority options { id label } }
+  myVotes { itemId optionId } myAttendance
+`;
+
+export const listAssemblies = /* GraphQL */ `
+  query ListAssemblies($buildingId: ID!) {
+    listAssemblies(buildingId: $buildingId) { id title type status scheduledAt location agenda { id } }
+  }
+`;
+
+export const getAssembly = /* GraphQL */ `
+  query GetAssembly($buildingId: ID!, $id: ID!) {
+    getAssembly(buildingId: $buildingId, id: $id) { ${ASSEMBLY_FIELDS} }
+  }
+`;
+
+export const getAssemblyResults = /* GraphQL */ `
+  query GetAssemblyResults($buildingId: ID!, $id: ID!) {
+    getAssemblyResults(buildingId: $buildingId, id: $id) {
+      weighting totalUnits presentUnits presentWeight quorumRequired quorumReached final
+      items { itemId castUnits castWeight winnerOptionId winnerLabel decided options { optionId label votes weight pctOfCast } }
+    }
+  }
+`;
+
+export const castVote = /* GraphQL */ `
+  mutation CastVote($input: CastVoteInput!) {
+    castVote(input: $input) { itemId optionId }
+  }
+`;
+
+export const checkInAssembly = /* GraphQL */ `
+  mutation CheckInAssembly($assemblyId: ID!) {
+    checkInAssembly(assemblyId: $assemblyId)
+  }
+`;
+
+// ─── Residents without the app (manual notice, staff-created passes) ───
+export const listPackagesToNotice = /* GraphQL */ `
+  query ListPackagesToNotice($buildingId: ID!) {
+    listPackagesToNotice(buildingId: $buildingId) {
+      package { id unitId residentId residentName recipientName towerName unitNumber carrier createdAt noticeAt noticeVia }
+      residentPhone daysWaiting reminder
+    }
+  }
+`;
+
+export const listForgottenPackages = /* GraphQL */ `
+  query ListForgottenPackages($buildingId: ID!) {
+    listForgottenPackages(buildingId: $buildingId) {
+      package { id unitId residentId residentName recipientName towerName unitNumber carrier trackingNumber createdAt }
+      daysWaiting stage returnDate reminderCount lastReminderAt residentPhone residentHasApp
+    }
+  }
+`;
+
+export const markPackageNoticed = /* GraphQL */ `
+  mutation MarkPackageNoticed($buildingId: ID!, $packageIds: [ID!]!, $via: String!) {
+    markPackageNoticed(buildingId: $buildingId, packageIds: $packageIds, via: $via)
+  }
+`;
+
+export const listExpectedVisits = /* GraphQL */ `
+  query ListExpectedVisits($buildingId: ID!) {
+    listExpectedVisits(buildingId: $buildingId) {
+      id visitorName residentName towerName unitNumber notes validFrom validUntil maxUses uses passToken createdByStaff kind state
+      days startTime endTime
+    }
+  }
+`;
+
+// Guard: passes usable today/tomorrow, cached for offline validation.
+export const listOfflinePasses = /* GraphQL */ `
+  query ListOfflinePasses($buildingId: ID!) {
+    listOfflinePasses(buildingId: $buildingId) {
+      id visitorName residentName towerName unitNumber notes validFrom validUntil maxUses uses passToken createdByStaff kind state
+      days startTime endTime status
+    }
   }
 `;

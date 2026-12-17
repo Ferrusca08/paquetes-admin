@@ -1,34 +1,35 @@
 /**
- * PackTrack — reminder-handler Lambda
+ * UrbantIA — reminder-handler Lambda
  *
- * Triggered daily by EventBridge. Finds packages still waiting to be picked up
- * (RECIBIDO / NOTIFICADO) beyond a threshold and publishes a PACKAGE_REMINDER
- * event to SNS so send-notification pushes a nudge to the resident.
+ * Triggered daily by EventBridge. Escalates packages still waiting to be
+ * picked up (see shared/forgotten.ts):
+ *
+ *   day 3+   push reminder to the resident, every REMIND_EVERY_DAYS days
+ *   day 15+  the reminder says when the package will be returned ("último aviso");
+ *            the package appears in the admin panel / guard home as forgotten
+ *   day 30+  final notice: the guard is asked to return it to the carrier
+ *
+ * Each package records reminderCount / lastReminderAt / escalationStage so a
+ * resident is never nagged daily and the panel can show what was done.
  *
  * NOTE (scale): uses a table Scan with a filter — fine for a once-a-day batch at
  * MVP volume. For large buildings, switch to per-building GSI2 queries
  * (BLDG#<id>#ST#RECIBIDO) driven by a buildings list.
  */
-import { ScanCommand } from "@aws-sdk/lib-dynamodb";
+import { ScanCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { SNSClient, PublishCommand } from "@aws-sdk/client-sns";
 import { docClient } from "../shared/dynamo-client.js";
 import { TABLE_NAME } from "../shared/constants.js";
 import type { PackageItem } from "../shared/types.js";
 import { PackageStatus } from "../shared/types.js";
+import { FIRST_REMINDER_DAYS, daysWaiting, forgottenStage, reminderDue, returnDate } from "../shared/forgotten.js";
 
 const sns = new SNSClient({});
 
-/** Remind about packages older than this many days. */
-const REMINDER_AFTER_DAYS = 2;
-
 export const handler = async (): Promise<void> => {
   const topicArn = process.env.NOTIFICATION_TOPIC_ARN;
-  if (!topicArn) {
-    console.warn("[reminder] NOTIFICATION_TOPIC_ARN not set — nothing to do");
-    return;
-  }
-
-  const threshold = new Date(Date.now() - REMINDER_AFTER_DAYS * 86400_000).toISOString();
+  const now = Date.now();
+  const threshold = new Date(now - FIRST_REMINDER_DAYS * 86400_000).toISOString();
   const pending: PackageItem[] = [];
   let lastKey: Record<string, unknown> | undefined;
 
@@ -52,30 +53,74 @@ export const handler = async (): Promise<void> => {
     lastKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
   } while (lastKey);
 
-  console.log(`[reminder] ${pending.length} package(s) pending pickup > ${REMINDER_AFTER_DAYS}d`);
-
+  let reminded = 0;
+  let escalated = 0;
   for (const pkg of pending) {
-    const daysWaiting = Math.max(
-      1,
-      Math.floor((Date.now() - new Date(pkg.createdAt).getTime()) / 86400_000),
-    );
-    try {
-      await sns.send(
-        new PublishCommand({
-          TopicArn: topicArn,
-          Subject: "PackTrack:PACKAGE_REMINDER",
-          Message: JSON.stringify({
-            type: "PACKAGE_REMINDER",
-            buildingId: pkg.buildingId,
-            residentId: pkg.residentId,
-            towerName: pkg.towerName,
-            unitNumber: pkg.unitNumber,
-            daysWaiting,
+    const days = daysWaiting(pkg.createdAt, now);
+    const stage = forgottenStage(days);
+    const due = reminderDue(days, pkg.lastReminderAt, now);
+    const stageChanged = stage !== (pkg.escalationStage ?? "NINGUNO");
+    // Reaching the 15- or 30-day stage always notifies ("último aviso" / final notice).
+    const notify = due || (stageChanged && stage !== "RECORDATORIO");
+    if (!notify && !stageChanged) continue;
+
+    if (notify && topicArn) {
+      try {
+        await sns.send(
+          new PublishCommand({
+            TopicArn: topicArn,
+            Subject: "UrbantIA:PACKAGE_REMINDER",
+            Message: JSON.stringify({
+              type: "PACKAGE_REMINDER",
+              buildingId: pkg.buildingId,
+              residentId: pkg.residentId,
+              packageId: pkg.id,
+              carrier: pkg.carrier,
+              towerName: pkg.towerName,
+              unitNumber: pkg.unitNumber,
+              daysWaiting: days,
+              stage,
+              returnDate: returnDate(pkg.createdAt),
+            }),
           }),
+        );
+        reminded++;
+      } catch (err) {
+        console.error(`[reminder] publish failed for package ${pkg.id}:`, err);
+        continue; // retry tomorrow
+      }
+    }
+
+    try {
+      const ts = new Date(now).toISOString();
+      await docClient.send(
+        new UpdateCommand({
+          TableName: TABLE_NAME,
+          Key: { PK: pkg.PK, SK: pkg.SK },
+          UpdateExpression: [
+            "SET escalationStage = :stage",
+            stageChanged ? "escalatedAt = :ts" : "",
+            notify ? "lastReminderAt = :ts, reminderCount = if_not_exists(reminderCount, :zero) + :one" : "",
+          ].filter(Boolean).join(", "),
+          // Picked up / returned meanwhile → leave it alone.
+          ConditionExpression: "#st IN (:recibido, :notificado)",
+          ExpressionAttributeNames: { "#st": "status" },
+          ExpressionAttributeValues: {
+            ":stage": stage,
+            ":recibido": PackageStatus.RECIBIDO,
+            ":notificado": PackageStatus.NOTIFICADO,
+            ...(stageChanged || notify ? { ":ts": ts } : {}),
+            ...(notify ? { ":zero": 0, ":one": 1 } : {}),
+          },
         }),
       );
+      if (stageChanged) escalated++;
     } catch (err) {
-      console.error(`[reminder] publish failed for package ${pkg.id}:`, err);
+      if ((err as { name?: string }).name !== "ConditionalCheckFailedException") {
+        console.error(`[reminder] update failed for package ${pkg.id}:`, err);
+      }
     }
   }
+
+  console.log(`[reminder] ${pending.length} pending > ${FIRST_REMINDER_DAYS}d · ${reminded} reminded · ${escalated} escalated`);
 };

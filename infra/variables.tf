@@ -1,11 +1,11 @@
 # =============================================================================
-# PackTrack — Root Variables
+# UrbantIA — Root Variables
 # =============================================================================
 
 variable "project" {
   description = "Project name prefix for all resources"
   type        = string
-  default     = "packtrack"
+  default     = "urbantia"
 
   validation {
     condition     = can(regex("^[a-z][a-z0-9-]*$", var.project))
@@ -26,7 +26,7 @@ variable "environment" {
 variable "aws_region" {
   description = "AWS region for all resources"
   type        = string
-  default     = "mx-central-1"
+  default     = "us-east-2"
 }
 
 variable "aws_account_id" {

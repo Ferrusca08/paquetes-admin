@@ -1,5 +1,5 @@
 # =============================================================================
-# PackTrack — GitHub OIDC Module Variables
+# UrbantIA — GitHub OIDC Module Variables
 # =============================================================================
 
 variable "project" {

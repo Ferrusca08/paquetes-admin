@@ -13,6 +13,14 @@ import {
   appSignOut,
 } from '../lib/hooks/useAuth';
 import { setupPushNotifications } from '../lib/notifications';
+import {
+  useFonts,
+  PlusJakartaSans_600SemiBold,
+  PlusJakartaSans_700Bold,
+  PlusJakartaSans_800ExtraBold,
+} from '@expo-google-fonts/plus-jakarta-sans';
+import { View } from 'react-native';
+import { colors } from '../lib/theme';
 
 export default function RootLayout() {
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -20,6 +28,11 @@ export default function RootLayout() {
   const router = useRouter();
   const segments = useSegments();
   const navigationReady = useRef(false);
+  const [fontsLoaded, fontError] = useFonts({
+    PlusJakartaSans_600SemiBold,
+    PlusJakartaSans_700Bold,
+    PlusJakartaSans_800ExtraBold,
+  });
 
   const refreshUser = async () => {
     const u = await loadCurrentUser();
@@ -33,7 +46,7 @@ export default function RootLayout() {
 
   const maybeRegisterPushToken = (u: AuthUser | null) => {
     if (u?.role === 'RESIDENT' && u.residentId && u.buildingId) {
-      setupPushNotifications(u.residentId, u.buildingId);
+      setupPushNotifications(u.residentId, u.buildingId).catch((e) => console.warn("[notifications]", e));
     }
   };
 
@@ -77,18 +90,18 @@ export default function RootLayout() {
 
     if (inAuth) {
       if (user.role === 'GUARD' || user.role === 'ADMIN') {
-        router.replace('/(guard)/');
+        router.replace('/(guard)/(tabs)');
       } else {
-        router.replace('/(resident)/');
+        router.replace('/(resident)/(tabs)');
       }
       return;
     }
 
     // Redirect if in wrong role's section
     if (user.role === 'RESIDENT' && !inResident) {
-      router.replace('/(resident)/');
+      router.replace('/(resident)/(tabs)');
     } else if ((user.role === 'GUARD' || user.role === 'ADMIN') && !inGuard) {
-      router.replace('/(guard)/');
+      router.replace('/(guard)/(tabs)');
     }
   }, [user, isLoading, segments]);
 
@@ -96,8 +109,12 @@ export default function RootLayout() {
     <AuthContext.Provider value={{ user, isLoading, signOut, refreshUser }}>
       <GestureHandlerRootView style={{ flex: 1 }}>
         <SafeAreaProvider>
-          <StatusBar style="auto" />
+          <StatusBar style="dark" />
           <Slot />
+          {/* Cover until the brand font is ready (avoids a flash of fallback text). */}
+          {fontsLoaded || fontError ? null : (
+            <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.background }} />
+          )}
         </SafeAreaProvider>
       </GestureHandlerRootView>
     </AuthContext.Provider>

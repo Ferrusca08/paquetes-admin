@@ -1,5 +1,5 @@
 # =============================================================================
-# PackTrack — Notifications Module
+# UrbantIA — Notifications Module
 # =============================================================================
 # send-notification Lambda: triggered by SNS, sends Expo push + WhatsApp DEMO.
 # Also grants the shared Lambda role permission to publish to the SNS topic.

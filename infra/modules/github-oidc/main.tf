@@ -1,5 +1,5 @@
 # =============================================================================
-# PackTrack — GitHub Actions OIDC Module
+# UrbantIA — GitHub Actions OIDC Module
 # =============================================================================
 # Creates the IAM OIDC provider and role that GitHub Actions assumes.
 # Credentials are temporary per-job — no long-lived keys needed.
@@ -9,8 +9,8 @@
 # OIDC Provider (GitHub's token endpoint)
 # -----------------------------------------------------------------------------
 resource "aws_iam_openid_connect_provider" "github" {
-  url             = "https://token.actions.githubusercontent.com"
-  client_id_list  = ["sts.amazonaws.com"]
+  url            = "https://token.actions.githubusercontent.com"
+  client_id_list = ["sts.amazonaws.com"]
 
   # GitHub's OIDC thumbprint (stable)
   thumbprint_list = [
@@ -39,7 +39,7 @@ resource "aws_iam_role" "github_actions" {
             "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
           }
           StringLike = {
-            # Only allow the packtrack repo, main branch
+            # Only allow the urbantia repo, main branch
             "token.actions.githubusercontent.com:sub" = [
               "repo:${var.github_repo}:ref:refs/heads/main",
               "repo:${var.github_repo}:pull_request",
@@ -54,7 +54,7 @@ resource "aws_iam_role" "github_actions" {
 
 # -----------------------------------------------------------------------------
 # Inline Policy — Terraform needs broad deploy permissions
-# Scoped to packtrack-* resources where possible
+# Scoped to urbantia-* resources where possible
 # -----------------------------------------------------------------------------
 resource "aws_iam_role_policy" "github_actions_deploy" {
   name = "${var.project}-${var.environment}-github-deploy"
@@ -102,7 +102,7 @@ resource "aws_iam_role_policy" "github_actions_deploy" {
         ]
         Resource = "*"
       },
-      # DynamoDB (para tabla packtrack-*)
+      # DynamoDB (para tabla urbantia-*)
       {
         Effect = "Allow"
         Action = [
@@ -165,8 +165,10 @@ resource "aws_iam_role_policy" "github_actions_deploy" {
           "s3:GetBucketTagging",
         ]
         Resource = [
-          "arn:aws:s3:::packtrack-*",
-          "arn:aws:s3:::packtrack-*/*",
+          "arn:aws:s3:::urbantia-*",
+          "arn:aws:s3:::urbantia-*/*",
+          "arn:aws:s3:::packtrack-terraform-state-*",
+          "arn:aws:s3:::packtrack-terraform-state-*/*",
         ]
       },
       # DynamoDB locks table

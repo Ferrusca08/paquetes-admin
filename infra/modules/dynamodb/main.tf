@@ -1,5 +1,5 @@
 # =============================================================================
-# PackTrack — DynamoDB Module
+# UrbantIA — DynamoDB Module
 # =============================================================================
 # Single-table design with 3 GSIs covering all access patterns.
 #

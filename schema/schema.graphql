@@ -1,5 +1,5 @@
 # ============================================================
-# PackTrack — GraphQL Schema (Source of Truth)
+# UrbantIA — GraphQL Schema (Source of Truth)
 # ============================================================
 # This file is the single source of truth for the API contract.
 # It is loaded by the AppSync Terraform module at deploy time.
@@ -51,6 +51,20 @@ type Unit {
   createdAt: AWSDateTime!
 }
 
+# The signed-in resident's own profile.
+type MyProfile {
+  id: ID!
+  buildingId: ID!
+  buildingName: String
+  towerId: ID!
+  towerName: String
+  unitId: ID!
+  unitNumber: String
+  fullName: String!
+  email: String
+  phone: String
+}
+
 type Resident {
   id: ID!
   buildingId: ID!
@@ -63,7 +77,44 @@ type Resident {
   email: String
   towerName: String
   unitNumber: String
+  # People who live with this resident (added by the resident in the app).
+  # Used to match package labels addressed to them.
+  householdNames: [String!]
+  # PUSH (gets notifications) | ACCOUNT (signed up, no push) | NONE (no app)
+  appStatus: String
   createdAt: AWSDateTime!
+}
+
+# Someone who lives in the resident's unit (partner, family, roommate…).
+# Packages addressed to them are matched to the resident.
+type HouseholdMember {
+  id: ID!
+  buildingId: ID!
+  unitId: ID!
+  residentId: ID!
+  fullName: String!
+  relation: String
+  createdAt: AWSDateTime!
+}
+
+input AddHouseholdMemberInput {
+  fullName: String!
+  # FAMILIA | PAREJA | ROOMIE | OTRO (free text accepted)
+  relation: String
+}
+
+input DeliveredPackagesFilter {
+  # Free text: unit ("Dublin 1003", "1003"), resident/recipient/picked-up-by
+  # name, tracking number or carrier.
+  text: String
+  # Delivery date range (ISO date or datetime). Defaults to the last 30 days.
+  from: String
+  to: String
+  # CODE | SHARED | SIGNATURE | SIGNATURE_NO_CODE | OFFLINE_SIGNATURE
+  method: String
+  carrier: String
+  # Only deliveries that have a signature or photo.
+  withEvidence: Boolean
 }
 
 type Package {
@@ -75,6 +126,10 @@ type Package {
   residentName: String!
   # Actual addressee on the label (may differ from the unit's titular resident).
   recipientName: String
+  # What it looks like: CAJA | SOBRE | BOLSA | OTRO (picked by the guard).
+  packageType: String
+  # Free text when packageType = OTRO (e.g. "Tubo", "Caja de vino").
+  packageDescription: String
   towerName: String
   unitNumber: String
   status: PackageStatus!
@@ -89,11 +144,79 @@ type Package {
   registeredBy: String!
   receivedByName: String
   deliveredBy: String
+  deliveredByName: String
   deliveredAt: AWSDateTime
+  # CODE (resident gave the pickup code), SIGNATURE (unit without an active
+  # app account signed on the guard's screen), SIGNATURE_NO_CODE (unit has the
+  # app but the person had no code: signature + ID photo), OFFLINE_SIGNATURE or
+  # SHARED (someone else showed the pickup slip the resident shared from the app).
+  deliveryMethod: String
+  # Resident only: token of the pickup slip they shared (null if not shared).
+  shareToken: String
+  # Guard, after scanning a shared slip: who the resident said will pick it up.
+  sharedPickerName: String
+  # Registered while the guard had no connection (synced later).
+  registeredOffline: Boolean
+  pickedUpByName: String
+  signatureKey: String
+  signatureUrl: String
+  # The delivery recorded a signature / photo but the file is not in storage
+  # (e.g. the upload from the guard's phone failed).
+  signatureMissing: Boolean
+  evidenceMissing: Boolean
   notifiedAt: AWSDateTime
+  # Manual notice for residents without the app: INTERFON | PRESENCIAL | LLAMADA | NOTA | WHATSAPP
+  noticeVia: String
+  noticeAt: AWSDateTime
+  noticeBy: String
+  # Forgotten-package escalation: RECORDATORIO (3+ días) | ADMINISTRACION (15+) | POR_DEVOLVER (30+)
+  escalationStage: String
+  reminderCount: Int
+  lastReminderAt: AWSDateTime
+  returnedAt: AWSDateTime
+  returnedByName: String
+  returnReason: String
+  # registerPackage only: false → nobody got a push, tell them by intercom.
+  residentReachable: Boolean
   createdAt: AWSDateTime!
   updatedAt: AWSDateTime!
   expiresAt: AWSDateTime
+}
+
+# A package waiting 3+ days, with its escalation stage.
+type ForgottenPackage {
+  package: Package!
+  daysWaiting: Int!
+  # RECORDATORIO | ADMINISTRACION | POR_DEVOLVER
+  stage: String!
+  # YYYY-MM-DD (Mexico City): the day it becomes "por devolver".
+  returnDate: String!
+  reminderCount: Int!
+  lastReminderAt: AWSDateTime
+  residentPhone: String
+  residentHasApp: Boolean!
+}
+
+# A pending package whose resident has no app (no push): the guard must tell them.
+type PackageNotice {
+  package: Package!
+  residentPhone: String
+  daysWaiting: Int!
+  # true → they were already told once (more than 24 h ago)
+  reminder: Boolean!
+}
+
+# Pending packages of one unit, for the guard's pickup-by-unit flow.
+type UnitPickup {
+  unitId: ID!
+  towerId: ID!
+  towerName: String
+  unitNumber: String
+  # true when at least one resident of the unit has activated their app account
+  # (and therefore received the pickup code). false → pickup with signature.
+  hasActiveAccount: Boolean!
+  residentNames: [String!]!
+  packages: [Package!]!
 }
 
 type Guard {
@@ -141,6 +264,7 @@ type Reservation {
   endTime: String!
   guests: Int
   createdAt: AWSDateTime!
+  createdByStaff: String
 }
 
 type AmenitySlot {
@@ -170,6 +294,107 @@ type Visit {
   checkInAt: AWSDateTime!
   checkOutAt: AWSDateTime
   registeredBy: String!
+  checkedInByName: String
+  checkedOutByName: String
+  # Check-in only: false → no resident of the unit has the app; confirm by intercom.
+  residentNotified: Boolean
+}
+
+enum VisitPassStatus {
+  ACTIVE
+  REVOKED
+}
+
+# Effective state right now (building timezone). OFF_SCHEDULE: a STAFF pass
+# within its dates but not on its days/hours right now.
+enum VisitPassState {
+  VALID
+  NOT_YET
+  EXPIRED
+  USED_UP
+  REVOKED
+  OFF_SCHEDULE
+}
+
+# A QR pass a resident issues in advance for a visitor.
+type VisitPass {
+  id: ID!
+  buildingId: ID!
+  residentId: ID!
+  residentName: String
+  towerName: String
+  unitNumber: String
+  visitorName: String!
+  notes: String
+  validFrom: AWSDate!
+  validUntil: AWSDate!
+  maxUses: Int          # null = unlimited entries within the window
+  uses: Int!
+  lastUsedAt: AWSDateTime
+  status: VisitPassStatus!
+  state: VisitPassState!
+  passToken: String!
+  createdAt: AWSDateTime!
+  # Set when a guard/admin created it on the resident's behalf.
+  createdByStaff: String
+  # INDIVIDUAL (default) | GROUP — event pass: one QR for everyone, `uses`
+  # counts people admitted and `maxUses` is the expected guest cap.
+  # STAFF — household staff, valid only on `days` between startTime–endTime.
+  # GUEST — short-stay guest (Airbnb-style), unlimited entries in its dates.
+  kind: String
+  # STAFF only: weekdays (0 = domingo … 6 = sábado) and hours "HH:mm".
+  days: [Int!]
+  startTime: String
+  endTime: String
+}
+
+type VisitPassConnection {
+  items: [VisitPass!]!
+  nextToken: String
+}
+
+# Pickup slip a resident shares so someone else can collect a package
+# (like a visit pass). Returned to the resident who shared it.
+type PackagePickupShare {
+  shareToken: String!
+  pickerName: String
+  shareUrlPath: String!
+}
+
+# Public payload for the shared pickup slip page (no resident name or ids).
+# pickupCode is only present while the package is waiting at the guardhouse.
+type PackagePickupSharePublic @aws_api_key @aws_cognito_user_pools {
+  shareToken: String!
+  buildingName: String
+  towerName: String
+  unitNumber: String
+  carrier: String
+  packageType: String
+  packageDescription: String
+  recipientName: String
+  pickerName: String
+  status: PackageStatus!
+  arrivedAt: AWSDateTime!
+  deliveredAt: AWSDateTime
+  pickupCode: String
+}
+
+# Public payload for the visitor's pass page (no resident name or ids).
+type VisitPassPublic @aws_api_key @aws_cognito_user_pools {
+  visitorName: String!
+  buildingName: String
+  towerName: String
+  unitNumber: String
+  validFrom: AWSDate!
+  validUntil: AWSDate!
+  maxUses: Int
+  uses: Int!
+  state: VisitPassState!
+  passToken: String!
+  kind: String
+  days: [Int!]
+  startTime: String
+  endTime: String
 }
 
 # Public payload for the visitor's virtual badge (no sensitive PII).
@@ -193,6 +418,26 @@ type Announcement {
 enum ReportStatus {
   OPEN
   RESOLVED
+}
+
+enum ChargeType {
+  MONTHLY
+  EXTRAORDINARY
+}
+
+enum ChargeStatus {
+  PENDING
+  PAID
+  OVERDUE
+  PARTIAL
+}
+
+enum PaymentMethod {
+  SPEI
+  CASH
+  CHECK
+  DEPOSIT
+  OTHER
 }
 
 type Report {
@@ -256,6 +501,233 @@ input CreateDocumentInput {
   buildingId: ID!
   title: String!
   fileExtension: String!
+}
+
+# ============================================================
+# FINANCE
+# ============================================================
+
+type FinanceConfig {
+  buildingId: ID!
+  monthlyFee: Float!
+  gracePeriodDays: Int!
+  lateFeePercent: Float!
+  bankName: String
+  bankClabe: String
+  bankHolder: String
+  createdAt: AWSDateTime!
+  updatedAt: AWSDateTime!
+}
+
+type Charge {
+  id: ID!
+  buildingId: ID!
+  unitId: ID!
+  towerName: String
+  unitNumber: String
+  residentName: String
+  type: ChargeType!
+  status: ChargeStatus!
+  description: String!
+  amount: Float!
+  lateFee: Float
+  totalDue: Float!
+  period: String!
+  dueDate: String!
+  paidAmount: Float
+  paidAt: AWSDateTime
+  createdAt: AWSDateTime!
+}
+
+type Payment {
+  id: ID!
+  buildingId: ID!
+  unitId: ID!
+  chargeId: ID
+  towerName: String
+  unitNumber: String
+  residentName: String
+  amount: Float!
+  method: PaymentMethod!
+  speiReference: String
+  notes: String
+  registeredBy: String!
+  createdAt: AWSDateTime!
+}
+
+type UnitBalance {
+  unitId: ID!
+  buildingId: ID!
+  towerName: String
+  unitNumber: String
+  residentName: String
+  balance: Float!
+  speiReference: String!
+  lastPaymentAt: AWSDateTime
+  updatedAt: AWSDateTime!
+}
+
+type ChargeConnection {
+  items: [Charge!]!
+  nextToken: String
+}
+
+type PaymentConnection {
+  items: [Payment!]!
+  nextToken: String
+}
+
+type UnitBalanceConnection {
+  items: [UnitBalance!]!
+  nextToken: String
+}
+
+type FinanceSummary {
+  buildingId: ID!
+  period: String!
+  totalCharged: Float!
+  totalCollected: Float!
+  totalPending: Float!
+  totalOverdue: Float!
+  unitsTotal: Int!
+  unitsPaid: Int!
+  unitsOverdue: Int!
+}
+
+# ─── Operations: service schedules, staff shifts, maintenance ───
+
+enum ServiceCategory {
+  GARBAGE
+  CLEANING
+  GARDENING
+  FUMIGATION
+  WATER
+  OTHER
+}
+
+enum StaffRole {
+  GUARD
+  CLEANING
+  MAINTENANCE
+  CONCIERGE
+  ADMINISTRATION
+  OTHER
+}
+
+enum MaintenanceStatus {
+  PENDING
+  IN_PROGRESS
+  DONE
+  CANCELLED
+}
+
+enum MaintenancePriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+type ServiceSchedule {
+  id: ID!
+  buildingId: ID!
+  title: String!
+  category: ServiceCategory!
+  days: [Int!]!
+  startTime: String!
+  endTime: String
+  notes: String
+  visibleToResidents: Boolean!
+  createdAt: AWSDateTime!
+  updatedAt: AWSDateTime!
+}
+
+type Shift {
+  id: ID!
+  buildingId: ID!
+  personName: String!
+  role: StaffRole!
+  phone: String
+  guardId: ID
+  days: [Int!]!
+  startTime: String!
+  endTime: String!
+  notes: String
+  visibleToResidents: Boolean!
+  createdAt: AWSDateTime!
+  updatedAt: AWSDateTime!
+}
+
+type Maintenance {
+  id: ID!
+  buildingId: ID!
+  title: String!
+  description: String
+  area: String
+  priority: MaintenancePriority!
+  status: MaintenanceStatus!
+  scheduledDate: String!
+  scheduledTime: String
+  assignedTo: String
+  cost: Float
+  visibleToResidents: Boolean!
+  completedAt: AWSDateTime
+  createdAt: AWSDateTime!
+  updatedAt: AWSDateTime!
+}
+
+type ServiceScheduleConnection {
+  items: [ServiceSchedule!]!
+  nextToken: String
+}
+
+type ShiftConnection {
+  items: [Shift!]!
+  nextToken: String
+}
+
+type MaintenanceConnection {
+  items: [Maintenance!]!
+  nextToken: String
+}
+
+input SaveServiceScheduleInput {
+  id: ID
+  buildingId: ID!
+  title: String!
+  category: ServiceCategory!
+  days: [Int!]!
+  startTime: String!
+  endTime: String
+  notes: String
+  visibleToResidents: Boolean
+}
+
+input SaveShiftInput {
+  id: ID
+  buildingId: ID!
+  personName: String!
+  role: StaffRole!
+  phone: String
+  guardId: ID
+  days: [Int!]!
+  startTime: String!
+  endTime: String!
+  notes: String
+  visibleToResidents: Boolean
+}
+
+input SaveMaintenanceInput {
+  id: ID
+  buildingId: ID!
+  title: String!
+  description: String
+  area: String
+  priority: MaintenancePriority
+  scheduledDate: String!
+  scheduledTime: String
+  assignedTo: String
+  cost: Float
+  visibleToResidents: Boolean
 }
 
 type OCRResult {
@@ -352,13 +824,36 @@ input RegisterPackageInput {
   receivedByName: String
   # Addressee on the label; defaults to the resident's name when omitted.
   recipientName: String
+  # CAJA | SOBRE | BOLSA | OTRO
+  packageType: String
+  # Free text when packageType = OTRO
+  packageDescription: String
+  # Offline mode: id generated on the device (UUID) so a retried sync never
+  # creates a duplicate, and the real time the package arrived.
+  clientId: ID
+  receivedAt: AWSDateTime
 }
 
 input ConfirmPickupInput {
   buildingId: ID!
   packageId: ID!
-  pickupCode: String!
+  # Required unless the unit has no active app account; then signatureSvg is required.
+  pickupCode: String
   evidencePhotoKey: String
+  # SVG path data ("M x y L x y ...") of the signature drawn on screen.
+  signatureSvg: String
+  # Who physically picked up the package (signature flow).
+  pickedUpByName: String
+  # Offline mode: the handover happened without connection (signature always),
+  # synced later. Flagged for the admin.
+  offline: Boolean
+  deliveredAt: AWSDateTime
+  # Unit has the app but the person has no code: signatureSvg + pickedUpByName
+  # + evidencePhotoKey (photo of their ID) are required; the owner is notified.
+  noCode: Boolean
+  # The person showed a pickup slip shared by the resident (QR scanned by the
+  # guard). Replaces the pickup code; recorded as deliveryMethod SHARED.
+  shareToken: String
 }
 
 input ProcessLabelInput {
@@ -453,7 +948,29 @@ input CreateReservationInput {
   guests: Int
 }
 
+input CreateVisitPassInput {
+  # Staff only (guard/admin creating a pass for a resident who called):
+  buildingId: ID
+  residentId: ID
+  visitorName: String!
+  validFrom: AWSDate!
+  validUntil: AWSDate!
+  maxUses: Int          # omit for unlimited entries (GROUP: guest cap, omit = no cap)
+  notes: String
+  # INDIVIDUAL (default) | GROUP (event: visitorName = event name)
+  # | STAFF (household staff: days + startTime/endTime required) | GUEST
+  kind: String
+  days: [Int!]
+  startTime: String
+  endTime: String
+}
+
 input CheckInVisitInput {
+  # Offline replay from the guard's phone: idempotency key (UUID), the real
+  # check-in time and the badge token already shown to the visitor.
+  clientId: ID
+  at: AWSDateTime
+  badgeToken: String
   buildingId: ID!
   visitorName: String!
   towerId: ID!
@@ -461,9 +978,234 @@ input CheckInVisitInput {
   residentId: ID
 }
 
+# ─── Finance Inputs ──────────────────────────────────────────
+
+input SetFinanceConfigInput {
+  buildingId: ID!
+  monthlyFee: Float!
+  gracePeriodDays: Int
+  lateFeePercent: Float
+  bankName: String
+  bankClabe: String
+  bankHolder: String
+}
+
+input CreateChargeInput {
+  buildingId: ID!
+  unitId: ID!
+  type: ChargeType!
+  description: String!
+  amount: Float!
+  dueDate: String!
+  period: String!
+}
+
+input GenerateMonthlyChargesInput {
+  buildingId: ID!
+  period: String!
+  dueDate: String!
+}
+
+# ─── Payment receipts (photo of a transfer/deposit uploaded by a resident) ───
+
+enum ReceiptStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+type PaymentReceipt {
+  id: ID!
+  buildingId: ID!
+  unitId: ID!
+  residentId: ID!
+  residentName: String
+  towerName: String
+  unitNumber: String
+  amount: Float!
+  paidDate: String!
+  method: PaymentMethod!
+  notes: String
+  status: ReceiptStatus!
+  reviewNote: String
+  reviewedAt: AWSDateTime
+  paymentId: ID
+  imageUrl: String!
+  createdAt: AWSDateTime!
+}
+
+type PaymentReceiptConnection {
+  items: [PaymentReceipt!]!
+}
+
+type ReceiptUpload {
+  uploadUrl: String!
+  uploadKey: String!
+}
+
+input CreatePaymentReceiptInput {
+  uploadKey: String!
+  amount: Float!
+  paidDate: String!
+  method: PaymentMethod
+  notes: String
+}
+
+input ReviewPaymentReceiptInput {
+  buildingId: ID!
+  receiptId: ID!
+  approve: Boolean!
+  amount: Float
+  chargeId: ID
+  note: String
+}
+
+input RegisterPaymentInput {
+  buildingId: ID!
+  unitId: ID!
+  chargeId: ID
+  amount: Float!
+  method: PaymentMethod!
+  speiReference: String
+  notes: String
+}
+
 # ============================================================
 # QUERIES
 # ============================================================
+
+# ─── Assemblies (digital assemblies & weighted voting) ─────────────────
+enum AssemblyType { ORDINARIA EXTRAORDINARIA }
+enum AssemblyStatus { DRAFT CONVOCADA ABIERTA CERRADA }
+# SIMPLE: winning option > 50% of the deciding weight cast (abstentions excluded).
+# CALIFICADA: winning option >= 75% of the building's total weight.
+enum MajorityType { SIMPLE CALIFICADA }
+
+type AssemblyOption { id: ID! label: String! }
+
+type AgendaItem {
+  id: ID!
+  title: String!
+  description: String
+  majority: MajorityType!
+  options: [AssemblyOption!]!
+}
+
+type MyAssemblyVote { itemId: ID! optionId: ID! }
+
+type Assembly {
+  id: ID!
+  buildingId: ID!
+  title: String!
+  type: AssemblyType!
+  status: AssemblyStatus!
+  scheduledAt: AWSDateTime!
+  location: String
+  description: String
+  # Percent of total weight that must be present for a valid assembly.
+  quorumRequired: Float!
+  agenda: [AgendaItem!]!
+  createdAt: AWSDateTime!
+  convokedAt: AWSDateTime
+  openedAt: AWSDateTime
+  closedAt: AWSDateTime
+  # Only for residents: their unit's votes and attendance.
+  myVotes: [MyAssemblyVote!]
+  myAttendance: Boolean
+}
+
+type AssemblyOptionResult { optionId: ID! label: String! votes: Int! weight: Float! pctOfCast: Float! }
+
+type AgendaItemResult {
+  itemId: ID!
+  title: String!
+  majority: MajorityType!
+  options: [AssemblyOptionResult!]!
+  castUnits: Int!
+  castWeight: Float!
+  winnerOptionId: ID
+  winnerLabel: String
+  decided: Boolean!
+}
+
+type AssemblyAttendee {
+  unitId: ID!
+  towerName: String
+  unitNumber: String
+  name: String
+  weight: Float!
+  # APP or PRESENCIAL
+  mode: String!
+  at: AWSDateTime!
+}
+
+type AssemblyResults {
+  assemblyId: ID!
+  # INDIVISO (every unit has an ownership %) or EQUAL (one unit, one vote)
+  weighting: String!
+  totalUnits: Int!
+  presentUnits: Int!
+  presentWeight: Float!
+  quorumRequired: Float!
+  quorumReached: Boolean!
+  items: [AgendaItemResult!]!
+  attendees: [AssemblyAttendee!]!
+  final: Boolean!
+  computedAt: AWSDateTime!
+}
+
+type UnitOwnership {
+  unitId: ID!
+  towerName: String
+  unitNumber: String!
+  ownershipPct: Float
+  residentName: String
+}
+
+input AgendaItemInput {
+  id: ID
+  title: String!
+  description: String
+  majority: MajorityType
+  # Defaults to A favor / En contra / Abstención
+  options: [String!]
+}
+
+input CreateAssemblyInput {
+  buildingId: ID!
+  title: String!
+  type: AssemblyType!
+  scheduledAt: AWSDateTime!
+  location: String
+  description: String
+  quorumRequired: Float
+  agenda: [AgendaItemInput!]!
+}
+
+input UpdateAssemblyInput {
+  id: ID!
+  buildingId: ID!
+  title: String
+  type: AssemblyType
+  scheduledAt: AWSDateTime
+  location: String
+  description: String
+  quorumRequired: Float
+  agenda: [AgendaItemInput!]
+}
+
+input CastVoteInput { assemblyId: ID! itemId: ID! optionId: ID! }
+
+input RecordVoteInput {
+  buildingId: ID!
+  assemblyId: ID!
+  unitId: ID!
+  itemId: ID!
+  optionId: ID!
+  voterName: String
+}
+
+input UnitOwnershipInput { unitId: ID! ownershipPct: Float }
 
 type Query {
   # --- Packages ---
@@ -483,9 +1225,28 @@ type Query {
   ): PackageConnection!
 
   verifyPickupCode(code: String!): Package
+  # Public (pickup slip page, no login) — the shared link/QR.
+  getPackagePickupShare(token: String!): PackagePickupSharePublic @aws_api_key @aws_cognito_user_pools
+  # Guard: scanned a shared pickup slip → the pending package it unlocks.
+  verifyPackagePickupShare(token: String!): Package!
+  # Guard offline cache: every unit with pending packages (+ app-account status).
+  pendingPickupSnapshot(buildingId: ID!): [UnitPickup!]!
+  listPackagesToNotice(buildingId: ID!): [PackageNotice!]!
+  # Staff: packages waiting 3+ days, oldest first.
+  listForgottenPackages(buildingId: ID!): [ForgottenPackage!]!
+  # Guard: pending packages by unit, e.g. "Dublin 1003" or "1003".
+  findUnitPendingPackages(buildingId: ID!, query: String!): [UnitPickup!]!
+  # Guard: packages already delivered to a unit ("Dublin 1003") in the last N days
+  # (default 15), newest first, with the delivery evidence (signature/photo URLs).
+  findUnitDeliveredPackages(buildingId: ID!, query: String!, days: Int): [Package!]!
+  # Staff (admin/guard): delivered packages with their evidence, filtered.
+  # Newest delivery first, at most 200.
+  searchDeliveredPackages(buildingId: ID!, filter: DeliveredPackagesFilter): [Package!]!
 
   # --- Buildings / Admin ---
   getBuilding(id: ID!): Building
+  getMyProfile: MyProfile                                                # resident
+  listMyHousehold: [HouseholdMember!]!                                   # resident
   listBuildings(limit: Int, nextToken: String): BuildingConnection!
 
   listTowers(buildingId: ID!, limit: Int, nextToken: String): TowerConnection!
@@ -498,6 +1259,12 @@ type Query {
 
   # --- Guards (staff) ---
   listGuards(buildingId: ID!): GuardConnection!
+  # Guard-facing: just the names, for the "received by" autocomplete.
+  listGuardNames(buildingId: ID!): [String!]!
+  listAssemblies(buildingId: ID!): [Assembly!]!
+  getAssembly(buildingId: ID!, id: ID!): Assembly
+  getAssemblyResults(buildingId: ID!, id: ID!): AssemblyResults!
+  listUnitOwnership(buildingId: ID!): [UnitOwnership!]!
 
   # --- Residents ---
   listResidents(
@@ -520,8 +1287,36 @@ type Query {
 
   # --- Visits ---
   listActiveVisits(buildingId: ID!): VisitConnection!
+  # Passes valid today (guard's expected visits).
+  listExpectedVisits(buildingId: ID!): [VisitPass!]!
+  # Guard: passes usable today or tomorrow, cached on the phone for offline validation.
+  listOfflinePasses(buildingId: ID!): [VisitPass!]!
   # Public: resolves the virtual badge by its unguessable token.
   getVisitBadge(token: String!): VisitBadge @aws_api_key @aws_cognito_user_pools
+  # Visit passes
+  listMyVisitPasses: VisitPassConnection!                                # resident
+  getVisitPass(token: String!): VisitPassPublic @aws_api_key @aws_cognito_user_pools
+  verifyVisitPass(token: String!): VisitPass!                           # guard
+  # Group (event) passes of the building with their head count (staff).
+  listGroupPasses(buildingId: ID!): [VisitPass!]!
+
+  # --- Finance ---
+  getFinanceConfig(buildingId: ID!): FinanceConfig
+  listCharges(buildingId: ID!, period: String, status: ChargeStatus, limit: Int, nextToken: String): ChargeConnection!
+  listUnitCharges(unitId: ID!, limit: Int, nextToken: String): ChargeConnection!
+  listPayments(buildingId: ID!, period: String, limit: Int, nextToken: String): PaymentConnection!
+  listUnitPayments(unitId: ID!, limit: Int, nextToken: String): PaymentConnection!
+  getUnitBalance(buildingId: ID!, unitId: ID!): UnitBalance
+  listBalances(buildingId: ID!): UnitBalanceConnection!
+  getFinanceSummary(buildingId: ID!, period: String!): FinanceSummary!
+  listMyPaymentReceipts: PaymentReceiptConnection!
+  listPaymentReceipts(buildingId: ID!, status: ReceiptStatus): PaymentReceiptConnection!
+
+  # --- Operations ---
+  listServiceSchedules(buildingId: ID!): ServiceScheduleConnection!
+  listShifts(buildingId: ID!): ShiftConnection!
+  getOnDuty(buildingId: ID!): [Shift!]!
+  listMaintenance(buildingId: ID!, status: MaintenanceStatus): MaintenanceConnection!
 
   # --- Community ---
   listAnnouncements(buildingId: ID!): AnnouncementConnection!
@@ -536,13 +1331,33 @@ type Query {
 # ============================================================
 
 type Mutation {
+  # --- Household (resident) ---
+  addHouseholdMember(input: AddHouseholdMemberInput!): HouseholdMember!
+  createAssembly(input: CreateAssemblyInput!): Assembly!
+  updateAssembly(input: UpdateAssemblyInput!): Assembly!
+  deleteAssembly(buildingId: ID!, id: ID!): Boolean!
+  setAssemblyStatus(buildingId: ID!, id: ID!, status: AssemblyStatus!): Assembly!
+  castVote(input: CastVoteInput!): MyAssemblyVote!
+  checkInAssembly(assemblyId: ID!): Boolean!
+  recordVote(input: RecordVoteInput!): MyAssemblyVote!
+  markAttendance(buildingId: ID!, assemblyId: ID!, unitId: ID!, present: Boolean!): Boolean!
+  setUnitOwnership(buildingId: ID!, items: [UnitOwnershipInput!]!): [UnitOwnership!]!
+  removeHouseholdMember(id: ID!): ID!
+
   # --- Packages (Guard) ---
   registerPackage(input: RegisterPackageInput!): Package!
   confirmPickup(input: ConfirmPickupInput!): Package!
-  markPackageReturned(buildingId: ID!, packageId: ID!): Package!
+  # Resident: create (or update) the shareable pickup slip of a pending package.
+  sharePackagePickup(buildingId: ID!, packageId: ID!, pickerName: String): PackagePickupShare!
+  # Resident: the shared slip stops working (the old link/QR is rejected).
+  revokePackagePickupShare(buildingId: ID!, packageId: ID!): Boolean!
+  markPackageNoticed(buildingId: ID!, packageIds: [ID!]!, via: String!): Boolean!
+  markPackageReturned(buildingId: ID!, packageId: ID!, reason: String): Package!
 
   # --- OCR ---
   processLabel(input: ProcessLabelInput!): OCRResult!
+  # Guard dictated the package; Claude extracts the fields (same shape as OCR).
+  parsePackageDictation(buildingId: ID!, text: String!): OCRResult!
 
   # --- S3 ---
   getUploadUrl(input: GetUploadUrlInput!): UploadUrl!
@@ -578,7 +1393,14 @@ type Mutation {
 
   # --- Visits (Guard) ---
   checkInVisit(input: CheckInVisitInput!): Visit!
-  checkOutVisit(token: String!): Visit!
+  checkOutVisit(token: String!, at: AWSDateTime): Visit!
+  # clientId/at/badgeToken: offline replay (validated at `at`, applied once).
+  redeemVisitPass(token: String!, clientId: ID, at: AWSDateTime, badgeToken: String): Visit!   # guard
+  # Group pass: count `guests` people in (same QR for everyone). No badge.
+  admitGroupPass(token: String!, guests: Int!, guestName: String, clientId: ID, at: AWSDateTime): VisitPass!   # guard
+  # --- Visit passes (Resident) ---
+  createVisitPass(input: CreateVisitPassInput!): VisitPass!
+  cancelVisitPass(passId: ID!): VisitPass!
 
   # --- Community ---
   createAnnouncement(input: CreateAnnouncementInput!): Announcement!
@@ -589,6 +1411,25 @@ type Mutation {
 
   createDocument(input: CreateDocumentInput!): DocumentUpload!
   deleteDocument(buildingId: ID!, documentId: ID!): ID!
+
+  # --- Finance (Admin) ---
+  setFinanceConfig(input: SetFinanceConfigInput!): FinanceConfig!
+  createCharge(input: CreateChargeInput!): Charge!
+  generateMonthlyCharges(input: GenerateMonthlyChargesInput!): Int!
+  registerPayment(input: RegisterPaymentInput!): Payment!
+  applyLateFees(buildingId: ID!): Int!
+  getReceiptUploadUrl(fileExtension: String!): ReceiptUpload!
+  createPaymentReceipt(input: CreatePaymentReceiptInput!): PaymentReceipt!
+  reviewPaymentReceipt(input: ReviewPaymentReceiptInput!): PaymentReceipt!
+
+  # --- Operations (admin) ---
+  saveServiceSchedule(input: SaveServiceScheduleInput!): ServiceSchedule!
+  deleteServiceSchedule(buildingId: ID!, scheduleId: ID!): ID!
+  saveShift(input: SaveShiftInput!): Shift!
+  deleteShift(buildingId: ID!, shiftId: ID!): ID!
+  saveMaintenance(input: SaveMaintenanceInput!): Maintenance!
+  setMaintenanceStatus(buildingId: ID!, maintenanceId: ID!, status: MaintenanceStatus!): Maintenance!
+  deleteMaintenance(buildingId: ID!, maintenanceId: ID!): ID!
 
   # --- Notifications ---
   registerPushToken(residentId: ID!, buildingId: ID!, pushToken: String!): Boolean!

@@ -1,5 +1,5 @@
 /**
- * PackTrack — Custom Error Classes
+ * UrbantIA — Custom Error Classes
  */
 
 export class AppError extends Error {

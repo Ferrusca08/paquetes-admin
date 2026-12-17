@@ -1,5 +1,5 @@
 /**
- * PackTrack — DynamoDB DocumentClient singleton
+ * UrbantIA — DynamoDB DocumentClient singleton
  *
  * Reuses a single client instance across all invocations within
  * the same Lambda execution context (warm start optimization).

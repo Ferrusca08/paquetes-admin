@@ -1,5 +1,5 @@
 /**
- * PackTrack — amenities-resolver Lambda Handler
+ * UrbantIA — amenities-resolver Lambda Handler
  *
  * Multi-resolver for amenity management and reservations.
  *
@@ -41,7 +41,6 @@ const ADMIN_ONLY = new Set([
   "updateAmenity",
   "setAmenityStatus",
   "deleteAmenity",
-  "listReservations",
 ]);
 
 function callerGroups(event: AppSyncResolverEvent): string[] {
@@ -59,6 +58,34 @@ function requireAdmin(event: AppSyncResolverEvent): void {
 }
 function claim(event: AppSyncResolverEvent, key: string): string | undefined {
   return (event.identity?.claims || {})[key];
+}
+function isStaff(event: AppSyncResolverEvent): boolean {
+  const g = callerGroups(event);
+  return g.includes("admins") || g.includes("guardias");
+}
+/** Guards are pinned to their building; admins are not. */
+function requireStaffFor(event: AppSyncResolverEvent, buildingId: string): void {
+  const g = callerGroups(event);
+  if (g.includes("admins")) return;
+  if (!g.includes("guardias")) throw new Error("Unauthorized: requires a guard or admin account");
+  const own = claim(event, "custom:buildingId");
+  if (own && own !== buildingId) throw new Error("Unauthorized: not your building");
+}
+/**
+ * Who the reservation is for. Residents: always themselves (from the ID token,
+ * never a client-sent id). Staff: the resident they book for — e.g. a resident
+ * without the app who called the office.
+ */
+function reservationOwner(event: AppSyncResolverEvent, input: { buildingId: string; residentId?: string }) {
+  if (isStaff(event)) {
+    if (!input.buildingId || !input.residentId) throw new ValidationError("buildingId and residentId are required");
+    requireStaffFor(event, input.buildingId);
+    return { buildingId: input.buildingId, residentId: input.residentId, byStaff: true };
+  }
+  const residentId = claim(event, "custom:residentId");
+  const buildingId = claim(event, "custom:buildingId");
+  if (!residentId || !buildingId) throw new Error("Unauthorized: requires a resident account linked to a unit");
+  return { buildingId, residentId, byStaff: false };
 }
 
 // ─── time helpers ──────────────────────────────────────────────────────────
@@ -124,12 +151,15 @@ function reservationOut(r: ReservationItem) {
     endTime: r.endTime,
     guests: r.guests ?? null,
     createdAt: r.createdAt,
+    createdByStaff: (r as any).createdByStaff ?? null,
   };
 }
 
 export const handler = async (event: AppSyncResolverEvent) => {
   const field = event.info.fieldName;
   if (ADMIN_ONLY.has(field)) requireAdmin(event);
+  // Guards see the building's bookings too (who has the party room tonight).
+  if (field === "listReservations") requireStaffFor(event, (event.arguments as { buildingId: string }).buildingId);
 
   switch (field) {
     case "listAmenities":
@@ -318,11 +348,7 @@ async function getAmenityAvailability(
 
 async function createReservation(event: AppSyncResolverEvent<{ input: CreateReservationInput }>) {
   const { input } = event.arguments;
-  // Prefer the token claim (most secure); fall back to the input, since Amplify
-  // sends the access token to AppSync which omits custom: attributes.
-  const residentId = claim(event, "custom:residentId") || input.residentId;
-  if (!residentId) throw new ValidationError("Only residents can create reservations");
-  const buildingId = claim(event, "custom:buildingId") || input.buildingId;
+  const { buildingId, residentId, byStaff } = reservationOwner(event, input);
 
   const amenity = await getAmenity(buildingId, input.amenityId);
   if (amenity.status !== AmenityStatus.ACTIVE)
@@ -345,6 +371,7 @@ async function createReservation(event: AppSyncResolverEvent<{ input: CreateRese
     new GetCommand({ TableName: TABLE_NAME, Key: { PK: PK.building(buildingId), SK: SK.resident(residentId) } }),
   );
   const resident = res.Item as ResidentItem | undefined;
+  if (!resident) throw new NotFoundError("Resident", residentId);
 
   const id = generateId();
   const endTime = toHHMM(start + amenity.slotMinutes);
@@ -369,6 +396,7 @@ async function createReservation(event: AppSyncResolverEvent<{ input: CreateRese
     endTime,
     guests: input.guests,
     createdAt: now(),
+    ...(byStaff ? { createdByStaff: String((event.identity?.claims as any)?.name || (event.identity?.claims as any)?.email || "staff").slice(0, 80) } : {}),
   };
 
   try {
@@ -416,13 +444,10 @@ async function cancelReservation(
   const resv = r.Item as ReservationItem | undefined;
   if (!resv) throw new NotFoundError("Reservation", reservationId);
 
-  // Ownership: admins can cancel anything. When the resident's id is present in
-  // the token claims we verify it; if absent (Amplify sends the access token,
-  // which omits custom: attributes) we trust the client, consistent with the
-  // rest of the app's residentId-arg model.
-  const callerRes = claim(event, "custom:residentId");
-  const isAdmin = callerGroups(event).includes("admins");
-  if (!isAdmin && callerRes && callerRes !== resv.residentId) {
+  // Staff may cancel any reservation of their building (phone requests);
+  // residents only their own (identity from the ID token).
+  if (isStaff(event)) requireStaffFor(event, buildingId);
+  else if (claim(event, "custom:residentId") !== resv.residentId) {
     throw new Error("Unauthorized: cannot cancel another resident's reservation");
   }
 
@@ -454,7 +479,10 @@ async function cancelReservation(
 async function listMyReservations(
   event: AppSyncResolverEvent<{ residentId: string; includePast?: boolean }>,
 ) {
-  const { residentId, includePast } = event.arguments;
+  const { includePast } = event.arguments;
+  // Residents read only their own reservations; staff may read anyone's.
+  const residentId = isStaff(event) ? event.arguments.residentId : claim(event, "custom:residentId");
+  if (!residentId) throw new Error("Unauthorized: requires a resident account linked to a unit");
   const r = await docClient.send(
     new QueryCommand({
       TableName: TABLE_NAME,

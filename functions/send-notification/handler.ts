@@ -1,12 +1,12 @@
 /**
- * PackTrack — send-notification Lambda Handler
+ * UrbantIA — send-notification Lambda Handler
  *
  * Triggered by SNS when a package is registered.
  * 1. Fetches the resident record to get pushToken and phone
  * 2. Sends Expo push notification (if pushToken is registered)
  * 3. Sends an SMS via Amazon SNS (if the resident has a phone)
  */
-import { GetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { SNSClient, PublishCommand } from "@aws-sdk/client-sns";
 import { docClient } from "../shared/dynamo-client.js";
 import { TABLE_NAME, PK, SK } from "../shared/constants.js";
@@ -52,9 +52,24 @@ interface PackageReminderEvent {
   type: "PACKAGE_REMINDER";
   buildingId: string;
   residentId: string;
+  packageId?: string;
+  carrier?: string;
   towerName?: string;
   unitNumber?: string;
   daysWaiting: number;
+  /** Forgotten-package escalation stage (shared/forgotten.ts). */
+  stage?: "RECORDATORIO" | "ADMINISTRACION" | "POR_DEVOLVER";
+  /** YYYY-MM-DD from which the package is returned to the carrier. */
+  returnDate?: string;
+}
+
+interface PackageReturnedEvent {
+  type: "PACKAGE_RETURNED";
+  buildingId: string;
+  residentId: string;
+  packageId: string;
+  carrier?: string;
+  reason?: string;
 }
 
 interface AnnouncementEvent {
@@ -64,10 +79,22 @@ interface AnnouncementEvent {
   body: string;
 }
 
+interface PackageDeliveredEvent {
+  type: "PACKAGE_DELIVERED";
+  buildingId: string;
+  residentId: string;
+  packageId: string;
+  carrier?: string;
+  method?: string;
+  pickedUpByName?: string;
+}
+
 type NotificationEvent =
+  | PackageDeliveredEvent
   | PackageRegisteredEvent
   | VisitCheckinEvent
   | PackageReminderEvent
+  | PackageReturnedEvent
   | AnnouncementEvent;
 
 export const handler = async (event: SNSEvent): Promise<void> => {
@@ -92,6 +119,12 @@ export const handler = async (event: SNSEvent): Promise<void> => {
         break;
       case "ANNOUNCEMENT":
         await processAnnouncement(payload);
+        break;
+      case "PACKAGE_DELIVERED":
+        await processDelivered(payload);
+        break;
+      case "PACKAGE_RETURNED":
+        await processReturned(payload);
         break;
       default:
         console.warn("[notify] Unknown message type:", (payload as { type?: string }).type);
@@ -128,6 +161,27 @@ async function processVisitCheckin(v: VisitCheckinEvent): Promise<void> {
     body: `${v.visitorName} está en recepción.`,
     packageId: "",
     buildingId: v.buildingId,
+    residentId: v.residentId,
+  });
+}
+
+async function processDelivered(d: PackageDeliveredEvent): Promise<void> {
+  const resident = await getResident(d.buildingId, d.residentId);
+  if (!resident?.pushToken) return;
+  const who = d.pickedUpByName ? ` a ${d.pickedUpByName}` : "";
+  const what = d.carrier ? `Tu paquete de ${d.carrier}` : "Tu paquete";
+  const noCode = d.method === "SIGNATURE_NO_CODE";
+  await sendExpoPush({
+    token: resident.pushToken,
+    title: noCode ? "⚠️ Paquete entregado sin código" : "✅ Paquete entregado",
+    body: noCode
+      ? `${what} se entregó${who} con firma e identificación. Si no lo reconoces, avisa a la administración.`
+      : d.method === "SHARED"
+        ? `${what} se entregó${who} con la ficha que compartiste.`
+        : `${what} se entregó${who}.`,
+    packageId: d.packageId,
+    buildingId: d.buildingId,
+    residentId: d.residentId,
   });
 }
 
@@ -152,6 +206,7 @@ async function processAnnouncement(a: AnnouncementEvent): Promise<void> {
         body: a.body,
         packageId: "",
         buildingId: a.buildingId,
+        residentId: item.id,
       });
       sent++;
     }
@@ -159,6 +214,12 @@ async function processAnnouncement(a: AnnouncementEvent): Promise<void> {
   } while (lastKey);
   console.log(`[notify] announcement pushed to ${sent} resident(s)`);
 }
+
+const MONTHS_ES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+const fmtYmd = (ymd: string) => {
+  const [, m, d] = ymd.split("-").map(Number);
+  return `${d} de ${MONTHS_ES[m - 1]}`;
+};
 
 async function processReminder(r: PackageReminderEvent): Promise<void> {
   const resident = await getResident(r.buildingId, r.residentId);
@@ -168,12 +229,40 @@ async function processReminder(r: PackageReminderEvent): Promise<void> {
   }
   const loc = locationOf(r.towerName, r.unitNumber);
   const days = r.daysWaiting === 1 ? "1 día" : `${r.daysWaiting} días`;
+  const what = r.carrier ? `Tu paquete de ${r.carrier}` : "Tu paquete";
+  let title = "📦 Paquete sin retirar";
+  let body = `${what} está en caseta desde hace ${days}${loc ? ` (${loc})` : ""}. Pásalo a recoger.`;
+  if (r.stage === "ADMINISTRACION" && r.returnDate) {
+    title = "⏳ Último aviso: paquete sin recoger";
+    body = `${what} lleva ${days} en caseta. Si no lo recoges antes del ${fmtYmd(r.returnDate)}, se devolverá al remitente.`;
+  } else if (r.stage === "POR_DEVOLVER") {
+    title = "⚠️ Tu paquete se va a devolver";
+    body = `${what} lleva ${days} sin recogerse y se devolverá al remitente. Si aún lo quieres, recógelo hoy en caseta.`;
+  }
   await sendExpoPush({
     token: resident.pushToken,
-    title: "📦 Paquete sin retirar",
-    body: `Tienes un paquete esperando desde hace ${days}${loc ? ` (${loc})` : ""}. Pásalo a recoger.`,
-    packageId: "",
+    title,
+    body,
+    packageId: r.packageId ?? "",
     buildingId: r.buildingId,
+    residentId: r.residentId,
+  });
+}
+
+async function processReturned(d: PackageReturnedEvent): Promise<void> {
+  const resident = await getResident(d.buildingId, d.residentId);
+  if (!resident?.pushToken) {
+    console.log(`[notify] No push token for resident ${d.residentId} — skipping returned notice`);
+    return;
+  }
+  const what = d.carrier ? `Tu paquete de ${d.carrier}` : "Tu paquete";
+  await sendExpoPush({
+    token: resident.pushToken,
+    title: "↩️ Paquete devuelto",
+    body: `${what} se devolvió al remitente${d.reason ? ` (${d.reason})` : ""}. Si fue un error, avisa a la administración.`,
+    packageId: d.packageId,
+    buildingId: d.buildingId,
+    residentId: d.residentId,
   });
 }
 
@@ -213,6 +302,7 @@ async function processNotification(pkg: PackageRegisteredEvent): Promise<void> {
       body: pushBody,
       packageId: pkg.packageId,
       buildingId: pkg.buildingId,
+      residentId: pkg.residentId,
     });
   } else {
     console.log(`[notify] No push token for resident ${pkg.residentId} — skipping push`);
@@ -223,7 +313,7 @@ async function processNotification(pkg: PackageRegisteredEvent): Promise<void> {
     const firstName = resident.fullName.split(" ")[0];
     const smsLoc = locationLine ? ` (${locationLine})` : "";
     // Kept ASCII / accent-free so it fits in a single GSM-7 segment (cheaper).
-    const smsMessage = `PackTrack: Hola ${firstName}, llego tu paquete${smsLoc}. Codigo de retiro: ${pkg.pickupCode}`;
+    const smsMessage = `UrbantIA: Hola ${firstName}, llego tu paquete${smsLoc}. Codigo de retiro: ${pkg.pickupCode}`;
     await sendSms(resident.phone, smsMessage);
   } else if (!resident.phone) {
     console.log(`[notify] No phone for resident ${pkg.residentId} — skipping SMS`);
@@ -265,12 +355,14 @@ async function sendExpoPush({
   body,
   packageId,
   buildingId,
+  residentId,
 }: {
   token: string;
   title: string;
   body: string;
   packageId: string;
   buildingId: string;
+  residentId?: string;
 }): Promise<void> {
   try {
     const response = await fetch("https://exp.host/--/api/v2/push/send", {
@@ -292,9 +384,15 @@ async function sendExpoPush({
     });
 
     const json = (await response.json()) as {
-      data?: { status: string; id?: string };
+      data?: { status: string; id?: string; details?: { error?: string } };
       errors?: unknown[];
     };
+
+    // App uninstalled / token revoked: forget the token so the rest of the
+    // system (guard's "por avisar" list) treats this resident as unreachable.
+    if (json.data?.details?.error === "DeviceNotRegistered" && residentId) {
+      await clearPushToken(buildingId, residentId, token);
+    }
 
     if (!response.ok || json.errors?.length) {
       console.error("[notify] Expo push error:", JSON.stringify(json));
@@ -303,5 +401,23 @@ async function sendExpoPush({
     }
   } catch (err) {
     console.error("[notify] Expo push request failed:", err);
+  }
+}
+
+async function clearPushToken(buildingId: string, residentId: string, token: string): Promise<void> {
+  try {
+    await docClient.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: PK.building(buildingId), SK: SK.resident(residentId) },
+        UpdateExpression: "REMOVE pushToken",
+        // Only if it's still the same token (the user may have re-registered).
+        ConditionExpression: "pushToken = :t",
+        ExpressionAttributeValues: { ":t": token },
+      }),
+    );
+    console.log(`[notify] cleared stale push token for resident ${residentId}`);
+  } catch (err: any) {
+    if (err?.name !== "ConditionalCheckFailedException") console.error("[notify] clear token failed:", err);
   }
 }

@@ -1,7 +1,7 @@
 # =============================================================================
-# PackTrack — Root Module
+# UrbantIA — Root Module
 # =============================================================================
-# Orchestrates all infrastructure modules for the PackTrack application.
+# Orchestrates all infrastructure modules for the UrbantIA application.
 # Usage:
 #   terraform init
 #   terraform plan -var-file=environments/dev.tfvars
@@ -22,10 +22,10 @@ terraform {
   }
 
   backend "s3" {
-    bucket         = "packtrack-terraform-state-806156384483"
+    bucket         = "urbantia-terraform-state-903253747417"
     key            = "dev/terraform.tfstate"
-    region         = "us-east-1"
-    dynamodb_table = "packtrack-terraform-locks"
+    region         = "us-east-2"
+    dynamodb_table = "urbantia-terraform-locks"
     encrypt        = true
   }
 }
