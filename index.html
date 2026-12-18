@@ -616,6 +616,7 @@ const ICONS = {
   home:'<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
   inbox:'<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
   user:'<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
   upload:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
   alert:'<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
   calendar:'<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
@@ -1154,10 +1155,10 @@ async function renderResidents(){
       <div class="card-head"><h3>Lista de residentes</h3>
         <div style="display:flex;gap:8px">
           <button class="btn btn-ghost btn-sm" onclick="printNoAppList()">Lista sin app</button>
-          <button class="btn btn-ghost btn-sm" onclick="$('#csvInput').click()">${icon('upload',14)} Importar CSV</button>
+          <button class="btn btn-ghost btn-sm" onclick="importHelp()">${icon('upload',14)} Carga masiva</button>
           <button class="btn btn-sm" onclick="residentForm()">+ Nuevo residente</button>
         </div></div>
-      <input type="file" id="csvInput" accept=".csv,text/csv" style="display:none" onchange="onCsvSelected(event)" />
+      <input type="file" id="importInput" accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none" onchange="onImportSelected(event)" />
       <div class="card-body">
         ${S.residents.length? `<table>
           <thead><tr><th>Nombre</th><th>Ubicación</th><th>Contacto</th><th>App</th><th></th></tr></thead>
@@ -1209,10 +1210,11 @@ function residentForm(r){
   };
 }
 
-/* ---- CSV IMPORT (residentes) ---- */
+/* ---- CARGA MASIVA (residentes: CSV / Excel) ---- */
+const IMP_EMAIL_DAY = 50; // Cognito default email sender limit per day
+const IMP = { rows: [], file: "" };
 function parseCSV(text){
   text = text.replace(/^﻿/,"").replace(/\r\n/g,"\n").replace(/\r/g,"\n");
-  // Detectar delimitador (coma o punto y coma)
   const firstLine = text.split("\n")[0]||"";
   const delim = (firstLine.split(";").length > firstLine.split(",").length) ? ";" : ",";
   const rows=[]; let row=[], cur="", q=false;
@@ -1225,75 +1227,188 @@ function parseCSV(text){
     else cur+=c;
   }
   if(cur.length||row.length){ row.push(cur); rows.push(row); }
-  return rows.filter(r=>r.some(c=>c.trim()!==""));
+  return rows;
 }
-function onCsvSelected(ev){
+function loadSheetJS(){
+  if(window.XLSX) return Promise.resolve(window.XLSX);
+  return new Promise((ok,ko)=>{
+    const sc=document.createElement("script");
+    sc.src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js";
+    sc.onload=()=>ok(window.XLSX); sc.onerror=()=>ko(new Error("No se pudo cargar el lector de Excel. Revisa tu conexión o guarda el archivo como CSV."));
+    document.head.appendChild(sc);
+  });
+}
+async function readImportFile(file){
+  const name=file.name.toLowerCase();
+  if(/\.(xlsx|xlsm|xls)$/.test(name)){
+    const X=await loadSheetJS();
+    const wb=X.read(await file.arrayBuffer(),{type:"array"});
+    const sheet=wb.Sheets["Residentes"]||wb.Sheets[wb.SheetNames[0]];
+    return X.utils.sheet_to_json(sheet,{header:1,raw:false,defval:""});
+  }
+  if(/\.(csv|txt)$/.test(name)) return parseCSV(await file.text());
+  throw new Error("Formato no soportado. Usa .xlsx o .csv (plantilla de UrbantIA).");
+}
+function onImportSelected(ev){
   const file=ev.target.files[0]; ev.target.value="";
   if(!file) return;
-  const reader=new FileReader();
-  reader.onload=()=>csvPreview(parseCSV(reader.result));
-  reader.readAsText(file);
+  readImportFile(file).then(rows=>{ IMP.file=file.name; importPreview(rows); }).catch(e=>toast(e.message,"err"));
 }
-function norm(s){ return (s||"").toString().trim(); }
-function csvPreview(rows){
-  if(rows.length<2){ toast("CSV vacío o sin filas de datos","err"); return; }
-  // Mapear encabezados
-  const header = rows[0].map(h=>norm(h).toLowerCase());
-  const idx = (names)=> header.findIndex(h=> names.some(n=>h.includes(n)));
-  const iName=idx(["nombre","name","fullname"]), iTower=idx(["torre","tower"]),
-        iUnit=idx(["unidad","unit","depto","apto"]), iEmail=idx(["email","correo","mail"]),
-        iPhone=idx(["tel","phone","cel","celular"]);
-  if(iName<0||iEmail<0){ toast("El CSV debe tener al menos columnas de nombre y email","err"); return; }
-  const data = rows.slice(1).map(r=>({
-    fullName:norm(r[iName]), tower:iTower>=0?norm(r[iTower]):"",
-    unit:iUnit>=0?norm(r[iUnit]):"", email:iEmail>=0?norm(r[iEmail]):"",
-    phone:iPhone>=0?norm(r[iPhone]):"",
-  })).filter(d=>d.fullName&&d.email);
-  if(!data.length){ toast("No se encontraron filas válidas (nombre + email)","err"); return; }
-  window.__csvData=data;
-  openModal(`Importar ${data.length} residentes`, `
-    <div class="muted" style="margin-bottom:14px;font-size:13px">Se crearán residentes y su acceso a la app (invitación por email). Las torres y unidades que no existan se crean automáticamente.</div>
-    <div style="max-height:280px;overflow:auto;border:1px solid var(--border);border-radius:8px">
-      <table><thead><tr><th>Nombre</th><th>Torre</th><th>Unidad</th><th>Email</th></tr></thead>
-      <tbody>${data.slice(0,50).map(d=>`<tr><td>${esc(d.fullName)}</td><td class="muted">${esc(d.tower)}</td><td class="muted">${esc(d.unit)}</td><td class="muted">${esc(d.email)}</td></tr>`).join("")}</tbody></table>
+function norm(s){ return (s==null?"":String(s)).replace(/\s+/g," ").trim(); }
+function foldKey(s){ return norm(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,""); }
+function impPhone(raw){
+  const d=norm(raw).replace(/\D/g,"");
+  if(!d) return {v:null};
+  let n=d;
+  if(n.length===13 && n.startsWith("521")) n=n.slice(3);
+  else if(n.length===12 && n.startsWith("52")) n=n.slice(2);
+  if(n.length!==10) return {err:"Celular: deben ser 10 dígitos"};
+  return {v:"+52"+n};
+}
+function impColumns(header){
+  const h=header.map(foldKey);
+  const find=(alts)=>h.findIndex(x=>alts.some(a=>x===a||x.startsWith(a)));
+  return {
+    tower: find(["torre","tower","edificio","seccion","bloque"]),
+    unit:  find(["departamento","depto","depa","dpto","unidad","unit","apto","departamento/casa","casa","numero","no."]),
+    name:  find(["nombre","name","fullname","residente"]),
+    phone: find(["celular","cel","telefono","tel","phone","movil","whatsapp"]),
+    email: find(["correo","email","e-mail","mail"]),
+  };
+}
+function importPreview(rows){
+  rows=(rows||[]).map(r=>r.map(norm));
+  const hi=rows.findIndex(r=>r.some(c=>c));
+  if(hi<0){ toast("El archivo está vacío","err"); return; }
+  const col=impColumns(rows[hi]);
+  const missing=[["tower","Torre"],["unit","Departamento"],["name","Nombre completo"]].filter(([k])=>col[k]<0).map(([,l])=>l);
+  if(missing.length){ toast(`Faltan columnas: ${missing.join(", ")}. Usa la plantilla.`,"err"); return; }
+  const existing=new Set(S.residents.map(r=>[foldKey(r.towerName),foldKey(r.unitNumber),foldKey(r.fullName)].join("|")));
+  const existingEmails=new Set(S.residents.map(r=>foldKey(r.email)).filter(Boolean));
+  const seenKeys=new Set(), seenEmails=new Set();
+  const out=[];
+  rows.slice(hi+1).forEach((r,i)=>{
+    const get=k=>col[k]>=0?norm(r[col[k]]):"";
+    const d={line:hi+i+2, tower:get("tower"), unit:get("unit"), fullName:get("name"), phoneRaw:get("phone"), email:get("email").toLowerCase(), errors:[], status:""};
+    if(!d.tower&&!d.unit&&!d.fullName&&!d.phoneRaw&&!d.email) return; // blank row
+    if(!d.tower) d.errors.push("Falta la torre");
+    if(!d.unit) d.errors.push("Falta el departamento");
+    if(!d.fullName) d.errors.push("Falta el nombre");
+    else if(d.fullName.length<3||d.fullName.length>80||!/[a-záéíóúñü]/i.test(d.fullName)) d.errors.push("Nombre no válido");
+    const ph=impPhone(d.phoneRaw); if(ph.err) d.errors.push(ph.err); d.phone=ph.v||null;
+    if(d.email){
+      if(!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(d.email)) d.errors.push("Correo no válido");
+      else if(seenEmails.has(d.email)) d.errors.push("Correo repetido en el archivo");
+      else if(existingEmails.has(d.email)) d.errors.push("Ese correo ya está registrado");
+      seenEmails.add(d.email);
+    }
+    const key=[foldKey(d.tower),foldKey(d.unit),foldKey(d.fullName)].join("|");
+    if(!d.errors.length){
+      if(existing.has(key)) d.status="exists";
+      else if(seenKeys.has(key)) d.errors.push("Fila repetida en el archivo");
+    }
+    seenKeys.add(key);
+    if(!d.status) d.status=d.errors.length?"error":(d.email?"app":"noapp");
+    out.push(d);
+  });
+  if(!out.length){ toast("El archivo no tiene filas con datos","err"); return; }
+  IMP.rows=out;
+  const c=k=>out.filter(d=>d.status===k).length;
+  const nApp=c("app"), nNo=c("noapp"), nErr=c("error"), nEx=c("exists"), nOk=nApp+nNo;
+  const newTowers=[...new Set(out.filter(d=>d.status==="app"||d.status==="noapp").map(d=>d.tower).filter(t=>!S.towers.some(x=>foldKey(x.name)===foldKey(t))))];
+  const ST={app:["Con app","b-entregado","var(--green)"],noapp:["Sin app","b-devuelto","var(--muted)"],exists:["Ya existe","b-notificado","var(--amber)"],error:["Error","b-expirado","var(--red)"]};
+  const order={error:0,app:1,noapp:2,exists:3};
+  const shown=[...out].sort((a,b)=>order[a.status]-order[b.status]||a.line-b.line);
+  openModal(`Cargar residentes · ${esc(IMP.file)}`, `
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+      <span class="badge b-entregado"><span class="dot" style="background:var(--green)"></span>${nApp} con app (reciben invitación)</span>
+      <span class="badge b-devuelto">${nNo} sin app</span>
+      ${nEx?`<span class="badge b-notificado"><span class="dot" style="background:var(--amber)"></span>${nEx} ya ${nEx===1?"existe (se omite)":"existen (se omiten)"}</span>`:""}
+      ${nErr?`<span class="badge b-expirado"><span class="dot" style="background:var(--red)"></span>${nErr} con error (se omiten)</span>`:""}
     </div>
-    ${data.length>50?`<div class="muted" style="font-size:12px;margin-top:8px">…y ${data.length-50} más</div>`:""}
-    <div id="csvProgress" style="margin-top:14px"></div>
-  `, `<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button>
-      <button class="btn" id="csv_run">Importar ${data.length}</button>`);
-  $("#csv_run").onclick=runCsvImport;
+    ${newTowers.length?`<div class="muted" style="font-size:13px;margin-bottom:8px">Se crearán ${newTowers.length===1?"la torre":"las torres"} <b>${newTowers.map(esc).join(", ")}</b> y los departamentos que falten.</div>`:`<div class="muted" style="font-size:13px;margin-bottom:8px">Los departamentos que falten se crean automáticamente.</div>`}
+    ${nApp>IMP_EMAIL_DAY?`<div class="err">Hoy solo se pueden enviar ${IMP_EMAIL_DAY} invitaciones por correo al día y este archivo tiene ${nApp}. Las que pasen del límite fallarán: carga el archivo por partes.</div>`:""}
+    <div style="max-height:340px;overflow:auto;border:1px solid var(--border);border-radius:10px">
+      <table><thead><tr><th>Fila</th><th>Estado</th><th>Torre · Depto</th><th>Nombre</th><th>Contacto</th></tr></thead>
+      <tbody>${shown.map(d=>`<tr>
+        <td class="muted">${d.line}</td>
+        <td id="imp-st-${d.line}"><span class="badge ${ST[d.status][1]}" style="white-space:nowrap"><span class="dot" style="background:${ST[d.status][2]}"></span>${ST[d.status][0]}</span>${d.errors.length?`<div style="color:var(--red);font-size:12px;margin-top:4px">${d.errors.map(esc).join("<br/>")}</div>`:""}</td>
+        <td style="white-space:nowrap">${esc(d.tower)} · ${esc(d.unit)}</td>
+        <td><strong>${esc(d.fullName)}</strong></td>
+        <td class="muted" style="font-size:12.5px">${esc(d.email||"—")}<br/>${esc(d.phone||d.phoneRaw||"")}</td>
+      </tr>`).join("")}</tbody></table>
+    </div>
+    <div id="impProgress" style="margin-top:14px"></div>
+  `, `${nErr?`<button class="btn btn-ghost" onclick="downloadImportReport(false)">Descargar errores</button>`:""}
+      <button class="btn btn-ghost" onclick="closeModal()">Cancelar</button>
+      <button class="btn" id="imp_run" ${nOk?"":"disabled"}>${nOk?`Crear ${nOk} residente${nOk===1?"":"s"}`:"Nada que crear"}</button>`);
+  $(".modal").classList.add("modal-wide");
+  if(nOk) $("#imp_run").onclick=runImport;
 }
-async function runCsvImport(){
-  const data=window.__csvData||[];
-  $("#csv_run").disabled=true;
-  const prog=$("#csvProgress");
-  let ok=0, fail=0; const errors=[];
-  // Cachés locales mutables de torres/unidades
+function friendlyImportError(m){
+  m=String(m||"");
+  if(/UsernameExists|already exists/i.test(m)) return "Ese correo ya tiene cuenta en UrbantIA";
+  if(/LimitExceeded|exceeded daily email limit|TooManyRequests/i.test(m)) return "Se alcanzó el límite diario de correos; vuelve a cargar esta fila mañana";
+  if(/phone/i.test(m)) return "Celular no válido";
+  return m;
+}
+async function runImport(){
+  const todo=IMP.rows.filter(d=>d.status==="app"||d.status==="noapp");
+  const btn=$("#imp_run"); btn.disabled=true;
+  document.querySelectorAll("#modalFoot .btn-ghost").forEach(b=>b.disabled=true);
+  const prog=$("#impProgress");
   const towers=[...S.towers], units=[...S.units];
-  const findTower=(n)=> towers.find(t=>t.name.toLowerCase()===n.toLowerCase());
-  const findUnit=(tid,num)=> units.find(u=>u.towerId===tid && (u.number||"").toLowerCase()===num.toLowerCase());
-  for(let i=0;i<data.length;i++){
-    const d=data[i];
-    prog.innerHTML=`<div class="muted">Procesando ${i+1}/${data.length}… ✓${ok} ✗${fail}</div>`;
+  const findTower=n=>towers.find(t=>foldKey(t.name)===foldKey(n));
+  const findUnit=(tid,num)=>units.find(u=>u.towerId===tid&&foldKey(u.number)===foldKey(num));
+  let ok=0, fail=0;
+  for(let i=0;i<todo.length;i++){
+    const d=todo[i];
+    prog.innerHTML=`<div class="muted" style="font-size:13px;margin-bottom:6px">Creando ${i+1} de ${todo.length}: ${esc(d.fullName)}</div>
+      <div style="height:8px;background:var(--border);border-radius:99px;overflow:hidden"><div style="height:100%;width:${Math.round(i/todo.length*100)}%;background:var(--primary);transition:width .2s"></div></div>`;
     try{
-      let towerId=null, unitId=null;
-      if(d.tower){
-        let t=findTower(d.tower);
-        if(!t){ const res=await gql(M.createTower,{i:{buildingId:S.building,name:d.tower}}); t={id:res.createTower.id,name:d.tower}; towers.push(t); }
-        towerId=t.id;
-        const unitNum=d.unit||"S/N";
-        let u=findUnit(towerId,unitNum);
-        if(!u){ const res=await gql(M.createUnit,{i:{buildingId:S.building,towerId,number:unitNum}}); u={id:res.createUnit.id,towerId,number:unitNum}; units.push(u); }
-        unitId=u.id;
-      }
-      if(!towerId||!unitId){ throw new Error("Fila sin torre/unidad (se requiere para residentes)"); }
-      await gql(M.createResident,{i:{buildingId:S.building,towerId,unitId,fullName:d.fullName,email:d.email,phone:d.phone||null}});
-      ok++;
-    }catch(e){ fail++; errors.push(`${d.fullName}: ${e.message}`); }
+      let t=findTower(d.tower);
+      if(!t){ const r=await gql(M.createTower,{i:{buildingId:S.building,name:d.tower}}); t={id:r.createTower.id,name:d.tower}; towers.push(t); }
+      let u=findUnit(t.id,d.unit);
+      if(!u){ const r=await gql(M.createUnit,{i:{buildingId:S.building,towerId:t.id,number:d.unit}}); u={id:r.createUnit.id,towerId:t.id,number:d.unit}; units.push(u); }
+      await gql(M.createResident,{i:{buildingId:S.building,towerId:t.id,unitId:u.id,fullName:d.fullName,email:d.email||null,phone:d.phone}});
+      d.result="Creado"+(d.email?" · invitación enviada":""); ok++;
+    }catch(e){ d.result="Error: "+friendlyImportError(e.message); fail++; }
+    const cell=document.getElementById("imp-st-"+d.line);
+    if(cell) cell.innerHTML=d.result.startsWith("Error")
+      ? `<span class="badge b-expirado" style="white-space:nowrap"><span class="dot" style="background:var(--red)"></span>No creado</span><div style="color:var(--red);font-size:12px;margin-top:4px">${esc(d.result.slice(7))}</div>`
+      : `<span class="badge b-entregado" style="white-space:nowrap">${icon('check',12)} ${d.email?"Invitado":"Creado"}</span>`;
   }
-  prog.innerHTML=`<div style="font-weight:600;color:var(--green)">✓ ${ok} importados</div>${fail?`<div style="color:var(--red);font-size:13px;margin-top:6px">✗ ${fail} con error:<br/>${errors.slice(0,8).map(esc).join("<br/>")}</div>`:""}`;
-  $("#csv_run").textContent="Cerrar"; $("#csv_run").disabled=false;
-  $("#csv_run").onclick=async()=>{ closeModal(); await loadBuildingData(); render(); };
+  prog.innerHTML=`<div style="font-weight:700;color:var(--green)">${ok} residente${ok===1?"":"s"} creado${ok===1?"":"s"}</div>
+    ${fail?`<div style="color:var(--red);font-size:13px;margin-top:6px">${fail===1?"1 no se pudo crear":`${fail} no se pudieron crear`}: revisa la tabla o descarga el reporte.</div>`:""}`;
+  $("#modalFoot").innerHTML=`<button class="btn btn-ghost" onclick="downloadImportReport(true)">Descargar reporte</button>
+    <button class="btn" id="imp_close">Cerrar</button>`;
+  $("#imp_close").onclick=async()=>{ closeModal(); await loadBuildingData(); render(); };
+}
+function downloadImportReport(all){
+  const rows=IMP.rows.filter(d=>all||d.status==="error");
+  const q=v=>`"${String(v==null?"":v).replace(/"/g,'""')}"`;
+  const label={app:"Con app",noapp:"Sin app",exists:"Ya existía (omitido)",error:"Error (omitido)"};
+  const lines=[["Fila","Torre","Departamento","Nombre completo","Celular","Correo electrónico","Resultado"].map(q).join(",")]
+    .concat(rows.map(d=>[d.line,d.tower,d.unit,d.fullName,d.phoneRaw,d.email,d.result||(d.errors.length?d.errors.join("; "):label[d.status])].map(q).join(",")));
+  const blob=new Blob(["﻿"+lines.join("\r\n")],{type:"text/csv;charset=utf-8"});
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob);
+  a.download=(all?"reporte_carga_":"errores_carga_")+IMP.file.replace(/\.[^.]+$/,"")+".csv";
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+function importHelp(){
+  openModal("Carga masiva de residentes", `
+    <ol style="margin:0 0 14px 18px;line-height:1.7;font-size:14px">
+      <li>Descarga la plantilla y llena una fila por residente.</li>
+      <li><b>Torre</b>, <b>Departamento</b> y <b>Nombre completo</b> son obligatorios.</li>
+      <li>Con <b>correo</b>, se crea su acceso a la app y recibe una invitación. Sin correo, recibe paquetes sin app.</li>
+      <li>Antes de crear nada verás una vista previa con los errores.</li>
+    </ol>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <a class="btn btn-ghost btn-sm" href="plantillas/plantilla_residentes.xlsx" download>${icon('download',14)} Plantilla Excel</a>
+      <a class="btn btn-ghost btn-sm" href="plantillas/plantilla_residentes.csv" download>${icon('download',14)} Plantilla CSV</a>
+    </div>
+  `, `<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button>
+      <button class="btn" onclick="closeModal();$('#importInput').click()">${icon('upload',14)} Elegir archivo</button>`);
 }
 
 /* ---- GUARDS ---- */
