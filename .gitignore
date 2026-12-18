@@ -70,3 +70,6 @@ mobile/.npm-cache/
 __pycache__/
 *.pyc
 mobile/android/app/debug.keystore
+
+# Test data with personal emails
+templates/residentes/residentes_prueba.*
