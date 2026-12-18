@@ -351,32 +351,39 @@ async function getBuilding(event: AppSyncResolverEvent<{ id: string }>) {
 async function listBuildings(
   event: AppSyncResolverEvent<{ limit?: number; nextToken?: string }>,
 ) {
-  const { limit = 50, nextToken } = event.arguments;
-  // Scan for all building META records. OK for MVP with <100 buildings.
+  const { limit = 50 } = event.arguments;
+  // Scan the whole table for building META records. DynamoDB applies `Limit`
+  // BEFORE the filter, so a limited scan silently drops buildings once the
+  // table grows — always page through to the end. OK for MVP (<100 buildings);
+  // move to a GSI on entityType before the table gets large.
   const { ScanCommand } = await import("@aws-sdk/lib-dynamodb");
-  const scanResult = await docClient.send(
-    new ScanCommand({
-      TableName: TABLE_NAME,
-      FilterExpression: "entityType = :et AND SK = :meta",
-      ExpressionAttributeValues: { ":et": "BUILDING", ":meta": SK.meta },
-      Limit: limit,
-      ...(nextToken
-        ? { ExclusiveStartKey: JSON.parse(Buffer.from(nextToken, "base64url").toString()) }
-        : {}),
-    }),
-  );
+  const found: BuildingItem[] = [];
+  let start: Record<string, unknown> | undefined;
+  do {
+    const page = await docClient.send(
+      new ScanCommand({
+        TableName: TABLE_NAME,
+        FilterExpression: "entityType = :et AND SK = :meta",
+        ExpressionAttributeValues: { ":et": "BUILDING", ":meta": SK.meta },
+        ExclusiveStartKey: start,
+      }),
+    );
+    found.push(...((page.Items as BuildingItem[]) || []));
+    start = page.LastEvaluatedKey;
+  } while (start);
 
   return {
-    items: (scanResult.Items as BuildingItem[]).map((b) => ({
-      id: b.id,
-      name: b.name,
-      address: b.address,
-      createdAt: b.createdAt,
-      updatedAt: b.updatedAt,
-    })),
-    nextToken: scanResult.LastEvaluatedKey
-      ? Buffer.from(JSON.stringify(scanResult.LastEvaluatedKey)).toString("base64url")
-      : null,
+    items: found
+      .sort((a, b) => (a.name || "").localeCompare(b.name || "", "es"))
+      .slice(0, Math.max(limit, 1000))
+      .map((b) => ({
+        id: b.id,
+        name: b.name,
+        address: b.address,
+        createdAt: b.createdAt,
+        updatedAt: b.updatedAt,
+      })),
+    nextToken: null,
   };
 }
 
