@@ -347,6 +347,14 @@
   .rc-badge{display:inline-block;margin-top:4px;padding:3px 9px;border-radius:99px;font-size:11.5px;font-weight:700}
   .rc-pending{background:#FEF3C7;color:#92400E}.rc-ok{background:#DCFCE7;color:#166534}.rc-bad{background:#FDECEC;color:#B42318}
   .modal.modal-wide{width:820px}
+  .rp-thumbs{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+  .rp-thumbs img{width:56px;height:56px;object-fit:cover;border-radius:8px;border:1px solid var(--border);display:block}
+  .page-head-row{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  .chg-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+  .chg-bar input[type=month]{min-height:38px;border:1.5px solid var(--border);border-radius:10px;padding:0 10px;font:inherit}
+  .imp-grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .cs-check{display:flex;align-items:center;gap:8px;font-size:14px;margin:4px 0 8px;cursor:pointer}
+  .cs-check input{width:18px;height:18px}
   .deliv-filters{display:grid;grid-template-columns:2fr 1fr 1fr 1.3fr 1.2fr;gap:12px;align-items:end}
   .deliv-filters .field{margin-bottom:0}
   .deliv-filters .df-check{display:flex;align-items:center;gap:8px;font-size:14px;color:#334155;grid-column:1/3;min-height:44px;cursor:pointer}
@@ -551,7 +559,7 @@ const Q = {
   listActiveVisits: `query($b:ID!){ listActiveVisits(buildingId:$b){ items{ id visitorName towerName unitNumber checkInAt checkedInByName } } }`,
   listGroupPasses: `query($b:ID!){ listGroupPasses(buildingId:$b){ id visitorName residentName towerName unitNumber validFrom validUntil maxUses uses lastUsedAt state } }`,
   listAnnouncements: `query($b:ID!){ listAnnouncements(buildingId:$b){ items{ id title body createdAt } } }`,
-  listReports: `query($b:ID!){ listReports(buildingId:$b){ items{ id residentName towerName unitNumber category description status createdAt resolvedAt } } }`,
+  listReports: `query($b:ID!){ listReports(buildingId:$b){ items{ id residentName towerName unitNumber category description status createdAt resolvedAt photoUrls } } }`,
   listDocuments: `query($b:ID!){ listDocuments(buildingId:$b){ items{ id title createdAt } } }`,
   getDocumentUrl: `query($b:ID!,$d:ID!){ getDocumentUrl(buildingId:$b,documentId:$d) }`,
   listServiceSchedules: `query($b:ID!){ listServiceSchedules(buildingId:$b){ items{ id title category days startTime endTime notes visibleToResidents } } }`,
@@ -700,7 +708,7 @@ const MAINT_LABEL={PENDING:"Pendiente",IN_PROGRESS:"En curso",DONE:"Hecho",CANCE
 const PRIO_COLOR={LOW:"#64748b",MEDIUM:"#d97706",HIGH:"#dc2626",URGENT:"#b91c1c"};
 const OV_Q = {
   summary: `query($b:ID!,$p:String!){ getFinanceSummary(buildingId:$b,period:$p){ totalCharged totalCollected totalPending totalOverdue unitsTotal unitsPaid unitsOverdue } }`,
-  balances: `query($b:ID!){ listBalances(buildingId:$b){ items{ unitId towerName unitNumber residentName balance } } }`,
+  balances: `query($b:ID!){ listBalances(buildingId:$b){ items{ unitId towerName unitNumber residentName balance standing overdueAmount openCharges lastPaymentAt speiReference } } }`,
 };
 function goView(v){
   const n=document.querySelector(`.nav-item[data-view="${v}"]`); if(n) n.click();
@@ -837,6 +845,10 @@ const FQ = {
   receipts: `query($b:ID!,$s:ReceiptStatus){ listPaymentReceipts(buildingId:$b,status:$s){ items{ id unitId residentId residentName towerName unitNumber amount paidDate method notes status reviewNote reviewedAt paymentId imageUrl createdAt } } }`,
   unitCharges: `query($u:ID!){ listUnitCharges(unitId:$u,limit:50){ items{ id description totalDue paidAmount status dueDate } } }`,
   review: `mutation($i:ReviewPaymentReceiptInput!){ reviewPaymentReceipt(input:$i){ id status } }`,
+  charges: `query($b:ID!,$p:String,$n:String){ listCharges(buildingId:$b,period:$p,limit:500,nextToken:$n){ items{ id unitId towerName unitNumber residentName type status description amount lateFee totalDue period dueDate paidAmount paidAt waivedAmount statusNote statusChangedAt daysOverdue } nextToken } }`,
+  payments: `query($b:ID!,$n:String){ listPayments(buildingId:$b,limit:500,nextToken:$n){ items{ id unitId towerName unitNumber residentName amount method speiReference notes createdAt } nextToken } }`,
+  config: `query($b:ID!){ getFinanceConfig(buildingId:$b){ monthlyFee gracePeriodDays lateFeePercent } }`,
+  setStatus: `mutation($i:SetChargeStatusInput!){ setChargeStatus(input:$i){ id status } }`,
 };
 const RCPT_LABEL={PENDING:"Por revisar",APPROVED:"Aprobado",REJECTED:"Rechazado"};
 const RCPT_CLASS={PENDING:"rc-pending",APPROVED:"rc-ok",REJECTED:"rc-bad"};
@@ -863,8 +875,9 @@ async function renderFinance(){
   const pending=all.filter(r=>r.status==="PENDING");
   const owed=balances.filter(x=>x.balance>0).reduce((a,x)=>a+x.balance,0);
   $("#content").innerHTML = `
-    <div class="page-title">Finanzas</div>
-    <div class="page-sub">Comprobantes de pago enviados por los residentes y saldos por unidad</div>
+    <div class="page-head-row"><div><div class="page-title">Finanzas</div>
+    <div class="page-sub">Cargos, comprobantes de pago y saldos por unidad</div></div>
+    <button class="btn btn-ghost" onclick="openFinanceExport()">${icon('download',16)} Exportar a Excel</button></div>
     <div class="stats">
       <div class="stat"><div class="lbl">${icon('clock',15)} Por revisar</div><div class="val">${pending.length}</div></div>
       <div class="stat"><div class="lbl">${icon('check',15)} Cobrado este mes</div><div class="val">${summary?MXN(summary.totalCollected):"—"}</div></div>
@@ -873,6 +886,7 @@ async function renderFinance(){
     </div>
     <div class="tabs" id="finTabs">
       <div class="tab ${finTab==="receipts"?"active":""}" data-t="receipts">Comprobantes${pending.length?` <span class="tab-count">${pending.length}</span>`:""}</div>
+      <div class="tab ${finTab==="charges"?"active":""}" data-t="charges">Cargos</div>
       <div class="tab ${finTab==="balances"?"active":""}" data-t="balances">Saldos por unidad</div>
     </div>
     <div id="finBody"></div>`;
@@ -883,12 +897,14 @@ async function renderFinance(){
 
 function drawFinBody(){
   const el=$("#finBody"); if(!el) return;
+  if(finTab==="charges") return drawCharges(el);
   if(finTab==="balances"){
     const rows=[...finCache.balances].sort((a,b)=>b.balance-a.balance);
     el.innerHTML = rows.length ? `<div class="card"><div class="card-body"><table>
-      <thead><tr><th>Unidad</th><th>Residente</th><th>Saldo</th><th>Comprobantes</th></tr></thead><tbody>
+      <thead><tr><th>Unidad</th><th>Residente</th><th>Situación</th><th>Saldo</th><th>Comprobantes</th></tr></thead><tbody>
       ${rows.map(x=>{ const n=finCache.receipts.filter(r=>r.unitId===x.unitId).length;
         return `<tr><td><strong>${esc(x.towerName||"")} ${esc(x.unitNumber||"")}</strong></td><td>${esc(x.residentName||"—")}</td>
+        <td>${standingBadge(x)}</td>
         <td>${x.balance>0?`<strong class="t-red">${MXN(x.balance)}</strong>`:x.balance<0?`<span class="t-green">A favor ${MXN(-x.balance)}</span>`:'<span class="muted">Al corriente</span>'}</td>
         <td>${n?`<button class="btn btn-ghost btn-sm" data-unit="${x.unitId}">Ver ${n}</button>`:'<span class="muted">—</span>'}</td></tr>`; }).join("")}
       </tbody></table></div></div>` : emptyHtml("card","Aún no hay cargos ni saldos en este edificio.");
@@ -972,6 +988,145 @@ async function openReceipt(id){
   };
   $("#rc_reject").onclick=()=>send(false);
   $("#rc_approve").onclick=()=>send(true);
+}
+
+/* ---- FINANZAS: cargos, estatus y exportación ---- */
+const STANDING_UI={AL_CORRIENTE:["Al corriente","b-entregado","var(--green)"],EN_TIEMPO:["En tiempo","b-recibido","var(--blue)"],CON_ADEUDO:["Con adeudo","b-expirado","var(--red)"],A_FAVOR:["Saldo a favor","b-notificado","var(--teal,#0E7C8A)"]};
+function standingBadge(x){ const st=STANDING_UI[x.standing]||STANDING_UI.AL_CORRIENTE;
+  return `<span class="badge ${st[1]}"><span class="dot" style="background:${st[2]}"></span>${st[0]}</span>${x.overdueAmount>0?`<div class="muted" style="font-size:12px;margin-top:3px">${MXN(x.overdueAmount)} vencido</div>`:""}`; }
+const CHG_UI={PENDING:["En tiempo","b-recibido","var(--blue)"],PARTIAL:["Parcial","b-notificado","var(--amber)"],OVERDUE:["Vencido","b-expirado","var(--red)"],PAID:["Pagado","b-entregado","var(--green)"],WAIVED:["Condonado","b-devuelto","#64748B"]};
+const isLate=c=>(c.status==="PENDING"||c.status==="PARTIAL")&&c.daysOverdue>0;
+const chgShown=c=>isLate(c)?"OVERDUE":c.status==="PARTIAL"?"PENDING":c.status;
+const chgOwe=c=>c.status==="WAIVED"?0:Math.max(0,Math.round((c.totalDue-(c.paidAmount||0))*100)/100);
+function chgBadge(c){ const k=isLate(c)?"OVERDUE":c.status; const u=CHG_UI[k]||CHG_UI.PENDING;
+  const lbl=c.status==="PARTIAL"&&isLate(c)?"Parcial vencido":u[0];
+  return `<span class="badge ${u[1]}"><span class="dot" style="background:${u[2]}"></span>${lbl}</span>${c.daysOverdue>0?`<div class="t-red" style="font-size:12px;margin-top:3px;font-weight:600">${c.daysOverdue} días de atraso</div>`:""}`; }
+let finPeriod=null, chgFilter="ALL", chgCache=[];
+async function fetchAllPages(q,field,vars){ const out=[]; let n=null; do{ const d=await gql(q,{...vars,n}); out.push(...d[field].items); n=d[field].nextToken; }while(n); return out; }
+async function drawCharges(el){
+  finPeriod=finPeriod||mxToday().slice(0,7);
+  el.innerHTML=`<div class="chg-bar"><label class="muted" for="chgPeriod">Mes</label><input type="month" id="chgPeriod" value="${finPeriod}">
+    <div class="rc-filters" id="chgFilters" style="margin:0"></div></div><div id="chgTable"><div class="loading"><div class="spinner"></div>Cargando…</div></div>`;
+  $("#chgPeriod").onchange=e=>{ finPeriod=e.target.value||finPeriod; drawCharges(el); };
+  try{ chgCache=await fetchAllPages(FQ.charges,"listCharges",{b:S.building,p:finPeriod}); }
+  catch(e){ $("#chgTable").innerHTML=emptyHtml("alert","No se pudieron cargar los cargos: "+e.message); return; }
+  chgCache.sort((a,b)=>`${a.towerName} ${a.unitNumber}`.localeCompare(`${b.towerName} ${b.unitNumber}`,"es",{numeric:true}));
+  paintCharges();
+}
+function paintCharges(){
+  const bucket=c=>c.status==="PAID"?"PAID":c.status==="WAIVED"?"WAIVED":(c.status==="OVERDUE"||c.daysOverdue>0)?"LATE":"ONTIME";
+  const F=[["ALL","Todos"],["ONTIME","En tiempo"],["LATE","Vencidos"],["PAID","Pagados"],["WAIVED","Condonados"]];
+  $("#chgFilters").innerHTML=F.map(([k,l])=>`<button class="chip ${chgFilter===k?"on":""}" data-cf="${k}">${l} <span>${k==="ALL"?chgCache.length:chgCache.filter(c=>bucket(c)===k).length}</span></button>`).join("");
+  document.querySelectorAll("[data-cf]").forEach(b=>b.onclick=()=>{ chgFilter=b.dataset.cf; paintCharges(); });
+  const rows=chgCache.filter(c=>chgFilter==="ALL"||bucket(c)===chgFilter);
+  $("#chgTable").innerHTML=!chgCache.length?emptyHtml("card","No hay cargos en este mes. Genera las cuotas desde la app de administración o la configuración financiera.")
+   : rows.length? `<div class="card"><div class="card-body"><table>
+    <thead><tr><th>Unidad</th><th>Residente</th><th>Concepto</th><th>Total</th><th>Pendiente</th><th>Vence</th><th>Estatus</th><th></th></tr></thead><tbody>
+    ${rows.map(c=>`<tr><td><strong>${esc(c.towerName||"")} ${esc(c.unitNumber||"")}</strong></td><td>${esc(c.residentName||"—")}</td>
+      <td class="muted">${esc(c.description)}${c.statusNote?`<div style="font-size:12px;margin-top:3px">Nota: ${esc(c.statusNote)}</div>`:""}</td>
+      <td>${MXN(c.totalDue)}${c.lateFee?`<div class="muted" style="font-size:12px">incl. recargo ${MXN(c.lateFee)}</div>`:""}</td>
+      <td>${c.status==="WAIVED"?`<span class="muted">Condonado ${MXN(c.waivedAmount)}</span>`:chgOwe(c)?`<strong>${MXN(chgOwe(c))}</strong>`:'<span class="muted">—</span>'}</td>
+      <td class="muted">${fmtYmd(c.dueDate)}</td><td>${chgBadge(c)}</td>
+      <td class="row-actions"><button class="btn btn-ghost btn-sm" onclick="openChargeStatus('${c.id}')">Cambiar estatus</button></td></tr>`).join("")}
+    </tbody></table></div></div>` : emptyHtml("inbox","No hay cargos con este filtro.");
+}
+async function openChargeStatus(id){
+  const c=chgCache.find(x=>x.id===id); if(!c) return;
+  const cfg=await safe(gql(FQ.config,{b:S.building}).then(d=>d.getFinanceConfig),null);
+  const fee=c.lateFee||0, shown=chgShown(c), covered=chgOwe(c)<=0&&c.status!=="WAIVED";
+  const opts=[["PENDING","En tiempo (prórroga si ya venció)"],["OVERDUE","Vencido"],["PAID","Pagado (registra un pago por lo que falta)"],["WAIVED","Condonado (se perdona lo que falta)"]]
+    .filter(([k])=>!(covered&&k!=="PAID"));
+  openModal(`Cambiar estatus · ${esc(c.towerName||"")} ${esc(c.unitNumber||"")}`, `
+    <div class="rc-meta" style="margin-bottom:16px">
+      <div><span>Residente</span><strong>${esc(c.residentName||"—")}</strong></div>
+      <div><span>Estatus actual</span><strong>${chgBadge(c)}</strong></div>
+      <div><span>Total</span><strong>${MXN(c.totalDue)}</strong></div>
+      <div><span>Pagado</span><strong>${MXN(c.paidAmount||0)}</strong></div>
+      <div><span>Pendiente</span><strong>${MXN(chgOwe(c))}</strong></div>
+      <div><span>Vence</span><strong>${fmtYmd(c.dueDate)}</strong></div>
+    </div>
+    <div class="field"><label for="cs_to">Nuevo estatus</label><select id="cs_to">${opts.map(([k,l])=>`<option value="${k}" ${k===shown?"selected":""}>${l}</option>`).join("")}</select></div>
+    <div class="field" id="cs_due_f"><label for="cs_due">Nueva fecha límite ${isLate(c)?"(obligatoria: el cargo ya venció)":"(opcional)"}</label><input id="cs_due" type="date" min="${mxToday()}"></div>
+    <div class="field" id="cs_m_f"><label for="cs_m">Forma de pago</label><select id="cs_m">${Object.entries(PAY_METHOD).map(([k,l])=>`<option value="${k}" ${k==="CASH"?"selected":""}>${esc(l)}</option>`).join("")}</select></div>
+    <label class="cs-check" id="cs_add_f"><input type="checkbox" id="cs_add"> Aplicar recargo del ${cfg?cfg.lateFeePercent:"—"}%</label>
+    <label class="cs-check" id="cs_rm_f"><input type="checkbox" id="cs_rm"> Quitar el recargo de ${MXN(fee)}</label>
+    <div class="field" style="margin-top:12px"><label for="cs_note" id="cs_note_l">Nota (opcional)</label><input id="cs_note" maxlength="300" placeholder="Queda registrada en el historial del cargo"></div>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="cs_save">${icon('check',15)} Guardar estatus</button>`);
+  const sync=()=>{ const to=$("#cs_to").value;
+    $("#cs_due_f").style.display=to==="PENDING"?"":"none";
+    $("#cs_m_f").style.display=to==="PAID"&&(chgOwe(c)>0||c.status==="WAIVED")?"":"none";
+    $("#cs_add_f").style.display=to==="OVERDUE"&&!fee&&cfg?"":"none";
+    $("#cs_rm_f").style.display=to!=="OVERDUE"&&fee>0?"":"none";
+    $("#cs_note_l").textContent=to==="WAIVED"?"Motivo de la condonación (obligatorio)":"Nota (opcional)"; };
+  $("#cs_to").onchange=sync; sync();
+  $("#cs_save").onclick=async()=>{
+    const to=$("#cs_to").value, note=$("#cs_note").value.trim(), due=$("#cs_due").value;
+    if(to==="WAIVED"&&!note){ toast("Escribe el motivo de la condonación","err"); $("#cs_note").focus(); return; }
+    if(to==="PENDING"&&isLate(c)&&!due){ toast("Elige la nueva fecha límite","err"); $("#cs_due").focus(); return; }
+    const btn=$("#cs_save"); btn.disabled=true;
+    try{
+      await gql(FQ.setStatus,{i:{buildingId:S.building,chargeId:c.id,status:to,note:note||null,
+        method:to==="PAID"?$("#cs_m").value:null,
+        removeLateFee:to!=="OVERDUE"&&$("#cs_rm").checked?true:null,
+        applyLateFee:to==="OVERDUE"&&$("#cs_add").checked?true:null,
+        dueDate:to==="PENDING"&&due?due:null}});
+      closeModal(); toast("Estatus actualizado"); drawCharges($("#finBody"));
+    }catch(e){ toast(e.message,"err"); btn.disabled=false; }
+  };
+}
+function openFinanceExport(){
+  if(!S.building) return;
+  const now=mxToday().slice(0,7), y=now.slice(0,4);
+  openModal("Exportar finanzas a Excel", `
+    <p class="muted" style="margin:0 0 16px">Un archivo con cuatro hojas: <strong>Resumen por mes</strong>, <strong>Cargos</strong>, <strong>Pagos</strong> y <strong>Saldos</strong> (situación actual de cada departamento).</p>
+    <div class="imp-grid2"><div class="field"><label for="ex_from">Desde</label><input id="ex_from" type="month" value="${y}-01"></div>
+    <div class="field"><label for="ex_to">Hasta</label><input id="ex_to" type="month" value="${now}"></div></div>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="ex_go">${icon('download',15)} Descargar Excel</button>`);
+  $("#ex_go").onclick=async()=>{
+    const from=$("#ex_from").value, to=$("#ex_to").value;
+    if(!from||!to||from>to){ toast("Revisa el rango de meses","err"); return; }
+    const btn=$("#ex_go"); btn.disabled=true; btn.textContent="Preparando…";
+    try{ const n=await exportFinanceXlsx(from,to); closeModal(); toast(`Excel descargado (${n} cargos)`); }
+    catch(e){ toast(e.message,"err"); btn.disabled=false; btn.innerHTML=`${icon('download',15)} Descargar Excel`; }
+  };
+}
+async function exportFinanceXlsx(from,to){
+  const X=await loadSheetJS(), b=S.building;
+  const [charges,payments,balances]=await Promise.all([
+    fetchAllPages(FQ.charges,"listCharges",{b,p:null}),
+    fetchAllPages(FQ.payments,"listPayments",{b}),
+    gql(OV_Q.balances,{b}).then(d=>d.listBalances.items||[]),
+  ]);
+  const ch=charges.filter(c=>c.period>=from&&c.period<=to).sort((a,b)=>a.period.localeCompare(b.period)||`${a.towerName} ${a.unitNumber}`.localeCompare(`${b.towerName} ${b.unitNumber}`,"es",{numeric:true}));
+  const pay=payments.filter(p=>{ const m=p.createdAt.slice(0,7); return m>=from&&m<=to; }).sort((a,b)=>a.createdAt.localeCompare(b.createdAt));
+  const r2=n=>Math.round((n||0)*100)/100;
+  const stLabel=c=>{ const k=isLate(c)?"OVERDUE":c.status; return c.status==="PARTIAL"&&isLate(c)?"Parcial vencido":(CHG_UI[k]||CHG_UI.PENDING)[0]; };
+  const months=[...new Set(ch.map(c=>c.period))].sort();
+  const resumen=months.map(m=>{ const xs=ch.filter(c=>c.period===m);
+    const sum=f=>r2(xs.reduce((a,c)=>a+f(c),0));
+    return {"Mes":m,"Cargos":xs.length,"Facturado":sum(c=>c.totalDue),"Cobrado":sum(c=>c.paidAmount||0),
+      "Pendiente en tiempo":sum(c=>(c.status==="PENDING"||c.status==="PARTIAL")&&!isLate(c)?chgOwe(c):0),
+      "Vencido":sum(c=>c.status==="OVERDUE"||isLate(c)?chgOwe(c):0),"Condonado":sum(c=>c.status==="WAIVED"?c.waivedAmount||0:0),
+      "Recargos":sum(c=>c.lateFee||0),"Pagados":xs.filter(c=>c.status==="PAID").length,
+      "% cobrado":xs.length?r2(xs.reduce((a,c)=>a+(c.paidAmount||0),0)/Math.max(1,xs.reduce((a,c)=>a+c.totalDue,0))*100):0}; });
+  const cargos=ch.map(c=>({"Periodo":c.period,"Torre":c.towerName||"","Departamento":c.unitNumber||"","Residente":c.residentName||"",
+    "Tipo":c.type==="MONTHLY"?"Cuota":"Extraordinario","Concepto":c.description,"Monto":r2(c.amount),"Recargo":r2(c.lateFee),"Total":r2(c.totalDue),
+    "Pagado":r2(c.paidAmount),"Pendiente":chgOwe(c),"Condonado":r2(c.waivedAmount),"Estatus":stLabel(c),"Días de atraso":c.daysOverdue||0,
+    "Vencimiento":c.dueDate,"Fecha de pago":c.paidAt?c.paidAt.slice(0,10):"","Nota de estatus":c.statusNote||""}));
+  const pagos=pay.map(p=>({"Fecha":p.createdAt.slice(0,10),"Torre":p.towerName||"","Departamento":p.unitNumber||"","Residente":p.residentName||"",
+    "Monto":r2(p.amount),"Forma de pago":PAY_METHOD[p.method]||p.method,"Referencia":p.speiReference||"","Notas":p.notes||""}));
+  const saldos=[...balances].sort((a,b)=>`${a.towerName} ${a.unitNumber}`.localeCompare(`${b.towerName} ${b.unitNumber}`,"es",{numeric:true}))
+    .map(x=>({"Torre":x.towerName||"","Departamento":x.unitNumber||"","Residente":x.residentName||"","Situación":(STANDING_UI[x.standing]||STANDING_UI.AL_CORRIENTE)[0],
+      "Saldo":r2(x.balance),"Adeudo vencido":r2(x.overdueAmount),"Cargos abiertos":x.openCharges||0,"Último pago":x.lastPaymentAt?x.lastPaymentAt.slice(0,10):"","Referencia SPEI":x.speiReference||""}));
+  const wb=X.utils.book_new();
+  const add=(rows,name,empty)=>{ const ws=X.utils.json_to_sheet(rows.length?rows:[{[empty]:"Sin registros en el periodo"}]);
+    const cols=Object.keys(rows[0]||{[empty]:""}); ws["!cols"]=cols.map(k=>({wch:Math.max(10,Math.min(40,Math.max(k.length,...rows.map(r=>String(r[k]??"").length))+2))}));
+    ws["!autofilter"]={ref:ws["!ref"]}; X.utils.book_append_sheet(wb,ws,name); };
+  add(resumen,"Resumen por mes","Mes"); add(cargos,"Cargos","Periodo"); add(pagos,"Pagos","Fecha"); add(saldos,"Saldos","Torre");
+  const bname=(S.buildings||[]).find?.(x=>x.id===b)?.name||"edificio";
+  const slug=String(bname).normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Za-z0-9]+/g,"_");
+  X.writeFile(wb,`${slug}_finanzas_${from}_a_${to}.xlsx`,{compression:true});
+  return cargos.length;
 }
 
 /* ---- PACKAGES ---- */
@@ -2133,7 +2288,7 @@ async function renderReports(){
         <td><strong>${esc(r.residentName||"—")}</strong></td>
         <td class="muted">${esc(r.towerName||"")} ${esc(r.unitNumber||"")}</td>
         <td>${esc(r.category)}</td>
-        <td class="muted">${esc(r.description)}</td>
+        <td class="muted">${esc(r.description)}${(r.photoUrls||[]).length?`<div class="rp-thumbs">${r.photoUrls.map((u,i)=>`<a href="${esc(u)}" target="_blank" rel="noopener" title="Abrir foto ${i+1}"><img src="${esc(u)}" alt="Foto ${i+1} de la incidencia" loading="lazy"></a>`).join("")}</div>`:""}</td>
         <td>${chip(r.status)}</td>
         <td class="muted">${fmtDate(r.createdAt)}</td>
         <td class="row-actions"><button class="btn btn-ghost btn-sm" onclick="toggleReport('${r.id}','${r.status==="RESOLVED"?"OPEN":"RESOLVED"}')">${r.status==="RESOLVED"?"Reabrir":"Resolver"}</button></td>
