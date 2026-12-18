@@ -1,0 +1,30 @@
+import { NativeTabs } from 'expo-router/native-tabs';
+import { colors } from '../../../lib/theme';
+
+/** Administration tabs (max 5). The caseta screens are reachable from Más → Modo caseta. */
+export default function AdminTabs() {
+  return (
+    <NativeTabs tintColor={colors.primary} minimizeBehavior="onScrollDown">
+      <NativeTabs.Trigger name="index">
+        <NativeTabs.Trigger.Icon sf={{ default: 'square.grid.2x2', selected: 'square.grid.2x2.fill' }} md="dashboard" />
+        <NativeTabs.Trigger.Label>Inicio</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="reports">
+        <NativeTabs.Trigger.Icon sf={{ default: 'exclamationmark.bubble', selected: 'exclamationmark.bubble.fill' }} md="report" />
+        <NativeTabs.Trigger.Label>Incidencias</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="finance">
+        <NativeTabs.Trigger.Icon sf={{ default: 'dollarsign.circle', selected: 'dollarsign.circle.fill' }} md="payments" />
+        <NativeTabs.Trigger.Label>Finanzas</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="residents">
+        <NativeTabs.Trigger.Icon sf={{ default: 'person.2', selected: 'person.2.fill' }} md="group" />
+        <NativeTabs.Trigger.Label>Residentes</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="more">
+        <NativeTabs.Trigger.Icon sf={{ default: 'ellipsis.circle', selected: 'ellipsis.circle.fill' }} md="more_horiz" />
+        <NativeTabs.Trigger.Label>Más</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
+    </NativeTabs>
+  );
+}

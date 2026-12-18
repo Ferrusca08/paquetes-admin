@@ -55,6 +55,7 @@ const ADMIN_ONLY = new Set([
   "getFinanceSummary",
   "listPaymentReceipts",
   "reviewPaymentReceipt",
+  "setChargeStatus",
 ]);
 
 function callerGroups(event: AppSyncResolverEvent): string[] {
@@ -112,10 +113,17 @@ export const handler = async (event: AppSyncResolverEvent): Promise<unknown> => 
       return registerPayment(args.input as RegisterPaymentInput, callerSub(event));
     case "applyLateFees":
       return applyLateFees(args.buildingId as string);
-    case "listCharges":
-      return listCharges(args as Record<string, unknown>);
-    case "listUnitCharges":
-      return listUnitCharges(args.unitId as string, args.limit as number, args.nextToken as string);
+    case "setChargeStatus":
+      return setChargeStatus(args.input as SetChargeStatusInput, callerSub(event));
+    case "listCharges": {
+      const res = await listCharges(args as Record<string, unknown>);
+      return { ...res, items: await decorateCharges(args.buildingId as string, res.items) };
+    }
+    case "listUnitCharges": {
+      const res = await listUnitCharges(args.unitId as string, args.limit as number, args.nextToken as string);
+      const bid = res.items[0]?.buildingId;
+      return bid ? { ...res, items: await decorateCharges(bid, res.items) } : res;
+    }
     case "listPayments":
       return listPayments(args as Record<string, unknown>);
     case "listUnitPayments":
@@ -433,18 +441,188 @@ async function getUnitBalance(buildingId: string, unitId: string): Promise<UnitB
   return Item as UnitBalanceItem;
 }
 
-async function listBalances(buildingId: string): Promise<{ items: UnitBalanceItem[] }> {
-  const { Items } = await docClient.send(
-    new QueryCommand({
+async function listBalances(buildingId: string) {
+  const balances: UnitBalanceItem[] = [];
+  let lastKey: Record<string, unknown> | undefined;
+  do {
+    const { Items, LastEvaluatedKey } = await docClient.send(
+      new QueryCommand({
+        TableName: TABLE_NAME,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
+        ExpressionAttributeValues: { ":pk": PK.building(buildingId), ":sk": SK.balancePrefix },
+        ExclusiveStartKey: lastKey,
+      })
+    );
+    if (Items) balances.push(...(Items as UnitBalanceItem[]));
+    lastKey = LastEvaluatedKey as Record<string, unknown> | undefined;
+  } while (lastKey);
+
+  // Standing per unit, from its open charges.
+  const grace = (await getFinanceConfig(buildingId))?.gracePeriodDays ?? 0;
+  const open = new Map<string, { count: number; overdue: number }>();
+  for (const c of await getAllOpenCharges(buildingId)) {
+    const remaining = round2(c.totalDue - (c.paidAmount || 0));
+    if (remaining <= 0) continue;
+    const o = open.get(c.unitId) ?? { count: 0, overdue: 0 };
+    o.count++;
+    if (daysOverdue(c, grace) > 0) o.overdue += remaining;
+    open.set(c.unitId, o);
+  }
+  return {
+    items: balances.map((b) => {
+      const o = open.get(b.unitId);
+      const standing =
+        b.balance < 0 && !o ? "A_FAVOR" : o?.overdue ? "CON_ADEUDO" : o?.count || b.balance > 0 ? "EN_TIEMPO" : "AL_CORRIENTE";
+      return { ...b, standing, overdueAmount: round2(o?.overdue ?? 0), openCharges: o?.count ?? 0 };
+    }),
+  };
+}
+
+// ─── Charge status (manual) ─────────────────────────────────
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+const mxToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(new Date());
+
+/** Days past dueDate + grace while the charge still has something to pay. 0 = en tiempo. */
+function daysOverdue(c: ChargeItem, graceDays: number): number {
+  if (c.status === ChargeStatus.PAID || c.status === ChargeStatus.WAIVED) return 0;
+  if (c.totalDue - (c.paidAmount || 0) <= 0 || !YMD.test(c.dueDate || "")) return 0;
+  const limit = new Date(`${c.dueDate}T00:00:00Z`);
+  limit.setUTCDate(limit.getUTCDate() + graceDays);
+  const diff = Math.floor((Date.parse(`${mxToday()}T00:00:00Z`) - limit.getTime()) / 86_400_000);
+  return diff > 0 ? diff : 0;
+}
+
+async function decorateCharges(buildingId: string, items: ChargeItem[]) {
+  if (!items.length) return items;
+  const grace = (await getFinanceConfig(buildingId))?.gracePeriodDays ?? 0;
+  return items.map((c) => {
+    const { statusHistory: _h, ...rest } = c;
+    return { ...rest, daysOverdue: daysOverdue(c, grace) };
+  });
+}
+
+interface SetChargeStatusInput {
+  buildingId: string;
+  chargeId: string;
+  status: ChargeStatus;
+  note?: string | null;
+  method?: PaymentMethod | null;
+  removeLateFee?: boolean | null;
+  applyLateFee?: boolean | null;
+  dueDate?: string | null;
+}
+
+async function setChargeStatus(input: SetChargeStatusInput, by: string) {
+  const key = { PK: PK.building(input.buildingId), SK: SK.charge(input.chargeId) };
+  const { Item } = await docClient.send(new GetCommand({ TableName: TABLE_NAME, Key: key }));
+  const charge = Item as ChargeItem | undefined;
+  if (!charge) throw new NotFoundError("Charge", input.chargeId);
+
+  const to = input.status;
+  const from = charge.status;
+  const note = input.note?.trim() || undefined;
+  if (note && note.length > 300) throw new ValidationError("La nota es demasiado larga.");
+  if (to === ChargeStatus.PARTIAL) {
+    throw new ValidationError("El estatus Parcial se asigna solo al registrar un pago incompleto.");
+  }
+  if (to === ChargeStatus.WAIVED && !note) throw new ValidationError("Escribe el motivo de la condonación.");
+  const newDue = to === ChargeStatus.PENDING && input.dueDate ? input.dueDate : undefined;
+  if (newDue && (!YMD.test(newDue) || newDue < mxToday())) {
+    throw new ValidationError("La nueva fecha límite debe ser hoy o posterior.");
+  }
+
+  let lateFee = charge.lateFee || 0;
+  let totalDue = charge.totalDue;
+  const paid = charge.paidAmount || 0;
+  let balanceDelta = 0;
+  let waivedAmount = charge.waivedAmount || 0;
+
+  // Leaving WAIVED: the forgiven amount is owed again.
+  if (from === ChargeStatus.WAIVED && to !== ChargeStatus.WAIVED) {
+    balanceDelta += waivedAmount;
+    waivedAmount = 0;
+  }
+  if (input.removeLateFee && lateFee > 0) {
+    totalDue = round2(totalDue - lateFee);
+    balanceDelta -= lateFee;
+    lateFee = 0;
+  }
+  if (input.applyLateFee && lateFee === 0 && to === ChargeStatus.OVERDUE) {
+    const config = await getFinanceConfig(input.buildingId);
+    if (!config) throw new NotFoundError("FinanceConfig", input.buildingId);
+    lateFee = round2(charge.amount * (config.lateFeePercent / 100));
+    totalDue = round2(totalDue + lateFee);
+    balanceDelta += lateFee;
+  }
+  const remaining = round2(totalDue - paid);
+
+  if ((to === ChargeStatus.PENDING || to === ChargeStatus.OVERDUE) && remaining <= 0) {
+    throw new ValidationError("Este cargo ya está cubierto. Para reabrirlo, primero corrige el pago.");
+  }
+  if (to === ChargeStatus.WAIVED) {
+    if (from === ChargeStatus.WAIVED) throw new ValidationError("Este cargo ya está condonado.");
+    if (remaining <= 0) throw new ValidationError("Este cargo no tiene saldo por condonar.");
+    waivedAmount = remaining;
+    balanceDelta -= remaining;
+  }
+
+  // PAID with something left: register the payment (it also sets the status and the balance).
+  const settleWithPayment = to === ChargeStatus.PAID && remaining > 0;
+  // When settling, keep an open status; registerPayment flips it to PAID.
+  const nextStatus = settleWithPayment ? (from === ChargeStatus.WAIVED ? ChargeStatus.PENDING : from) : to;
+  const at = now();
+  const entry = { from, to, at, by, ...(note ? { note } : {}) };
+
+  const { Attributes } = await docClient.send(
+    new UpdateCommand({
       TableName: TABLE_NAME,
-      KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
+      Key: key,
+      ConditionExpression: "#s = :from",
+      UpdateExpression:
+        "SET #s = :s, lateFee = :lf, totalDue = :td, waivedAmount = :w, statusChangedAt = :at, " +
+        "statusHistory = list_append(if_not_exists(statusHistory, :empty), :h)" +
+        (newDue ? ", dueDate = :due" : "") +
+        (note ? ", statusNote = :n" : " REMOVE statusNote"),
+      ExpressionAttributeNames: { "#s": "status" },
       ExpressionAttributeValues: {
-        ":pk": PK.building(buildingId),
-        ":sk": SK.balancePrefix,
+        ":from": from,
+        ":s": nextStatus,
+        ":lf": lateFee,
+        ":td": totalDue,
+        ":w": waivedAmount,
+        ":at": at,
+        ":empty": [],
+        ":h": [entry],
+        ...(note ? { ":n": note } : {}),
+        ...(newDue ? { ":due": newDue } : {}),
       },
+      ReturnValues: "ALL_NEW",
     })
-  );
-  return { items: (Items as UnitBalanceItem[]) ?? [] };
+  ).catch((e) => {
+    if ((e as { name?: string }).name === "ConditionalCheckFailedException") {
+      throw new ValidationError("El cargo cambió mientras lo editabas. Recarga e intenta de nuevo.");
+    }
+    throw e;
+  });
+  if (balanceDelta !== 0) await updateBalance(input.buildingId, charge.unitId, round2(balanceDelta));
+
+  if (settleWithPayment) {
+    await registerPayment(
+      {
+        buildingId: input.buildingId,
+        unitId: charge.unitId,
+        chargeId: charge.id,
+        amount: remaining,
+        method: input.method || PaymentMethod.CASH,
+        notes: note ? `Marcado como pagado · ${note}` : "Marcado como pagado por la administración",
+      } as RegisterPaymentInput,
+      by
+    );
+    const { Item: fresh } = await docClient.send(new GetCommand({ TableName: TABLE_NAME, Key: key }));
+    return (await decorateCharges(input.buildingId, [fresh as ChargeItem]))[0];
+  }
+  return (await decorateCharges(input.buildingId, [Attributes as ChargeItem]))[0];
 }
 
 // ─── Queries ────────────────────────────────────────────────
@@ -477,17 +655,21 @@ async function listCharges(args: Record<string, unknown>): Promise<{ items: Char
     };
   }
 
-  const { Items } = await docClient.send(
+  const { Items, LastEvaluatedKey } = await docClient.send(
     new QueryCommand({
       TableName: TABLE_NAME,
       KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
       ExpressionAttributeValues: { ":pk": PK.building(buildingId), ":sk": SK.chargePrefix },
       Limit: limit ?? 200,
+      ExclusiveStartKey: nextToken ? JSON.parse(Buffer.from(nextToken, "base64url").toString()) : undefined,
     })
   );
   let items = (Items as ChargeItem[]) ?? [];
   if (status) items = items.filter((c) => c.status === status);
-  return { items };
+  return {
+    items,
+    nextToken: LastEvaluatedKey ? Buffer.from(JSON.stringify(LastEvaluatedKey)).toString("base64url") : undefined,
+  };
 }
 
 async function listUnitCharges(
@@ -538,16 +720,20 @@ async function listPayments(args: Record<string, unknown>): Promise<{ items: Pay
     };
   }
 
-  const { Items } = await docClient.send(
+  const { Items, LastEvaluatedKey } = await docClient.send(
     new QueryCommand({
       TableName: TABLE_NAME,
       KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
       ExpressionAttributeValues: { ":pk": PK.building(buildingId), ":sk": SK.paymentPrefix },
       ScanIndexForward: false,
       Limit: limit ?? 200,
+      ExclusiveStartKey: nextToken ? JSON.parse(Buffer.from(nextToken, "base64url").toString()) : undefined,
     })
   );
-  return { items: (Items as PaymentItem[]) ?? [] };
+  return {
+    items: (Items as PaymentItem[]) ?? [],
+    nextToken: LastEvaluatedKey ? Buffer.from(JSON.stringify(LastEvaluatedKey)).toString("base64url") : undefined,
+  };
 }
 
 async function listUnitPayments(
@@ -576,6 +762,7 @@ async function listUnitPayments(
 
 async function getFinanceSummary(buildingId: string, period: string) {
   const { items: charges } = await listCharges({ buildingId, period, limit: 1000 });
+  const grace = (await getFinanceConfig(buildingId))?.gracePeriodDays ?? 0;
 
   let totalCharged = 0;
   let totalCollected = 0;
@@ -583,16 +770,24 @@ async function getFinanceSummary(buildingId: string, period: string) {
   let totalOverdue = 0;
   let unitsPaid = 0;
   let unitsOverdue = 0;
+  let totalWaived = 0;
 
   for (const c of charges) {
+    if (c.status === ChargeStatus.WAIVED) {
+      totalWaived += c.waivedAmount || 0;
+      totalCharged += c.totalDue;
+      totalCollected += c.paidAmount;
+      continue;
+    }
     totalCharged += c.totalDue;
     totalCollected += c.paidAmount;
     if (c.status === ChargeStatus.PAID) unitsPaid++;
-    if (c.status === ChargeStatus.OVERDUE) {
+    // Past due date + grace counts as overdue even before late fees are applied.
+    const late = c.status === ChargeStatus.OVERDUE || daysOverdue(c, grace) > 0;
+    if (late) {
       unitsOverdue++;
       totalOverdue += c.totalDue - c.paidAmount;
-    }
-    if (c.status === ChargeStatus.PENDING || c.status === ChargeStatus.PARTIAL) {
+    } else if (c.status === ChargeStatus.PENDING || c.status === ChargeStatus.PARTIAL) {
       totalPending += c.totalDue - c.paidAmount;
     }
   }
@@ -607,6 +802,7 @@ async function getFinanceSummary(buildingId: string, period: string) {
     unitsTotal: charges.length,
     unitsPaid,
     unitsOverdue,
+    totalWaived: Math.round(totalWaived * 100) / 100,
   };
 }
 
@@ -918,6 +1114,32 @@ async function getAllPendingCharges(buildingId: string): Promise<ChargeItem[]> {
           ":sk": SK.chargePrefix,
           ":p": ChargeStatus.PENDING,
           ":pa": ChargeStatus.PARTIAL,
+        },
+        ExclusiveStartKey: lastKey,
+      })
+    );
+    if (Items) items.push(...(Items as ChargeItem[]));
+    lastKey = LastEvaluatedKey as Record<string, unknown> | undefined;
+  } while (lastKey);
+  return items;
+}
+
+async function getAllOpenCharges(buildingId: string): Promise<ChargeItem[]> {
+  const items: ChargeItem[] = [];
+  let lastKey: Record<string, unknown> | undefined;
+  do {
+    const { Items, LastEvaluatedKey } = await docClient.send(
+      new QueryCommand({
+        TableName: TABLE_NAME,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
+        FilterExpression: "#s IN (:p, :pa, :o)",
+        ExpressionAttributeNames: { "#s": "status" },
+        ExpressionAttributeValues: {
+          ":pk": PK.building(buildingId),
+          ":sk": SK.chargePrefix,
+          ":p": ChargeStatus.PENDING,
+          ":pa": ChargeStatus.PARTIAL,
+          ":o": ChargeStatus.OVERDUE,
         },
         ExclusiveStartKey: lastKey,
       })

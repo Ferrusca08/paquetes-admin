@@ -1,5 +1,4 @@
 import { NativeTabs } from 'expo-router/native-tabs';
-import { useAuth } from '../../../lib/hooks/useAuth';
 import { colors } from '../../../lib/theme';
 
 /**
@@ -8,7 +7,6 @@ import { colors } from '../../../lib/theme';
  * it is the Material bottom navigation.
  */
 export default function GuardTabs() {
-  const { user } = useAuth();
   return (
     <NativeTabs tintColor={colors.primary} minimizeBehavior="onScrollDown">
       <NativeTabs.Trigger name="index">
@@ -26,11 +24,6 @@ export default function GuardTabs() {
       <NativeTabs.Trigger name="visits">
         <NativeTabs.Trigger.Icon sf={{ default: 'person.badge.plus', selected: 'person.badge.plus.fill' }} md="person_add" />
         <NativeTabs.Trigger.Label>Visitas</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
-      {/* Max 5 tabs: Finanzas only for admins. */}
-      <NativeTabs.Trigger name="finance" hidden={user?.role !== 'ADMIN'}>
-        <NativeTabs.Trigger.Icon sf={{ default: 'dollarsign.circle', selected: 'dollarsign.circle.fill' }} md="payments" />
-        <NativeTabs.Trigger.Label>Finanzas</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
     </NativeTabs>
   );

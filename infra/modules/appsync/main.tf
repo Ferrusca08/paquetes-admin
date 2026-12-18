@@ -214,6 +214,7 @@ locals {
     "Mutation-createAnnouncement" = { type = "Mutation", field = "createAnnouncement" }
     "Mutation-deleteAnnouncement" = { type = "Mutation", field = "deleteAnnouncement" }
     "Mutation-createReport"       = { type = "Mutation", field = "createReport" }
+    "Mutation-getReportUploadUrl" = { type = "Mutation", field = "getReportUploadUrl" }
     "Mutation-setReportStatus"    = { type = "Mutation", field = "setReportStatus" }
     "Mutation-createDocument"     = { type = "Mutation", field = "createDocument" }
     "Mutation-deleteDocument"     = { type = "Mutation", field = "deleteDocument" }
@@ -325,6 +326,7 @@ locals {
     "Mutation-getReceiptUploadUrl"    = { type = "Mutation", field = "getReceiptUploadUrl" }
     "Mutation-createPaymentReceipt"   = { type = "Mutation", field = "createPaymentReceipt" }
     "Mutation-reviewPaymentReceipt"   = { type = "Mutation", field = "reviewPaymentReceipt" }
+    "Mutation-setChargeStatus"        = { type = "Mutation", field = "setChargeStatus" }
   }
 }
 

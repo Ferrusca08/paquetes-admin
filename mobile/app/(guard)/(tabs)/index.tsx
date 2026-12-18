@@ -209,7 +209,13 @@ export default function GuardHome() {
           eyebrow={user.role === 'ADMIN' ? 'Administración' : 'Caseta de vigilancia'}
           title={buildingName ?? 'Tu edificio'}
           subtitle={new Date().toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })}
-          right={<IconButton icon="log-out" label="Cerrar sesión" tone="glass" onPress={confirmSignOut} />}
+          right={
+            user.role === 'ADMIN' ? (
+              <IconButton icon="grid" label="Volver a administración" tone="glass" onPress={() => router.navigate('/(admin)/(tabs)')} />
+            ) : (
+              <IconButton icon="log-out" label="Cerrar sesión" tone="glass" onPress={confirmSignOut} />
+            )
+          }
         >
           {user.role === 'GUARD' && (
             <PressableScale

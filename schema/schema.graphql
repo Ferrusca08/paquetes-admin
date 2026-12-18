@@ -425,11 +425,13 @@ enum ChargeType {
   EXTRAORDINARY
 }
 
+# WAIVED = condonado: the administration forgave the remaining amount.
 enum ChargeStatus {
   PENDING
   PAID
   OVERDUE
   PARTIAL
+  WAIVED
 }
 
 enum PaymentMethod {
@@ -452,6 +454,8 @@ type Report {
   status: ReportStatus!
   createdAt: AWSDateTime!
   resolvedAt: AWSDateTime
+  # Presigned GET URLs (15 min) of the photos the resident attached.
+  photoUrls: [String!]
 }
 
 type Document {
@@ -495,6 +499,8 @@ input CreateReportInput {
   residentId: ID!
   category: String!
   description: String!
+  # uploadKeys returned by getReportUploadUrl (max 3).
+  photoKeys: [String!]
 }
 
 input CreateDocumentInput {
@@ -537,6 +543,13 @@ type Charge {
   paidAmount: Float
   paidAt: AWSDateTime
   createdAt: AWSDateTime!
+  # Remaining amount forgiven when the charge was marked WAIVED.
+  waivedAmount: Float
+  # Last manual status change made by the administration.
+  statusNote: String
+  statusChangedAt: AWSDateTime
+  # Days past the due date + grace period while unpaid (0 = en tiempo).
+  daysOverdue: Int
 }
 
 type Payment {
@@ -565,6 +578,11 @@ type UnitBalance {
   speiReference: String!
   lastPaymentAt: AWSDateTime
   updatedAt: AWSDateTime!
+  # AL_CORRIENTE: nothing owed · EN_TIEMPO: owes, still within the due date + grace
+  # CON_ADEUDO: at least one charge past due · A_FAVOR: credit balance
+  standing: String
+  overdueAmount: Float
+  openCharges: Int
 }
 
 type ChargeConnection {
@@ -592,6 +610,7 @@ type FinanceSummary {
   unitsTotal: Int!
   unitsPaid: Int!
   unitsOverdue: Int!
+  totalWaived: Float
 }
 
 # ─── Operations: service schedules, staff shifts, maintenance ───
@@ -1060,6 +1079,22 @@ input ReviewPaymentReceiptInput {
   note: String
 }
 
+# Manual status change of a charge by the administration.
+#   PENDING (en tiempo) / OVERDUE (vencido): status only; removeLateFee / applyLateFee adjust the recargo.
+#   PAID: registers a payment for the remaining amount (method, default CASH).
+#   WAIVED: forgives the remaining amount (lowers the unit balance). Leaving WAIVED restores it.
+input SetChargeStatusInput {
+  buildingId: ID!
+  chargeId: ID!
+  status: ChargeStatus!
+  note: String
+  method: PaymentMethod
+  removeLateFee: Boolean
+  applyLateFee: Boolean
+  # PENDING only: new due date (YYYY-MM-DD) — a prórroga for a late charge.
+  dueDate: String
+}
+
 input RegisterPaymentInput {
   buildingId: ID!
   unitId: ID!
@@ -1411,6 +1446,7 @@ type Mutation {
   deleteAnnouncement(buildingId: ID!, announcementId: ID!): ID!
 
   createReport(input: CreateReportInput!): Report!
+  getReportUploadUrl(fileExtension: String!): ReceiptUpload!
   setReportStatus(buildingId: ID!, reportId: ID!, status: ReportStatus!): Report!
 
   createDocument(input: CreateDocumentInput!): DocumentUpload!
@@ -1425,6 +1461,7 @@ type Mutation {
   getReceiptUploadUrl(fileExtension: String!): ReceiptUpload!
   createPaymentReceipt(input: CreatePaymentReceiptInput!): PaymentReceipt!
   reviewPaymentReceipt(input: ReviewPaymentReceiptInput!): PaymentReceipt!
+  setChargeStatus(input: SetChargeStatusInput!): Charge!
 
   # --- Operations (admin) ---
   saveServiceSchedule(input: SaveServiceScheduleInput!): ServiceSchedule!

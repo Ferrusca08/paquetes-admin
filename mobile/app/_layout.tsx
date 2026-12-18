@@ -11,6 +11,7 @@ import {
   AuthUser,
   loadCurrentUser,
   appSignOut,
+  saveAdminBuilding,
 } from '../lib/hooks/useAuth';
 import { setupPushNotifications } from '../lib/notifications';
 import {
@@ -42,6 +43,11 @@ export default function RootLayout() {
   const signOut = async () => {
     await appSignOut();
     setUser(null);
+  };
+
+  const selectBuilding = async (buildingId: string) => {
+    await saveAdminBuilding(buildingId);
+    setUser((u) => (u ? { ...u, buildingId } : u));
   };
 
   const maybeRegisterPushToken = (u: AuthUser | null) => {
@@ -82,6 +88,7 @@ export default function RootLayout() {
     const inAuth = segments[0] === '(auth)';
     const inGuard = segments[0] === '(guard)';
     const inResident = segments[0] === '(resident)';
+    const inAdmin = segments[0] === '(admin)';
 
     if (!user) {
       if (!inAuth) router.replace('/(auth)/login');
@@ -89,24 +96,24 @@ export default function RootLayout() {
     }
 
     if (inAuth) {
-      if (user.role === 'GUARD' || user.role === 'ADMIN') {
-        router.replace('/(guard)/(tabs)');
-      } else {
-        router.replace('/(resident)/(tabs)');
-      }
+      if (user.role === 'ADMIN') router.replace('/(admin)/(tabs)');
+      else if (user.role === 'GUARD') router.replace('/(guard)/(tabs)');
+      else router.replace('/(resident)/(tabs)');
       return;
     }
 
-    // Redirect if in wrong role's section
+    // Redirect if in wrong role's section. Admins may also use the caseta screens.
     if (user.role === 'RESIDENT' && !inResident) {
       router.replace('/(resident)/(tabs)');
-    } else if ((user.role === 'GUARD' || user.role === 'ADMIN') && !inGuard) {
+    } else if (user.role === 'GUARD' && !inGuard) {
       router.replace('/(guard)/(tabs)');
+    } else if (user.role === 'ADMIN' && !inAdmin && !inGuard) {
+      router.replace('/(admin)/(tabs)');
     }
   }, [user, isLoading, segments]);
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, signOut, refreshUser }}>
+    <AuthContext.Provider value={{ user, isLoading, signOut, refreshUser, selectBuilding }}>
       <GestureHandlerRootView style={{ flex: 1 }}>
         <SafeAreaProvider>
           <StatusBar style="dark" />

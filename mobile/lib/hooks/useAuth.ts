@@ -5,6 +5,12 @@ import {
   fetchUserAttributes,
   signOut as amplifySignOut,
 } from 'aws-amplify/auth';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+/** Admins aren't tied to one building: the one they picked lives on the device. */
+const ADMIN_BUILDING_KEY = 'admin.buildingId';
+export const saveAdminBuilding = (id: string) => AsyncStorage.setItem(ADMIN_BUILDING_KEY, id);
+const loadAdminBuilding = () => AsyncStorage.getItem(ADMIN_BUILDING_KEY).catch(() => null);
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -23,6 +29,8 @@ export type AuthContextType = {
   isLoading: boolean;
   signOut: () => Promise<void>;
   refreshUser: () => Promise<void>;
+  /** Admin only: switch the building every screen works on. */
+  selectBuilding: (buildingId: string) => Promise<void>;
 };
 
 // ─── Context ──────────────────────────────────────────────────
@@ -32,6 +40,7 @@ export const AuthContext = createContext<AuthContextType>({
   isLoading: true,
   signOut: async () => {},
   refreshUser: async () => {},
+  selectBuilding: async () => {},
 });
 
 export const useAuth = () => useContext(AuthContext);
@@ -59,11 +68,12 @@ export async function loadCurrentUser(): Promise<AuthUser | null> {
 
     if (!role) return null;
 
+    const ownBuilding = attributes['custom:buildingId'] ?? null;
     return {
       sub: userId,
       email: attributes.email ?? '',
       role,
-      buildingId: attributes['custom:buildingId'] ?? null,
+      buildingId: role === 'ADMIN' ? ownBuilding ?? (await loadAdminBuilding()) : ownBuilding,
       residentId: attributes['custom:residentId'] ?? null,
     };
   } catch {
@@ -72,5 +82,6 @@ export async function loadCurrentUser(): Promise<AuthUser | null> {
 }
 
 export async function appSignOut(): Promise<void> {
+  await AsyncStorage.removeItem(ADMIN_BUILDING_KEY).catch(() => undefined);
   await amplifySignOut();
 }

@@ -305,6 +305,7 @@ export enum ChargeStatus {
   PAID = "PAID",
   OVERDUE = "OVERDUE",
   PARTIAL = "PARTIAL",
+  WAIVED = "WAIVED",
 }
 
 export enum PaymentMethod {
@@ -355,6 +356,10 @@ export interface ChargeItem {
   paidAmount: number;
   paidAt?: string;
   createdAt: string;
+  waivedAmount?: number;
+  statusNote?: string;
+  statusChangedAt?: string;
+  statusHistory?: { from: string; to: string; at: string; by: string; note?: string }[];
 }
 
 export type ReceiptStatus = "PENDING" | "APPROVED" | "REJECTED";
@@ -645,6 +650,7 @@ export interface ReportItem {
   status: ReportStatus;
   createdAt: string;
   resolvedAt?: string;
+  photoKeys?: string[];
 }
 
 // ─── Operations: service schedules, staff shifts, maintenance ────────────────

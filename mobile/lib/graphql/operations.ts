@@ -310,7 +310,7 @@ export const getDocumentUrl = /* GraphQL */ `
 export const listMyReports = /* GraphQL */ `
   query ListMyReports($residentId: ID!) {
     listMyReports(residentId: $residentId) {
-      items { id category description status createdAt resolvedAt }
+      items { id category description status createdAt resolvedAt photoUrls }
     }
   }
 `;
@@ -318,8 +318,14 @@ export const listMyReports = /* GraphQL */ `
 export const createReport = /* GraphQL */ `
   mutation CreateReport($input: CreateReportInput!) {
     createReport(input: $input) {
-      id category description status createdAt
+      id category description status createdAt photoUrls
     }
+  }
+`;
+
+export const getReportUploadUrl = /* GraphQL */ `
+  mutation GetReportUploadUrl($fileExtension: String!) {
+    getReportUploadUrl(fileExtension: $fileExtension) { uploadUrl uploadKey }
   }
 `;
 

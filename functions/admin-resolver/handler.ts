@@ -27,7 +27,7 @@ import {
   AdminDeleteUserCommand,
   AdminGetUserCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
-import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { requireStaff, listBuildingResidents, activeAccountKeys, isActiveIn } from "../shared/accounts.js";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { SNSClient, PublishCommand } from "@aws-sdk/client-sns";
@@ -270,6 +270,8 @@ export const handler = async (event: AppSyncResolverEvent<any>) => {
           input: { buildingId: string; residentId: string; category: string; description: string };
         }>,
       );
+    case "getReportUploadUrl":
+      return getReportUploadUrl(event as AppSyncResolverEvent<{ fileExtension: string }>);
     case "listReports":
       return listReports(event as AppSyncResolverEvent<{ buildingId: string }>);
     case "listMyReports":
@@ -1262,7 +1264,31 @@ async function deleteAnnouncement(
 // COMMUNITY: REPORTS / INCIDENCIAS
 // ═══════════════════════════════════════════════════════════════════════════
 
-function reportOut(r: ReportItem) {
+const REPORT_IMG: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp" };
+const MAX_REPORT_PHOTOS = 3;
+const MAX_REPORT_PHOTO_BYTES = 10 * 1024 * 1024;
+
+function tokenClaim(event: AppSyncResolverEvent, name: string): string | undefined {
+  const v = ((event.identity || {}) as { claims?: Record<string, unknown> }).claims?.[name];
+  return typeof v === "string" && v ? v : undefined;
+}
+
+const reportPhotoPrefix = (buildingId: string, residentId: string) => `report/${buildingId}/${residentId}/`;
+
+async function reportOut(r: ReportItem) {
+  const photoUrls = await Promise.all(
+    (r.photoKeys || []).map((key) =>
+      getSignedUrl(
+        s3,
+        new GetObjectCommand({
+          Bucket: BUCKET_NAME,
+          Key: key,
+          ResponseContentType: REPORT_IMG[key.split(".").pop()?.toLowerCase() || ""] || "image/jpeg",
+        }),
+        { expiresIn: 900 },
+      ),
+    ),
+  );
   return {
     id: r.id,
     buildingId: r.buildingId,
@@ -1275,43 +1301,89 @@ function reportOut(r: ReportItem) {
     status: r.status,
     createdAt: r.createdAt,
     resolvedAt: r.resolvedAt ?? null,
+    photoUrls,
   };
+}
+
+/** Presigned PUT for one incident photo. Residents only; the key is tied to their token. */
+async function getReportUploadUrl(event: AppSyncResolverEvent<{ fileExtension: string }>) {
+  const buildingId = tokenClaim(event, "custom:buildingId");
+  const residentId = tokenClaim(event, "custom:residentId");
+  if (!callerGroups(event).includes(GROUP_RESIDENTS) || !buildingId || !residentId) {
+    throw new Error("Unauthorized: requires resident account linked to a unit");
+  }
+  const ext = (event.arguments.fileExtension || "").toLowerCase().replace(".", "");
+  if (!REPORT_IMG[ext]) throw new ValidationError("Formato no permitido. Usa JPG, PNG o WEBP.");
+  const uploadKey = `${reportPhotoPrefix(buildingId, residentId)}${generateId()}.${ext}`;
+  const uploadUrl = await getSignedUrl(s3, new PutObjectCommand({ Bucket: BUCKET_NAME, Key: uploadKey }), {
+    expiresIn: 300,
+  });
+  return { uploadUrl, uploadKey };
 }
 
 async function createReport(
   event: AppSyncResolverEvent<{
-    input: { buildingId: string; residentId: string; category: string; description: string };
+    input: { buildingId: string; residentId: string; category: string; description: string; photoKeys?: string[] | null };
   }>,
 ) {
   const { input } = event.arguments;
   if (!input.description?.trim()) throw new ValidationError("description is required");
+  if (input.description.trim().length > 2000) throw new ValidationError("La descripción es demasiado larga.");
+
+  // A resident can only report as themselves: take the ids from the token, not the client.
+  const isResident = callerGroups(event).includes(GROUP_RESIDENTS);
+  const buildingId = (isResident && tokenClaim(event, "custom:buildingId")) || input.buildingId;
+  const residentId = (isResident && tokenClaim(event, "custom:residentId")) || input.residentId;
+
+  const photoKeys = [...new Set((input.photoKeys || []).filter(Boolean))];
+  if (photoKeys.length > MAX_REPORT_PHOTOS) {
+    throw new ValidationError(`Puedes adjuntar hasta ${MAX_REPORT_PHOTOS} fotos.`);
+  }
+  for (const key of photoKeys) {
+    const ext = key.split(".").pop()?.toLowerCase() || "";
+    if (!key.startsWith(reportPhotoPrefix(buildingId, residentId)) || key.includes("..") || !REPORT_IMG[ext]) {
+      throw new ValidationError("Invalid photoKey");
+    }
+    let size = 0;
+    try {
+      size = (await s3.send(new HeadObjectCommand({ Bucket: BUCKET_NAME, Key: key }))).ContentLength ?? 0;
+    } catch {
+      throw new ValidationError("No encontramos una de las fotos. Intenta subirla de nuevo.");
+    }
+    if (size <= 0 || size > MAX_REPORT_PHOTO_BYTES) {
+      await s3.send(new DeleteObjectCommand({ Bucket: BUCKET_NAME, Key: key })).catch(() => undefined);
+      throw new ValidationError("Cada foto debe pesar menos de 10 MB.");
+    }
+  }
 
   // Denormalize the resident's name/location for the admin list.
   const res = await docClient.send(
     new GetCommand({
       TableName: TABLE_NAME,
-      Key: { PK: PK.building(input.buildingId), SK: SK.resident(input.residentId) },
+      Key: { PK: PK.building(buildingId), SK: SK.resident(residentId) },
     }),
   );
   const resident = res.Item as ResidentItem | undefined;
+  if (!resident) throw new NotFoundError("Resident", residentId);
 
   const id = generateId();
   const ts = now();
   const item: ReportItem = {
-    PK: PK.building(input.buildingId),
+    PK: PK.building(buildingId),
     SK: SK.report(id),
-    ...GSI1.reportByResident(input.residentId, ts),
+    ...GSI1.reportByResident(residentId, ts),
     entityType: "REPORT",
     id,
-    buildingId: input.buildingId,
-    residentId: input.residentId,
-    residentName: resident?.fullName,
-    towerName: resident?.towerName,
-    unitNumber: resident?.unitNumber,
+    buildingId,
+    residentId,
+    residentName: resident.fullName,
+    towerName: resident.towerName,
+    unitNumber: resident.unitNumber,
     category: input.category?.trim() || "General",
     description: input.description.trim(),
     status: ReportStatus.OPEN,
     createdAt: ts,
+    ...(photoKeys.length ? { photoKeys } : {}),
   };
   await docClient.send(new PutCommand({ TableName: TABLE_NAME, Item: item }));
   return reportOut(item);
@@ -1319,14 +1391,21 @@ async function createReport(
 
 async function listReports(event: AppSyncResolverEvent<{ buildingId: string }>) {
   const { buildingId } = event.arguments;
-  const r = await docClient.send(
-    new QueryCommand({
-      TableName: TABLE_NAME,
-      KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
-      ExpressionAttributeValues: { ":pk": PK.building(buildingId), ":sk": "RPT#" },
-    }),
-  );
-  const items = (r.Items as ReportItem[]).map(reportOut);
+  const raw: ReportItem[] = [];
+  let start: Record<string, unknown> | undefined;
+  do {
+    const r = await docClient.send(
+      new QueryCommand({
+        TableName: TABLE_NAME,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
+        ExpressionAttributeValues: { ":pk": PK.building(buildingId), ":sk": "RPT#" },
+        ExclusiveStartKey: start,
+      }),
+    );
+    raw.push(...((r.Items as ReportItem[]) || []));
+    start = r.LastEvaluatedKey;
+  } while (start);
+  const items = await Promise.all(raw.map(reportOut));
   items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return { items, nextToken: null };
 }
@@ -1342,7 +1421,7 @@ async function listMyReports(event: AppSyncResolverEvent<{ residentId: string }>
       ScanIndexForward: false, // newest first
     }),
   );
-  return { items: (r.Items as ReportItem[]).map(reportOut), nextToken: null };
+  return { items: await Promise.all((r.Items as ReportItem[]).map(reportOut)), nextToken: null };
 }
 
 async function setReportStatus(

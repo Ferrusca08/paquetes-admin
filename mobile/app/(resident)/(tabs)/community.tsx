@@ -13,7 +13,10 @@ import {
   getDocumentUrl,
   listMyReports,
   createReport,
+  getReportUploadUrl,
 } from '../../../lib/graphql/operations';
+import { uploadToS3 } from '../../../lib/upload';
+import { PhotoPicker, PhotoThumbs } from '../../../components/PhotoStrip';
 import { colors, spacing, fontSize, radius, fonts } from '../../../lib/theme';
 import {
   Badge,
@@ -34,7 +37,7 @@ import {
 
 type Announcement = { id: string; title: string; body: string; createdAt: string };
 type Doc = { id: string; title: string; createdAt: string };
-type Report = { id: string; category: string; description: string; status: string; createdAt: string };
+type Report = { id: string; category: string; description: string; status: string; createdAt: string; photoUrls?: string[] | null };
 
 const client = generateClient();
 const CATEGORIES: { label: string; icon: IconName }[] = [
@@ -60,6 +63,7 @@ export default function CommunityScreen() {
   // Report form
   const [category, setCategory] = useState(CATEGORIES[0].label);
   const [description, setDescription] = useState('');
+  const [photos, setPhotos] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState(false);
 
@@ -104,20 +108,44 @@ export default function CommunityScreen() {
     if (!description.trim() || !user?.buildingId || !user?.residentId) return;
     setSubmitting(true);
     try {
+      const photoKeys: string[] = [];
+      for (const uri of photos) {
+        const up = (await client.graphql({ query: getReportUploadUrl, variables: { fileExtension: 'jpg' } })) as {
+          data: { getReportUploadUrl: { uploadUrl: string; uploadKey: string } };
+        };
+        try {
+          await uploadToS3(up.data.getReportUploadUrl.uploadUrl, uri);
+        } catch {
+          throw new Error('PHOTO');
+        }
+        photoKeys.push(up.data.getReportUploadUrl.uploadKey);
+      }
       await client.graphql({
         query: createReport,
         variables: {
-          input: { buildingId: user.buildingId, residentId: user.residentId, category, description: description.trim() },
+          input: {
+            buildingId: user.buildingId,
+            residentId: user.residentId,
+            category,
+            description: description.trim(),
+            photoKeys: photoKeys.length ? photoKeys : null,
+          },
         },
       });
       haptic('success');
       setDescription('');
+      setPhotos([]);
       setSent(true);
       setTimeout(() => setSent(false), 4000);
       load();
-    } catch {
+    } catch (e) {
       haptic('error');
-      Alert.alert('Error', 'No se pudo enviar la incidencia. Intenta de nuevo.');
+      Alert.alert(
+        'No se pudo enviar',
+        (e as Error)?.message === 'PHOTO'
+          ? 'No pudimos subir una de las fotos. Revisa tu conexión e intenta de nuevo.'
+          : 'No se pudo enviar la incidencia. Intenta de nuevo.',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -203,6 +231,8 @@ export default function CommunityScreen() {
                 accessibilityLabel="Descripción de la incidencia"
                 textAlignVertical="top"
               />
+              <Text style={styles.label}>Fotos (opcional, hasta 3)</Text>
+              <PhotoPicker photos={photos} onChange={setPhotos} disabled={submitting} />
               {sent ? (
                 <View style={styles.sent} accessibilityLiveRegion="polite">
                   <Feather name="check-circle" size={16} color={colors.success} />
@@ -231,6 +261,11 @@ export default function CommunityScreen() {
                           </View>
                           <Text style={styles.date}>{fmt(r.createdAt)}</Text>
                           <Text style={styles.newsBody}>{r.description}</Text>
+                          {r.photoUrls?.length ? (
+                            <View style={{ marginTop: spacing.sm }}>
+                              <PhotoThumbs urls={r.photoUrls} size={56} />
+                            </View>
+                          ) : null}
                         </Card>
                       </FadeIn>
                     );
