@@ -17,3 +17,9 @@ variable "password_min_length" {
   type        = number
   default     = 8
 }
+
+variable "app_download_url" {
+  description = "Link in the invitation email where residents download the app (store page once published)."
+  type        = string
+  default     = "https://ferrusca08.github.io/packtrack-landing/"
+}

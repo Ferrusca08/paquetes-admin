@@ -85,6 +85,23 @@ resource "aws_cognito_user_pool" "main" {
   # Admin can create users (for guards and initial residents)
   admin_create_user_config {
     allow_admin_create_user_only = false
+
+    # Sent to every resident/guard the administration registers. Must contain
+    # {username} and {####}. Same text for guards, so keep it role-neutral.
+    invite_message_template {
+      email_subject = "Te damos la bienvenida a UrbantIA"
+      sms_message   = "UrbantIA: usuario {username}, contrasena temporal {####}"
+      email_message = <<-EOT
+        <div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#0B2545;max-width:520px">
+          <h2 style="margin:0 0 12px">Ya tienes acceso a UrbantIA</h2>
+          <p>La administración de tu condominio te registró en UrbantIA, la app donde te avisamos cuando llega un paquete, das acceso a tus visitas y te enteras de los avisos.</p>
+          <p><b>1. Descarga la app:</b> <a href="${var.app_download_url}">${var.app_download_url}</a></p>
+          <p><b>2. Inicia sesión con:</b><br>Usuario: <b>{username}</b><br>Contraseña temporal: <b>{####}</b></p>
+          <p><b>3.</b> La app te pedirá crear tu propia contraseña.</p>
+          <p style="color:#5B6B82;font-size:13px">La contraseña temporal vence en 7 días. Si vence, pide a tu administración que te reenvíe la invitación. Mientras no actives tu cuenta, tus paquetes se entregan con firma en caseta.</p>
+        </div>
+      EOT
+    }
   }
 
   verification_message_template {

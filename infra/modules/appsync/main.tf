@@ -194,6 +194,7 @@ locals {
     "Mutation-createResident"    = { type = "Mutation", field = "createResident" }
     "Mutation-updateResident"    = { type = "Mutation", field = "updateResident" }
     "Mutation-deleteResident"    = { type = "Mutation", field = "deleteResident" }
+    "Mutation-resendInvitation"  = { type = "Mutation", field = "resendInvitation" }
     "Mutation-registerPushToken" = { type = "Mutation", field = "registerPushToken" }
     # Guards (Cognito-only staff users)
     "Query-listGuards"               = { type = "Query", field = "listGuards" }

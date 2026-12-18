@@ -25,6 +25,7 @@ import {
   AdminAddUserToGroupCommand,
   ListUsersInGroupCommand,
   AdminDeleteUserCommand,
+  AdminGetUserCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { requireStaff, listBuildingResidents, activeAccountKeys, isActiveIn } from "../shared/accounts.js";
@@ -76,6 +77,7 @@ const ADMIN_ONLY = new Set([
   "createResident",
   "updateResident",
   "deleteResident",
+  "resendInvitation",
   "createGuard",
   "listGuards",
   "deleteGuard",
@@ -211,6 +213,8 @@ export const handler = async (event: AppSyncResolverEvent<any>) => {
       return updateResident(event);
     case "deleteResident":
       return deleteResident(event);
+    case "resendInvitation":
+      return resendInvitation(event);
     case "registerPushToken":
       return registerPushToken(
         event as AppSyncResolverEvent<{
@@ -657,9 +661,20 @@ async function listResidents(
     items: (result.Items as ResidentItem[]).map((r) => ({
       ...residentToGraphQL(r),
       householdNames: household.get(r.id) ?? [],
-      // PUSH: gets notifications · ACCOUNT: signed up but no push (sees the
-      // code only if they open the app) · NONE: no app account at all.
-      ...(active ? { appStatus: r.pushToken ? "PUSH" : isActiveIn(active, r) ? "ACCOUNT" : "NONE" } : {}),
+      // PUSH: gets notifications · ACCOUNT: signed in but no push (sees the
+      // code only if they open the app) · INVITED: invitation sent, never
+      // signed in (packages are handed over with a signature) · NONE: no email.
+      ...(active
+        ? {
+            appStatus: r.pushToken
+              ? "PUSH"
+              : isActiveIn(active, r)
+                ? "ACCOUNT"
+                : r.email || r.cognitoUserId
+                  ? "INVITED"
+                  : "NONE",
+          }
+        : {}),
     })),
     nextToken: result.LastEvaluatedKey
       ? Buffer.from(JSON.stringify(result.LastEvaluatedKey)).toString("base64url")
@@ -1056,6 +1071,50 @@ async function updateResident(
   );
 
   return residentToGraphQL(result.Attributes as ResidentItem);
+}
+
+/**
+ * Re-sends the app invitation (new temporary password) to a resident who never
+ * signed in. If their login no longer exists (expired/deleted), creates it again.
+ */
+async function resendInvitation(event: AppSyncResolverEvent<{ buildingId: string; residentId: string }>) {
+  const { buildingId, residentId } = event.arguments;
+  const got = await docClient.send(
+    new GetCommand({ TableName: TABLE_NAME, Key: { PK: PK.building(buildingId), SK: SK.resident(residentId) } }),
+  );
+  const r = got.Item as ResidentItem | undefined;
+  if (!r) throw new NotFoundError("Resident", residentId);
+  if (!r.email) throw new ValidationError("El residente no tiene correo. Agrégalo para enviarle la invitación.");
+  try {
+    const u = await cognito.send(new AdminGetUserCommand({ UserPoolId: USER_POOL_ID, Username: r.email }));
+    if (u.UserStatus === "CONFIRMED") throw new ValidationError("Este residente ya activó su cuenta.");
+    await cognito.send(
+      new AdminCreateUserCommand({
+        UserPoolId: USER_POOL_ID,
+        Username: r.email,
+        MessageAction: "RESEND",
+        DesiredDeliveryMediums: ["EMAIL"],
+      }),
+    );
+  } catch (e: any) {
+    if (e?.name !== "UserNotFoundException") throw e;
+    const sub = await provisionUser({
+      email: r.email,
+      phone: r.phone,
+      fullName: r.fullName,
+      group: GROUP_RESIDENTS,
+      attributes: { "custom:buildingId": buildingId, "custom:residentId": r.id },
+    });
+    await docClient.send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: PK.building(buildingId), SK: SK.resident(r.id) },
+        UpdateExpression: "SET cognitoUserId = :s",
+        ExpressionAttributeValues: { ":s": sub },
+      }),
+    );
+  }
+  return true;
 }
 
 async function deleteResident(

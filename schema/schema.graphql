@@ -80,7 +80,7 @@ type Resident {
   # People who live with this resident (added by the resident in the app).
   # Used to match package labels addressed to them.
   householdNames: [String!]
-  # PUSH (gets notifications) | ACCOUNT (signed up, no push) | NONE (no app)
+  # PUSH (gets notifications) | ACCOUNT (signed in, no push) | INVITED (never signed in) | NONE (no email)
   appStatus: String
   createdAt: AWSDateTime!
 }
@@ -1378,6 +1378,8 @@ type Mutation {
   createResident(input: CreateResidentInput!): Resident!
   updateResident(input: UpdateResidentInput!): Resident!
   deleteResident(buildingId: ID!, residentId: ID!): ID!
+  # Admin: re-send the app invitation to a resident who never signed in.
+  resendInvitation(buildingId: ID!, residentId: ID!): Boolean!
 
   # --- Guards (staff Cognito users) ---
   createGuard(input: CreateGuardInput!): Guard!
