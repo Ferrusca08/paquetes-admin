@@ -573,6 +573,7 @@ const M = {
   createTower: `mutation($i:CreateTowerInput!){ createTower(input:$i){ id } }`,
   createUnit: `mutation($i:CreateUnitInput!){ createUnit(input:$i){ id } }`,
   createResident: `mutation($i:CreateResidentInput!){ createResident(input:$i){ id } }`,
+  resendInvitation: `mutation($b:ID!,$r:ID!){ resendInvitation(buildingId:$b,residentId:$r) }`,
   updateResident: `mutation($i:UpdateResidentInput!){ updateResident(input:$i){ id } }`,
   deleteResident: `mutation($b:ID!,$r:ID!){ deleteResident(buildingId:$b,residentId:$r) }`,
   createGuard: `mutation($i:CreateGuardInput!){ createGuard(input:$i){ id fullName } }`,
@@ -1150,7 +1151,20 @@ async function renderResidents(){
   if(!S.building){ return emptyState("users","Selecciona un edificio"); }
   $("#content").innerHTML = `
     <div class="page-title">Residentes</div>
-    <div class="page-sub">${S.residents.length} residentes registrados · ${S.residents.filter(r=>r.appStatus!=="PUSH").length} sin notificaciones en la app · al crear uno con email se le envía invitación</div>
+    <div class="page-sub">${S.residents.length} residentes · a todos los que tienen correo les llega la invitación a la app</div>
+    ${(()=>{ const n=k=>S.residents.filter(r=>k.includes(r.appStatus)).length, act=n(["PUSH","ACCOUNT"]), inv=n(["INVITED"]), none=n(["NONE"]), tot=S.residents.length||1;
+      return S.residents.length?`<div class="card" style="margin-bottom:16px"><div class="card-body">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+          <strong>${act} de ${S.residents.length} activaron su cuenta</strong>
+          <span class="muted" style="font-size:13px">Quien no ha entrado recoge sus paquetes con firma en caseta</span></div>
+        <div style="display:flex;height:10px;border-radius:99px;overflow:hidden;background:var(--border)">
+          <div style="width:${act/tot*100}%;background:var(--green)"></div><div style="width:${inv/tot*100}%;background:var(--amber)"></div></div>
+        <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;font-size:13px">
+          <span><span class="dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--green)"></span> ${act} activas</span>
+          <span><span class="dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--amber)"></span> ${inv} invitados sin entrar</span>
+          <span><span class="dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#CBD5E1"></span> ${none} sin correo</span>
+          ${inv?`<button class="btn btn-ghost btn-sm" style="margin-left:auto" onclick="resendAll()">Reenviar a los ${inv} invitados</button>`:""}
+        </div></div></div>`:"";})()}
     <div class="card">
       <div class="card-head"><h3>Lista de residentes</h3>
         <div style="display:flex;gap:8px">
@@ -1164,10 +1178,11 @@ async function renderResidents(){
           <thead><tr><th>Nombre</th><th>Ubicación</th><th>Contacto</th><th>App</th><th></th></tr></thead>
           <tbody>${S.residents.map(r=>`<tr>
             <td><strong>${esc(r.fullName)}</strong>${(r.householdNames||[]).length?`<br/><span class="muted" style="font-size:12px">Viven con: ${esc(r.householdNames.join(", "))}</span>`:""}</td>
-            <td class="muted">${esc(r.towerName||"")} · ${esc(r.unitNumber||"")}</td>
+            <td class="muted" style="white-space:nowrap">${esc(r.towerName||"")} · ${esc(r.unitNumber||"")}</td>
             <td>${esc(r.email||"—")}<br/><span class="muted" style="font-size:12px">${esc(r.phone||"")}</span></td>
             <td>${appBadge(r.appStatus)}</td>
             <td><div class="row-actions">
+              ${r.appStatus==="INVITED"?`<button class="btn btn-ghost btn-sm" onclick="resendInvite('${r.id}',${esc(JSON.stringify(r.fullName))})">Reenviar invitación</button>`:""}
               <button class="btn btn-ghost btn-sm" onclick='residentForm(${esc(JSON.stringify(r))})'>Editar</button>
               <button class="btn btn-danger btn-sm" onclick="delResident('${r.id}',${esc(JSON.stringify(r.fullName))})">Eliminar</button>
             </div></td>
@@ -1184,9 +1199,9 @@ function residentForm(r){
     ${isEdit?"":`
     <div class="field"><label>Torre</label><select id="r_tower" onchange="fillUnits()">${towerOpts||'<option value="">— sin torres —</option>'}</select></div>
     <div class="field"><label>Unidad</label><select id="r_unit"></select></div>`}
-    <div class="field"><label>Email ${isEdit?"":"(crea su acceso a la app)"}</label><input id="r_email" type="email" value="${esc(r.email||"")}" placeholder="correo@ejemplo.com"/></div>
+    <div class="field"><label>Correo ${isEdit?"":"(le llega la invitación a la app)"}</label><input id="r_email" type="email" value="${esc(r.email||"")}" placeholder="correo@ejemplo.com"/></div>
     <div class="field"><label>Teléfono</label><input id="r_phone" value="${esc(r.phone||"")}" placeholder="+5215512345678"/>
-      <div class="muted" style="font-size:12px;margin-top:5px">Formato internacional con +52. ${isEdit?"":"Se le enviará una invitación por email."}</div></div>
+      <div class="muted" style="font-size:12px;margin-top:5px">Formato internacional con +52. ${isEdit?"":"Sin correo no recibe invitación y sus paquetes se entregan con firma."}</div></div>
   `, `<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button>
       <button class="btn" id="r_save">Guardar</button>`);
   if(!isEdit) fillUnits();
@@ -1194,7 +1209,6 @@ function residentForm(r){
     const name=$("#r_name").value.trim();
     const email=$("#r_email").value.trim();
     if(!name){ toast("El nombre es obligatorio","err"); return; }
-    if(!isEdit && !email){ toast("El email es obligatorio para crear el acceso","err"); return; }
     $("#r_save").disabled=true;
     try{
       if(isEdit){
@@ -1204,7 +1218,7 @@ function residentForm(r){
         if(!towerId||!unitId){ toast("Selecciona torre y unidad","err"); $("#r_save").disabled=false; return; }
         await gql(M.createResident,{i:{buildingId:S.building,towerId,unitId,fullName:name,email,phone:$("#r_phone").value.trim()||null}});
       }
-      closeModal(); toast(isEdit?"Residente actualizado":"Residente creado e invitado");
+      closeModal(); toast(isEdit?"Residente actualizado":(email?"Residente creado e invitado":"Residente creado"));
       await loadBuildingData(); render();
     }catch(e){ toast(e.message,"err"); $("#r_save").disabled=false; }
   };
@@ -1316,13 +1330,13 @@ function importPreview(rows){
   const c=k=>out.filter(d=>d.status===k).length;
   const nApp=c("app"), nNo=c("noapp"), nErr=c("error"), nEx=c("exists"), nOk=nApp+nNo;
   const newTowers=[...new Set(out.filter(d=>d.status==="app"||d.status==="noapp").map(d=>d.tower).filter(t=>!S.towers.some(x=>foldKey(x.name)===foldKey(t))))];
-  const ST={app:["Con app","b-entregado","var(--green)"],noapp:["Sin app","b-devuelto","var(--muted)"],exists:["Ya existe","b-notificado","var(--amber)"],error:["Error","b-expirado","var(--red)"]};
+  const ST={app:["Recibe invitación","b-entregado","var(--green)"],noapp:["Sin correo","b-notificado","var(--amber)"],exists:["Ya existe","b-notificado","var(--amber)"],error:["Error","b-expirado","var(--red)"]};
   const order={error:0,app:1,noapp:2,exists:3};
   const shown=[...out].sort((a,b)=>order[a.status]-order[b.status]||a.line-b.line);
   openModal(`Cargar residentes · ${esc(IMP.file)}`, `
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
-      <span class="badge b-entregado"><span class="dot" style="background:var(--green)"></span>${nApp} con app (reciben invitación)</span>
-      <span class="badge b-devuelto">${nNo} sin app</span>
+      <span class="badge b-entregado"><span class="dot" style="background:var(--green)"></span>${nApp} reciben invitación a la app</span>
+      ${nNo?`<span class="badge b-notificado"><span class="dot" style="background:var(--amber)"></span>${nNo} sin correo (no reciben invitación)</span>`:""}
       ${nEx?`<span class="badge b-notificado"><span class="dot" style="background:var(--amber)"></span>${nEx} ya ${nEx===1?"existe (se omite)":"existen (se omiten)"}</span>`:""}
       ${nErr?`<span class="badge b-expirado"><span class="dot" style="background:var(--red)"></span>${nErr} con error (se omiten)</span>`:""}
     </div>
@@ -1371,7 +1385,7 @@ async function runImport(){
       let u=findUnit(t.id,d.unit);
       if(!u){ const r=await gql(M.createUnit,{i:{buildingId:S.building,towerId:t.id,number:d.unit}}); u={id:r.createUnit.id,towerId:t.id,number:d.unit}; units.push(u); }
       await gql(M.createResident,{i:{buildingId:S.building,towerId:t.id,unitId:u.id,fullName:d.fullName,email:d.email||null,phone:d.phone}});
-      d.result="Creado"+(d.email?" · invitación enviada":""); ok++;
+      d.result=d.email?"Creado · invitación enviada":"Creado · sin correo"; ok++;
     }catch(e){ d.result="Error: "+friendlyImportError(e.message); fail++; }
     const cell=document.getElementById("imp-st-"+d.line);
     if(cell) cell.innerHTML=d.result.startsWith("Error")
@@ -1387,7 +1401,7 @@ async function runImport(){
 function downloadImportReport(all){
   const rows=IMP.rows.filter(d=>all||d.status==="error");
   const q=v=>`"${String(v==null?"":v).replace(/"/g,'""')}"`;
-  const label={app:"Con app",noapp:"Sin app",exists:"Ya existía (omitido)",error:"Error (omitido)"};
+  const label={app:"Recibe invitación",noapp:"Sin correo",exists:"Ya existía (omitido)",error:"Error (omitido)"};
   const lines=[["Fila","Torre","Departamento","Nombre completo","Celular","Correo electrónico","Resultado"].map(q).join(",")]
     .concat(rows.map(d=>[d.line,d.tower,d.unit,d.fullName,d.phoneRaw,d.email,d.result||(d.errors.length?d.errors.join("; "):label[d.status])].map(q).join(",")));
   const blob=new Blob(["﻿"+lines.join("\r\n")],{type:"text/csv;charset=utf-8"});
@@ -1400,7 +1414,8 @@ function importHelp(){
     <ol style="margin:0 0 14px 18px;line-height:1.7;font-size:14px">
       <li>Descarga la plantilla y llena una fila por residente.</li>
       <li><b>Torre</b>, <b>Departamento</b> y <b>Nombre completo</b> son obligatorios.</li>
-      <li>Con <b>correo</b>, se crea su acceso a la app y recibe una invitación. Sin correo, recibe paquetes sin app.</li>
+      <li>A cada <b>correo</b> le llega la invitación para descargar la app. En el panel verás quién ya la activó y quién no.</li>
+      <li>Mientras alguien no active su cuenta, sus paquetes se entregan con <b>firma en pantalla</b> en caseta.</li>
       <li>Antes de crear nada verás una vista previa con los errores.</li>
     </ol>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -1469,6 +1484,22 @@ function fillUnits(){
   const tid=tw.value;
   const us=S.units.filter(u=>u.towerId===tid);
   $("#r_unit").innerHTML = us.length? us.map(u=>`<option value="${u.id}">${esc(u.number)}</option>`).join("") : `<option value="">— sin unidades —</option>`;
+}
+async function resendInvite(id,name){
+  try{ await gql(M.resendInvitation,{b:S.building,r:id}); toast(`Invitación reenviada a ${name}`); }
+  catch(e){ toast(friendlyImportError(e.message),"err"); }
+}
+async function resendAll(){
+  const list=S.residents.filter(r=>r.appStatus==="INVITED");
+  if(!list.length) return;
+  if(list.length>IMP_EMAIL_DAY && !confirm(`Son ${list.length} invitaciones y hoy solo se pueden enviar ${IMP_EMAIL_DAY}. Se enviarán las primeras ${IMP_EMAIL_DAY}. ¿Continuar?`)) return;
+  if(list.length<=IMP_EMAIL_DAY && !confirm(`¿Reenviar la invitación a ${list.length} residente${list.length===1?"":"s"} que no han entrado?`)) return;
+  let ok=0, fail=0;
+  for(const r of list.slice(0,IMP_EMAIL_DAY)){
+    toast(`Reenviando ${ok+fail+1} de ${Math.min(list.length,IMP_EMAIL_DAY)}…`);
+    try{ await gql(M.resendInvitation,{b:S.building,r:r.id}); ok++; }catch(e){ fail++; }
+  }
+  toast(`${ok} invitaciones reenviadas${fail?` · ${fail} con error`:""}`, fail&&!ok?"err":"");
 }
 async function delResident(id,name){
   if(!confirm(`¿Eliminar a ${name}?`)) return;
@@ -1765,9 +1796,10 @@ async function delAnnouncement(id,title){ if(!confirm(`¿Eliminar el aviso "${ti
 /* ---- Residentes sin app: helpers compartidos ---- */
 const NOTICE_LABEL = { INTERFON:"por interfón", PRESENCIAL:"en persona", LLAMADA:"por llamada", NOTA:"con nota", WHATSAPP:"por WhatsApp" };
 function appBadge(st){
-  if(st==="PUSH") return `<span class="badge b-entregado" title="Recibe notificaciones">App</span>`;
-  if(st==="ACCOUNT") return `<span class="pill-warn" title="Tiene cuenta pero no recibe notificaciones (no instaló la app o las desactivó)">Sin avisos</span>`;
-  return `<span class="badge" style="background:#F1F5F9;color:#475569" title="No tiene cuenta en la app: avisos por interfón o impresos">Sin app</span>`;
+  if(st==="PUSH") return `<span class="badge b-entregado" title="Activó su cuenta y recibe notificaciones">Activa</span>`;
+  if(st==="ACCOUNT") return `<span class="pill-warn" title="Activó su cuenta pero no recibe notificaciones (las desactivó o desinstaló la app)">Activa · sin avisos</span>`;
+  if(st==="INVITED") return `<span class="badge b-notificado" style="white-space:nowrap" title="Se le envió la invitación pero nunca ha entrado. Sus paquetes se entregan con firma.">Invitado · no ha entrado</span>`;
+  return `<span class="badge" style="background:#F1F5F9;color:#475569" title="No tiene correo registrado: no recibe invitación. Sus paquetes se entregan con firma.">Sin correo</span>`;
 }
 const noAppResidents = ()=> (S.residents||[]).filter(r=>r.appStatus!=="PUSH")
   .sort((a,b)=>(a.towerName||"").localeCompare(b.towerName||"")||String(a.unitNumber||"").localeCompare(String(b.unitNumber||""),undefined,{numeric:true}));
