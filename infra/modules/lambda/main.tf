@@ -70,9 +70,10 @@ locals {
       # pdf.js (document text extraction) needs Node 22 (Promise.withResolvers).
       runtime = "nodejs22.x"
       env = {
-        ASSISTANT_MODEL_ID    = "us.amazon.nova-2-lite-v1:0"
-        ASSISTANT_DAILY_LIMIT = "30"
-        FUNCTION_PREFIX       = "${var.project}-${var.environment}"
+        ASSISTANT_MODEL_ID          = "us.amazon.nova-2-lite-v1:0"
+        ASSISTANT_DAILY_LIMIT       = "30"
+        ASSISTANT_ADMIN_DAILY_LIMIT = "100"
+        FUNCTION_PREFIX             = "${var.project}-${var.environment}"
       }
     }
   }

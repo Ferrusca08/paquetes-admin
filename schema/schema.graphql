@@ -1345,6 +1345,7 @@ type Query {
   listBuildingAdmins(buildingId: ID!): [BuildingAdmin!]!
   # Resident assistant
   getAssistantConversation(conversationId: ID!): AssistantReply
+  getAdminAssistantConversation(buildingId: ID!, conversationId: ID!): AssistantReply
   getAssistantFaq(buildingId: ID!): String
   listAssistantGaps(buildingId: ID!): [AssistantGap!]!
   listAssemblies(buildingId: ID!): [Assembly!]!
@@ -1474,6 +1475,8 @@ type Mutation {
   # --- Resident assistant ---
   askAssistant(conversationId: ID, message: String!): AssistantReply!
   resolveAssistantAction(conversationId: ID!, actionId: ID!, confirm: Boolean!): AssistantReply!
+  askAdminAssistant(buildingId: ID!, conversationId: ID, message: String!): AssistantReply!
+  resolveAdminAssistantAction(buildingId: ID!, conversationId: ID!, actionId: ID!, confirm: Boolean!): AssistantReply!
   setAssistantFaq(buildingId: ID!, faq: String!): Boolean!
 
   # --- Building administrators ---

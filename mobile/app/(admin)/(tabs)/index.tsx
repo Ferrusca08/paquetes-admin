@@ -129,6 +129,23 @@ function Home() {
         </HeroHeader>
 
         <View style={styles.body}>
+          <FadeIn>
+            <PressableScale
+              style={styles.assistant}
+              onPress={() => router.push('/(admin)/assistant')}
+              accessibilityRole="button"
+              accessibilityLabel="Pregúntale al asistente"
+            >
+              <View style={styles.assistantIcon}>
+                <Feather name="message-circle" size={22} color={colors.white} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.assistantTitle}>Pregúntale al asistente</Text>
+                <Text style={styles.assistantText}>Cobranza, adeudos, incidencias y avisos</Text>
+              </View>
+              <Feather name="chevron-right" size={20} color={colors.accent} />
+            </PressableScale>
+          </FadeIn>
           <SectionHeader title={`Cobranza de ${periodLabel(period)}`} action="Ver finanzas" onAction={() => router.navigate('/(admin)/(tabs)/finance')} />
           <Card>
             {summary === undefined ? (
@@ -244,6 +261,18 @@ function Kpi({ label, value, color }: { label: string; value: string; color: str
 }
 
 const styles = StyleSheet.create({
+  assistant: {
+    marginTop: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.ink,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+  },
+  assistantIcon: { width: 44, height: 44, borderRadius: 14, backgroundColor: colors.inkSoft, alignItems: 'center', justifyContent: 'center' },
+  assistantTitle: { fontFamily: fonts.displayBold, fontSize: fontSize.base, color: colors.white },
+  assistantText: { fontSize: fontSize.sm, color: 'rgba(255,255,255,0.72)', marginTop: 2 },
   flex: { flex: 1, backgroundColor: colors.background },
   stats: { flexDirection: 'row', gap: 10, marginTop: spacing.md },
   body: { padding: spacing.md, gap: spacing.sm },

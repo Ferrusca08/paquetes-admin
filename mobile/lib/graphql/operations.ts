@@ -791,3 +791,21 @@ export const getAssistantConversation = /* GraphQL */ `
     getAssistantConversation(conversationId: $conversationId) { ${ASSISTANT_REPLY} }
   }
 `;
+
+export const askAdminAssistant = /* GraphQL */ `
+  mutation AskAdminAssistant($buildingId: ID!, $conversationId: ID, $message: String!) {
+    askAdminAssistant(buildingId: $buildingId, conversationId: $conversationId, message: $message) { ${ASSISTANT_REPLY} }
+  }
+`;
+
+export const resolveAdminAssistantAction = /* GraphQL */ `
+  mutation ResolveAdminAssistantAction($buildingId: ID!, $conversationId: ID!, $actionId: ID!, $confirm: Boolean!) {
+    resolveAdminAssistantAction(buildingId: $buildingId, conversationId: $conversationId, actionId: $actionId, confirm: $confirm) { ${ASSISTANT_REPLY} }
+  }
+`;
+
+export const getAdminAssistantConversation = /* GraphQL */ `
+  query GetAdminAssistantConversation($buildingId: ID!, $conversationId: ID!) {
+    getAdminAssistantConversation(buildingId: $buildingId, conversationId: $conversationId) { ${ASSISTANT_REPLY} }
+  }
+`;

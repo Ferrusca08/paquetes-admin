@@ -59,11 +59,11 @@ export function todayLocal(d = new Date()): string {
 }
 
 /** YYYY-MM-DD of a timestamp in Mexico City time (not UTC). */
-const localDate = (iso?: string | null) => (iso ? todayLocal(new Date(iso)) : null);
+export const localDate = (iso?: string | null) => (iso ? todayLocal(new Date(iso)) : null);
 
 // ─── Tool specs (Bedrock Converse format) ───────────────────────────────────
 
-const obj = (properties: Record<string, unknown> = {}, required: string[] = []) => ({
+export const obj = (properties: Record<string, unknown> = {}, required: string[] = []) => ({
   json: { type: "object", properties, required },
 });
 
@@ -147,7 +147,9 @@ export const TOOL_SPECS = [
 
 export interface PendingAction {
   id: string;
-  type: "RESERVA" | "CANCELAR_RESERVA" | "PASE_VISITA" | "REPORTE";
+  type:
+    | "RESERVA" | "CANCELAR_RESERVA" | "PASE_VISITA" | "REPORTE" // resident
+    | "AVISO" | "ESTADO_INCIDENCIA" | "ESTADO_MANTENIMIENTO"; // admin
   summary: string;
   /** The exact mutation to run on confirm. */
   fn: string;
@@ -157,9 +159,9 @@ export interface PendingAction {
   createdAt: string;
 }
 
-const YMD = /^\d{4}-\d{2}-\d{2}$/;
+export const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
-const fmtDate = (ymd: string) =>
+export const fmtDate = (ymd: string) =>
   new Intl.DateTimeFormat("es-MX", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(
     new Date(`${ymd}T12:00:00Z`),
   );
@@ -346,6 +348,6 @@ export async function runTool(
   }
 }
 
-function newAction(type: PendingAction["type"], summary: string, fn: string, field: string, args: Record<string, unknown>): PendingAction {
+export function newAction(type: PendingAction["type"], summary: string, fn: string, field: string, args: Record<string, unknown>): PendingAction {
   return { id: randomUUID(), type, summary, fn, field, args, status: "PENDING", createdAt: new Date().toISOString() };
 }

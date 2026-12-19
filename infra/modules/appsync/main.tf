@@ -154,21 +154,21 @@ resource "aws_appsync_resolver" "get_upload_url" {
 locals {
   packages_resolver_fields = {
     # Queries
-    "Query-getPackage"              = { type = "Query", field = "getPackage" }
-    "Query-listPackagesByStatus"    = { type = "Query", field = "listPackagesByStatus" }
-    "Query-listMyPackages"          = { type = "Query", field = "listMyPackages" }
-    "Query-verifyPickupCode"        = { type = "Query", field = "verifyPickupCode" }
-    "Query-findUnitPendingPackages" = { type = "Query", field = "findUnitPendingPackages" }
-    "Query-findUnitDeliveredPackages" = { type = "Query", field = "findUnitDeliveredPackages" }
-    "Query-searchDeliveredPackages"   = { type = "Query", field = "searchDeliveredPackages" }
-    "Query-getPackagePickupShare"     = { type = "Query", field = "getPackagePickupShare" } # public (API key)
-    "Query-verifyPackagePickupShare"  = { type = "Query", field = "verifyPackagePickupShare" }
-    "Mutation-sharePackagePickup"     = { type = "Mutation", field = "sharePackagePickup" }
+    "Query-getPackage"                  = { type = "Query", field = "getPackage" }
+    "Query-listPackagesByStatus"        = { type = "Query", field = "listPackagesByStatus" }
+    "Query-listMyPackages"              = { type = "Query", field = "listMyPackages" }
+    "Query-verifyPickupCode"            = { type = "Query", field = "verifyPickupCode" }
+    "Query-findUnitPendingPackages"     = { type = "Query", field = "findUnitPendingPackages" }
+    "Query-findUnitDeliveredPackages"   = { type = "Query", field = "findUnitDeliveredPackages" }
+    "Query-searchDeliveredPackages"     = { type = "Query", field = "searchDeliveredPackages" }
+    "Query-getPackagePickupShare"       = { type = "Query", field = "getPackagePickupShare" } # public (API key)
+    "Query-verifyPackagePickupShare"    = { type = "Query", field = "verifyPackagePickupShare" }
+    "Mutation-sharePackagePickup"       = { type = "Mutation", field = "sharePackagePickup" }
     "Mutation-revokePackagePickupShare" = { type = "Mutation", field = "revokePackagePickupShare" }
-    "Query-pendingPickupSnapshot"   = { type = "Query", field = "pendingPickupSnapshot" }
-    "Query-listPackagesToNotice"    = { type = "Query", field = "listPackagesToNotice" }
-    "Query-listForgottenPackages"   = { type = "Query", field = "listForgottenPackages" }
-    "Mutation-markPackageNoticed"   = { type = "Mutation", field = "markPackageNoticed" }
+    "Query-pendingPickupSnapshot"       = { type = "Query", field = "pendingPickupSnapshot" }
+    "Query-listPackagesToNotice"        = { type = "Query", field = "listPackagesToNotice" }
+    "Query-listForgottenPackages"       = { type = "Query", field = "listForgottenPackages" }
+    "Mutation-markPackageNoticed"       = { type = "Mutation", field = "markPackageNoticed" }
     # Mutations
     "Mutation-markPackageReturned"   = { type = "Mutation", field = "markPackageReturned" }
     "Mutation-parsePackageDictation" = { type = "Mutation", field = "parsePackageDictation" }
@@ -206,9 +206,9 @@ locals {
     "Mutation-createGuard"           = { type = "Mutation", field = "createGuard" }
     "Mutation-deleteGuard"           = { type = "Mutation", field = "deleteGuard" }
     # Building administrators (memberships)
-    "Query-listBuildingAdmins"       = { type = "Query", field = "listBuildingAdmins" }
-    "Mutation-addBuildingAdmin"      = { type = "Mutation", field = "addBuildingAdmin" }
-    "Mutation-removeBuildingAdmin"   = { type = "Mutation", field = "removeBuildingAdmin" }
+    "Query-listBuildingAdmins"     = { type = "Query", field = "listBuildingAdmins" }
+    "Mutation-addBuildingAdmin"    = { type = "Mutation", field = "addBuildingAdmin" }
+    "Mutation-removeBuildingAdmin" = { type = "Mutation", field = "removeBuildingAdmin" }
     # Community: announcements / reports / documents
     "Query-listAnnouncements"     = { type = "Query", field = "listAnnouncements" }
     "Query-listReports"           = { type = "Query", field = "listReports" }
@@ -373,12 +373,15 @@ resource "aws_appsync_resolver" "operations" {
 # -----------------------------------------------------------------------------
 locals {
   assistant_resolver_fields = {
-    "Mutation-askAssistant"           = { type = "Mutation", field = "askAssistant" }
-    "Mutation-resolveAssistantAction" = { type = "Mutation", field = "resolveAssistantAction" }
-    "Mutation-setAssistantFaq"        = { type = "Mutation", field = "setAssistantFaq" }
-    "Query-getAssistantConversation"  = { type = "Query", field = "getAssistantConversation" }
-    "Query-getAssistantFaq"           = { type = "Query", field = "getAssistantFaq" }
-    "Query-listAssistantGaps"         = { type = "Query", field = "listAssistantGaps" }
+    "Mutation-askAssistant"                = { type = "Mutation", field = "askAssistant" }
+    "Mutation-resolveAssistantAction"      = { type = "Mutation", field = "resolveAssistantAction" }
+    "Mutation-setAssistantFaq"             = { type = "Mutation", field = "setAssistantFaq" }
+    "Query-getAssistantConversation"       = { type = "Query", field = "getAssistantConversation" }
+    "Query-getAssistantFaq"                = { type = "Query", field = "getAssistantFaq" }
+    "Query-listAssistantGaps"              = { type = "Query", field = "listAssistantGaps" }
+    "Mutation-askAdminAssistant"           = { type = "Mutation", field = "askAdminAssistant" }
+    "Mutation-resolveAdminAssistantAction" = { type = "Mutation", field = "resolveAdminAssistantAction" }
+    "Query-getAdminAssistantConversation"  = { type = "Query", field = "getAdminAssistantConversation" }
   }
 }
 
