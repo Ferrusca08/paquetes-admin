@@ -25,6 +25,9 @@ import { NotFoundError, ValidationError } from "../shared/errors.js";
 import { authorize, requireResidentCaller, type Policy } from "../shared/authz.js";
 import { loadKnowledge, getFaq, FAQ_SK } from "./knowledge.js";
 import { TOOL_SPECS, runTool, invokeAs, todayLocal, type Me, type PendingAction } from "./tools.js";
+import {
+  ABUSE_REPLY, UNGROUNDED_REPLY, buildSources, checkGrounding, redactPII, screenInput,
+} from "./guardrails.js";
 
 const bedrock = new BedrockRuntimeClient({});
 const MODEL_ID = process.env.ASSISTANT_MODEL_ID || "us.amazon.nova-2-lite-v1:0";
@@ -224,6 +227,20 @@ async function askAssistant(event: AppSyncResolverEvent<{ conversationId?: strin
   // A new question supersedes proposals the resident didn't act on.
   for (const a of conv.actions) if (a.status === "PENDING") a.status = "CANCELLED";
 
+  // Guardrail 1: abuse gets a fixed reply and never reaches the model (nor its
+  // history); injection attempts go on, flagged, the backend authz still applies.
+  const verdict = screenInput(question);
+  if (verdict.kind !== "ok") {
+    console.log(JSON.stringify({ metric: "assistant_guardrail", buildingId: me.buildingId, kind: verdict.kind }));
+  }
+  if (verdict.kind === "abuse") {
+    conv.display.push({ role: "user", text: question, createdAt: nowIso });
+    conv.display.push({ role: "assistant", text: ABUSE_REPLY, createdAt: new Date().toISOString() });
+    conv.display = conv.display.slice(-60);
+    await saveConversation(conv);
+    return replyOut(conv, remaining);
+  }
+
   const k = await loadKnowledge(me.buildingId);
   const system: any[] = [{ text: systemPrompt(me, k.buildingName, k.sources, k.truncated) }];
   if (k.text) system.push({ text: k.text });
@@ -232,6 +249,11 @@ async function askAssistant(event: AppSyncResolverEvent<{ conversationId?: strin
   conv.messages.push({ role: "user", content: [{ text: question }] });
   conv.display.push({ role: "user", text: question, createdAt: nowIso });
 
+  // Everything the model may legitimately quote from (grows with tool results).
+  const sourceParts: string[] = [
+    ...system.map((b) => b.text || ""),
+    JSON.stringify(conv.messages),
+  ];
   let answer = "";
   let proposed: PendingAction | undefined;
   let gapRecorded = false;
@@ -281,6 +303,7 @@ async function askAssistant(event: AppSyncResolverEvent<{ conversationId?: strin
         gapRecorded = true;
         await recordGap(me.buildingId, out.gap || question);
       }
+      sourceParts.push(JSON.stringify(out.result));
       results.push({
         toolResult: {
           toolUseId: u.toolUseId,
@@ -292,10 +315,34 @@ async function askAssistant(event: AppSyncResolverEvent<{ conversationId?: strin
     answer = ""; // the next turn writes the answer
   }
 
+  const PROPOSAL_REPLY = "Te preparé la solicitud. Revísala y confírmala en la tarjeta.";
   if (!answer) {
     answer = proposed
-      ? "Te preparé la solicitud. Revísala y confírmala en la tarjeta."
+      ? PROPOSAL_REPLY
       : "No pude responder eso ahora. Intenta de nuevo o pregunta a la administración.";
+  }
+
+  // Guardrails 2 and 3: personal data out, invented facts out.
+  const pii = redactPII(answer);
+  const missing = checkGrounding(pii.text, buildSources(sourceParts));
+  const guarded = missing.length ? (proposed ? PROPOSAL_REPLY : UNGROUNDED_REPLY) : pii.text;
+  if (pii.redacted.length || missing.length) {
+    console.log(JSON.stringify({
+      metric: "assistant_guardrail", buildingId: me.buildingId, kind: missing.length ? "ungrounded" : "pii",
+      redacted: pii.redacted, missing,
+    }));
+  }
+  if (missing.length && !proposed && !gapRecorded) {
+    gapRecorded = true;
+    await recordGap(me.buildingId, question);
+  }
+  if (guarded !== answer) {
+    answer = guarded;
+    // Keep the model's own history clean too, so it doesn't repeat the claim.
+    const last = conv.messages[conv.messages.length - 1];
+    if (last?.role === "assistant" && !(last.content || []).some((b: any) => b.toolUse)) {
+      last.content = [{ text: answer }];
+    }
   }
   // Converse needs user/assistant turns to alternate: if the loop stopped on a
   // tool result, close the turn with the answer shown to the resident.

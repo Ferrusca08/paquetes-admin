@@ -32,6 +32,10 @@ jobs:
         working-directory: functions
         run: npm ci
 
+      - name: Assistant guardrail tests
+        working-directory: functions
+        run: npm run test:guardrails
+
       - name: Build Lambda bundles
         working-directory: functions
         run: npm run build

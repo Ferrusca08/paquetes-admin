@@ -73,3 +73,6 @@ mobile/android/app/debug.keystore
 
 # Test data with personal emails
 templates/residentes/residentes_prueba.*
+
+# test bundles
+functions/.test-build/
