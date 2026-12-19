@@ -388,6 +388,47 @@
   @media (max-width:768px){ .rc-detail,.rc-form{grid-template-columns:1fr} .rc-grid{grid-template-columns:repeat(2,minmax(0,1fr));padding:12px} }
 .pill-warn{display:inline-block;font-size:11px;font-weight:700;color:#9A5B00;background:#FFF3DF;border-radius:999px;padding:1px 8px;margin-top:3px}
 .pill-danger{display:inline-block;font-size:11px;font-weight:700;color:#B42318;background:#FDECEC;border-radius:999px;padding:1px 8px;margin-top:3px}
+  /* ---------- Asistente (panel lateral) ---------- */
+  .ast-btn{display:inline-flex;align-items:center;gap:8px}
+  .ast-scrim{position:fixed;inset:0;background:rgba(11,37,69,.28);opacity:0;pointer-events:none;transition:opacity .18s;z-index:90}
+  .ast{position:fixed;top:0;right:0;bottom:0;width:min(440px,100vw);background:#fff;box-shadow:var(--shadow-lg);display:flex;flex-direction:column;transform:translateX(100%);transition:transform .26s cubic-bezier(.2,.8,.2,1);z-index:91}
+  .ast-open .ast{transform:none}.ast-open .ast-scrim{opacity:1;pointer-events:auto}
+  .ast-head{display:flex;align-items:center;gap:10px;padding:16px 18px;border-bottom:1px solid var(--border)}
+  .ast-head h3{font-family:var(--display);font-size:16px;margin:0;flex:1;line-height:1.2}
+  .ast-head small{display:block;font:500 12px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--muted)}
+  .ast-icon{width:36px;height:36px;border-radius:10px;border:1px solid var(--border);background:#fff;display:grid;place-items:center;cursor:pointer;color:var(--slate)}
+  .ast-icon:hover{background:var(--surface2)}
+  .ast-body{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:12px;background:var(--surface2)}
+  .ast-msg{max-width:88%;padding:10px 14px;border-radius:16px;line-height:1.5;font-size:14px;word-wrap:break-word}
+  .ast-msg p{margin:0 0 6px}.ast-msg p:last-child{margin:0}
+  .ast-msg ul,.ast-msg ol{margin:4px 0 6px;padding-left:20px}.ast-msg li{margin:2px 0}
+  .ast-msg h4{font:700 14px var(--display);margin:4px 0 6px}
+  .ast-me{align-self:flex-end;background:var(--primary);color:#fff;border-bottom-right-radius:6px}
+  .ast-bot{align-self:flex-start;background:#fff;box-shadow:var(--shadow);border-bottom-left-radius:6px}
+  .ast-card{align-self:flex-start;width:88%;background:#fff;border:1px solid var(--primary-l);border-radius:16px;padding:14px;box-shadow:var(--shadow)}
+  .ast-card .sum{white-space:pre-line;font-weight:600;font-size:13.5px;line-height:1.5}
+  .ast-card .det{white-space:pre-line;font-size:13.5px;line-height:1.5;color:var(--slate);margin-top:6px;padding:10px 12px;background:var(--surface2);border-radius:10px}
+  .ast-card .acts{display:flex;gap:8px;margin-top:12px}.ast-card .acts .btn{flex:1}
+  .ast-st{display:inline-flex;align-items:center;gap:6px;margin-top:10px;font-size:12.5px;font-weight:600}
+  .ast-typing{align-self:flex-start;color:var(--muted);font-size:13px;display:flex;gap:8px;align-items:center}
+  .ast-dots{display:inline-flex;gap:3px}.ast-dots i{width:6px;height:6px;border-radius:50%;background:var(--muted);animation:astb 1s infinite ease-in-out}
+  .ast-dots i:nth-child(2){animation-delay:.15s}.ast-dots i:nth-child(3){animation-delay:.3s}
+  @keyframes astb{0%,80%,100%{opacity:.25}40%{opacity:1}}
+  .ast-intro{text-align:center;margin:auto 0;padding:10px}
+  .ast-badge{width:56px;height:56px;border-radius:16px;background:var(--primary-l);color:var(--primary);display:grid;place-items:center;margin:0 auto}
+  .ast-intro h4{font:800 20px var(--display);margin:10px 0 6px}
+  .ast-intro p{color:var(--muted);margin:0 auto 16px;max-width:320px}
+  .ast-sugg{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+  .ast-sugg button{border:1px solid var(--border);background:#fff;border-radius:999px;padding:8px 14px;min-height:38px;font:600 13px inherit;color:var(--primary-d);cursor:pointer}
+  .ast-sugg button:hover{background:var(--primary-l)}
+  .ast-foot{border-top:1px solid var(--border);padding:12px 14px 14px;background:#fff}
+  .ast-input{display:flex;gap:8px;align-items:flex-end;border:1.5px solid var(--border);border-radius:14px;padding:6px 6px 6px 12px}
+  .ast-input:focus-within{border-color:var(--primary);box-shadow:0 0 0 4px rgba(21,94,239,.12)}
+  .ast-input textarea{flex:1;border:0;outline:0;resize:none;font:inherit;font-size:14px;max-height:140px;padding:6px 0;background:transparent}
+  .ast-send{width:38px;height:38px;border-radius:10px;border:0;background:var(--primary);color:#fff;display:grid;place-items:center;cursor:pointer}
+  .ast-send:disabled{background:#CBD3DF;cursor:default}
+  .ast-note{font-size:11.5px;color:var(--muted);text-align:center;margin-top:8px}
+  .ast-err{color:var(--red);font-size:12.5px;text-align:center;margin-bottom:8px}
 </style>
 </head>
 <body>
@@ -445,6 +486,9 @@
         </div>
         <div class="user">
           <span id="userEmail"></span>
+          <button class="btn btn-sm ast-btn" id="astBtn" onclick="astOpen()" aria-haspopup="dialog">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            Asistente</button>
           <div class="avatar" id="avatar">A</div>
           <button class="btn btn-ghost btn-sm" id="logoutBtn">Salir</button>
         </div>
@@ -463,6 +507,25 @@
   </div>
 </div>
 <div class="toast" id="toast"></div>
+<div id="astRoot">
+  <div class="ast-scrim" onclick="astClose()"></div>
+  <aside class="ast" role="dialog" aria-label="Asistente de administración" aria-modal="true">
+    <div class="ast-head">
+      <h3>Asistente<small id="astBldg"></small></h3>
+      <button class="ast-icon" onclick="astReset()" title="Nueva conversación" aria-label="Nueva conversación"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+      <button class="ast-icon" onclick="astClose()" aria-label="Cerrar"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="ast-body" id="astBody" aria-live="polite"></div>
+    <div class="ast-foot">
+      <div class="ast-err" id="astErr" hidden></div>
+      <form class="ast-input" onsubmit="event.preventDefault();astSend()">
+        <textarea id="astText" rows="1" maxlength="1000" placeholder="Escribe tu pregunta" aria-label="Pregunta para el asistente"></textarea>
+        <button class="ast-send" id="astSendBtn" type="submit" aria-label="Enviar"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+      </form>
+      <div class="ast-note" id="astNote">Respuestas generadas con IA a partir de los datos del edificio. Las acciones se ejecutan solo si las confirmas.</div>
+    </div>
+  </aside>
+</div>
 
 <script>
 /* ============================================================
@@ -2665,7 +2728,7 @@ document.querySelectorAll(".nav-item").forEach(n=>n.onclick=()=>{
   document.querySelectorAll(".nav-item").forEach(x=>x.classList.remove("active"));
   n.classList.add("active"); S.view=n.dataset.view; render();
 });
-$("#buildingSel").onchange = async e=>{ S.building=e.target.value; setLoading(); await loadBuildingData(); render(); refreshReceiptCount(); };
+$("#buildingSel").onchange = async e=>{ S.building=e.target.value; setLoading(); await loadBuildingData(); render(); refreshReceiptCount(); if(AST.open) astLoad(); };
 $("#logoutBtn").onclick = logout;
 
 /* ---- Sidebar responsive (off-canvas en móvil) ---- */
@@ -2707,6 +2770,107 @@ async function boot(){
     $("#content").innerHTML=`<div class="empty"><div class="big" style="color:var(--border)">${icon('alert',40)}</div>${esc(e.message)}</div>`;
   }
 }
+
+
+/* ---- ASISTENTE DE ADMINISTRACIÓN ---- */
+const AST_REPLY=`conversationId remainingToday messages{ role text createdAt action{ id type summary status } }`;
+const AQ={
+  ask:`mutation($b:ID!,$c:ID,$m:String!){ askAdminAssistant(buildingId:$b,conversationId:$c,message:$m){ ${AST_REPLY} } }`,
+  resolve:`mutation($b:ID!,$c:ID!,$a:ID!,$ok:Boolean!){ resolveAdminAssistantAction(buildingId:$b,conversationId:$c,actionId:$a,confirm:$ok){ ${AST_REPLY} } }`,
+  get:`query($b:ID!,$c:ID!){ getAdminAssistantConversation(buildingId:$b,conversationId:$c){ ${AST_REPLY} } }`,
+};
+const AST={ open:false, building:null, conv:null, msgs:[], sending:false, busy:null, remaining:null };
+const AST_SUGG=["¿Cómo va la cobranza del mes?","¿Quiénes deben 2 meses o más?","¿Qué incidencias siguen abiertas?","¿Cuántos paquetes hay en caseta?","Redacta un aviso de corte de agua"];
+const AST_STATUS={PENDING:["Pendiente","var(--amber)"],CONFIRMED:["Hecho","var(--green)"],CANCELLED:["Cancelado","var(--slate)"],FAILED:["No se pudo","var(--red)"]};
+const astKey=b=>`adminAssist.${b}`;
+
+/** Minimal, safe markdown: escape first, then **bold**, ### headings, - / 1. lists. */
+function astMd(t){
+  const lines=esc(t).split("\n"); let html="", list=null;
+  const inline=x=>x.replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>").replace(/(^|[^*])\*([^*\n]+)\*/g,"$1<em>$2</em>");
+  const close=()=>{ if(list){ html+=`</${list}>`; list=null; } };
+  for(const raw of lines){
+    const l=raw.trimEnd(); let m;
+    if((m=l.match(/^\s*[-•*]\s+(.*)/))){ if(list!=="ul"){ close(); html+="<ul>"; list="ul"; } html+=`<li>${inline(m[1])}</li>`; continue; }
+    if((m=l.match(/^\s*\d+[.)]\s+(.*)/))){ if(list!=="ol"){ close(); html+="<ol>"; list="ol"; } html+=`<li>${inline(m[1])}</li>`; continue; }
+    close();
+    if((m=l.match(/^#{1,4}\s+(.*)/))){ html+=`<h4>${inline(m[1])}</h4>`; continue; }
+    if(l.trim()) html+=`<p>${inline(l)}</p>`;
+  }
+  close(); return html;
+}
+
+function astRender(){
+  const body=$("#astBody");
+  $("#astBldg").textContent=(S.buildings||[]).find(b=>b.id===S.building)?.name||"";
+  if(!S.building){ body.innerHTML=`<div class="ast-intro"><h4>Selecciona un edificio</h4><p>El asistente trabaja con los datos del edificio seleccionado.</p></div>`; return; }
+  if(!AST.msgs.length && !AST.sending){
+    body.innerHTML=`<div class="ast-intro"><div class="ast-badge"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div><h4>¿Qué necesitas saber?</h4>
+      <p>Pregunta por cobranza, adeudos, paquetes, incidencias, mantenimientos o reservas. También redacto avisos y actualizo incidencias; tú confirmas.</p>
+      <div class="ast-sugg">${AST_SUGG.map(q=>`<button type="button" onclick='astSend(${esc(JSON.stringify(q))})'>${esc(q)}</button>`).join("")}</div></div>`;
+    return;
+  }
+  body.innerHTML=AST.msgs.map(m=>{
+    let h=m.text?`<div class="ast-msg ${m.role==="user"?"ast-me":"ast-bot"}">${m.role==="user"?`<p>${esc(m.text)}</p>`:astMd(m.text)}</div>`:"";
+    const a=m.action;
+    if(a){
+      const [lab,col]=AST_STATUS[a.status]||AST_STATUS.PENDING;
+      const [head,...rest]=String(a.summary).split("\n");
+      h+=`<div class="ast-card"><div class="sum">${esc(head)}</div>${rest.length?`<div class="det">${esc(rest.join("\n"))}</div>`:""}${a.status==="PENDING"
+        ?`<div class="acts"><button class="btn btn-ghost btn-sm" ${AST.busy?"disabled":""} onclick="astResolve('${a.id}',false)">Cancelar</button><button class="btn btn-sm" ${AST.busy?"disabled":""} onclick="astResolve('${a.id}',true)">${AST.busy===a.id?"Aplicando…":"Confirmar"}</button></div>`
+        :`<div class="ast-st" style="color:${col}">● ${lab}</div>`}</div>`;
+    }
+    return h;
+  }).join("")+(AST.sending?`<div class="ast-typing"><span class="ast-dots"><i></i><i></i><i></i></span>Consultando…</div>`:"");
+  body.scrollTop=body.scrollHeight;
+}
+function astApply(r){
+  AST.conv=r.conversationId; AST.msgs=r.messages||[];
+  if(r.remainingToday!=null) AST.remaining=r.remainingToday;
+  try{ localStorage.setItem(astKey(S.building),r.conversationId); }catch{}
+  $("#astNote").textContent=`Respuestas generadas con IA a partir de los datos del edificio. Las acciones se ejecutan solo si las confirmas.${AST.remaining!=null?` · ${AST.remaining} preguntas restantes hoy`:""}`;
+}
+function astErr(msg){ const e=$("#astErr"); e.textContent=msg||""; e.hidden=!msg; }
+async function astLoad(){
+  AST.building=S.building; AST.conv=null; AST.msgs=[]; astErr("");
+  if(!S.building) return astRender();
+  const id=(()=>{ try{ return localStorage.getItem(astKey(S.building)); }catch{ return null; } })();
+  astRender();
+  if(!id) return;
+  try{ const d=await gql(AQ.get,{b:S.building,c:id}); if(d.getAdminAssistantConversation) astApply(d.getAdminAssistantConversation); }catch{}
+  astRender();
+}
+function astOpen(){
+  document.body.classList.add("ast-open"); AST.open=true;
+  if(AST.building!==S.building) astLoad(); else astRender();
+  setTimeout(()=>$("#astText").focus(),180);
+}
+function astClose(){ document.body.classList.remove("ast-open"); AST.open=false; $("#astBtn").focus(); }
+function astReset(){ try{ localStorage.removeItem(astKey(S.building)); }catch{} AST.conv=null; AST.msgs=[]; astErr(""); astRender(); $("#astText").focus(); }
+async function astSend(text){
+  const ta=$("#astText"); const m=(text??ta.value).replace(/\s+/g," ").trim();
+  if(!m||AST.sending||!S.building) return;
+  astErr(""); ta.value=""; ta.style.height="";
+  AST.sending=true; AST.msgs=[...AST.msgs,{role:"user",text:m}]; astRender(); $("#astSendBtn").disabled=true;
+  try{ const d=await gql(AQ.ask,{b:S.building,c:AST.conv,m}); astApply(d.askAdminAssistant); }
+  catch(e){ AST.msgs=AST.msgs.slice(0,-1); ta.value=m; astErr(e.message.replace(/^.*?:\s*(?=[A-ZÁÉÍÓÚ¿])/,"")||"No pude responder. Inténtalo de nuevo."); }
+  finally{ AST.sending=false; $("#astSendBtn").disabled=false; astRender(); ta.focus(); }
+}
+async function astResolve(actionId,ok){
+  if(AST.busy) return; AST.busy=actionId; astRender();
+  try{
+    const d=await gql(AQ.resolve,{b:S.building,c:AST.conv,a:actionId,ok}); astApply(d.resolveAdminAssistantAction);
+    // Refresh the page behind so the change (aviso, incidencia) shows there too.
+    if(ok && AST.msgs.find(x=>x.action?.id===actionId)?.action?.status==="CONFIRMED") render();
+  }catch(e){ astErr(e.message); }
+  finally{ AST.busy=null; astRender(); }
+}
+(function astWire(){
+  const ta=$("#astText");
+  ta.addEventListener("keydown",e=>{ if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){ e.preventDefault(); astSend(); } });
+  ta.addEventListener("input",()=>{ ta.style.height="auto"; ta.style.height=Math.min(ta.scrollHeight,140)+"px"; });
+  document.addEventListener("keydown",e=>{ if(e.key==="Escape"&&AST.open) astClose(); });
+})();
 
 // auto-login si hay token guardado
 if(S.idToken){ boot(); }
