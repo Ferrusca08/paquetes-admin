@@ -549,6 +549,7 @@ const Q = {
   listUnits: `query($b:ID!){ listUnits(buildingId:$b,limit:500){ items{ id number towerId towerName } } }`,
   listResidents: `query($b:ID!){ listResidents(buildingId:$b,limit:500){ items{ id fullName phone email towerName unitNumber towerId unitId householdNames appStatus createdAt } } }`,
   listGuards: `query($b:ID!){ listGuards(buildingId:$b){ items{ id fullName email phone status createdAt } } }`,
+  listBuildingAdmins: `query($b:ID!){ listBuildingAdmins(buildingId:$b){ userId email fullName createdAt } }`,
   searchDelivered: `query($b:ID!,$f:DeliveredPackagesFilter){ searchDeliveredPackages(buildingId:$b,filter:$f){ id residentName recipientName towerName unitNumber carrier trackingNumber packageType packageDescription createdAt receivedByName deliveredAt deliveredByName deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl signatureMissing evidenceMissing registeredOffline } }`,
   listPackages: `query($b:ID!,$s:PackageStatus!){ listPackagesByStatus(buildingId:$b,status:$s,limit:200){ items{ id residentName recipientName towerName unitNumber carrier trackingNumber pickupCode status receivedByName createdAt deliveredAt deliveredByName deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl registeredOffline noticeVia noticeAt noticeBy reminderCount returnedAt returnedByName returnReason } } }`,
   listForgotten: `query($b:ID!){ listForgottenPackages(buildingId:$b){ package{ id residentName recipientName towerName unitNumber carrier trackingNumber receivedByName createdAt } daysWaiting stage returnDate reminderCount lastReminderAt residentPhone residentHasApp } }`,
@@ -586,6 +587,8 @@ const M = {
   deleteResident: `mutation($b:ID!,$r:ID!){ deleteResident(buildingId:$b,residentId:$r) }`,
   createGuard: `mutation($i:CreateGuardInput!){ createGuard(input:$i){ id fullName } }`,
   deleteGuard: `mutation($u:String!){ deleteGuard(username:$u) }`,
+  addBuildingAdmin: `mutation($i:AddBuildingAdminInput!){ addBuildingAdmin(input:$i){ userId fullName } }`,
+  removeBuildingAdmin: `mutation($b:ID!,$u:ID!){ removeBuildingAdmin(buildingId:$b,userId:$u) }`,
   createAmenity: `mutation($i:CreateAmenityInput!){ createAmenity(input:$i){ id } }`,
   updateAmenity: `mutation($i:UpdateAmenityInput!){ updateAmenity(input:$i){ id } }`,
   setAmenityStatus: `mutation($b:ID!,$a:ID!,$s:AmenityStatus!){ setAmenityStatus(buildingId:$b,amenityId:$a,status:$s){ id status } }`,
@@ -659,13 +662,15 @@ async function loadBuildings(){
   if(!S.building && S.buildings.length) S.building = S.buildings[0].id;
 }
 async function loadBuildingData(){
-  if(!S.building){ S.towers=[];S.units=[];S.residents=[];S.guards=[]; return; }
-  const [t,u,r,g] = await Promise.all([
+  if(!S.building){ S.towers=[];S.units=[];S.residents=[];S.guards=[];S.admins=[]; return; }
+  const [t,u,r,g,a] = await Promise.all([
     gql(Q.listTowers,{b:S.building}),
     gql(Q.listUnits,{b:S.building}),
     gql(Q.listResidents,{b:S.building}),
     gql(Q.listGuards,{b:S.building}).catch(()=>({listGuards:{items:[]}})),
+    gql(Q.listBuildingAdmins,{b:S.building}).catch(()=>({listBuildingAdmins:[]})),
   ]);
+  S.admins = a.listBuildingAdmins||[];
   S.towers = t.listTowers.items||[];
   S.units = u.listUnits.items||[];
   S.residents = r.listResidents.items||[];
@@ -1602,7 +1607,47 @@ async function renderGuards(){
             </div></td>
           </tr>`).join("")}</tbody></table>` : emptyHtml("shield","Aún no hay guardias")}
       </div>
+    </div>
+    <div class="card" style="margin-top:18px">
+      <div class="card-head"><h3>Administradores del edificio</h3>
+        <button class="btn btn-sm" onclick="adminForm()">+ Nuevo administrador</button></div>
+      <div class="card-body">
+        <div class="muted" style="font-size:13px;padding:14px 22px 4px">Solo estas personas pueden administrar este edificio. No ven otros edificios.</div>
+        ${(S.admins||[]).length? `<table>
+          <thead><tr><th>Nombre</th><th>Correo</th><th>Desde</th><th></th></tr></thead>
+          <tbody>${S.admins.map(a=>`<tr>
+            <td><strong>${esc(a.fullName)}</strong></td>
+            <td>${esc(a.email)}</td>
+            <td>${esc((a.createdAt||"").slice(0,10))}</td>
+            <td><div class="row-actions">
+              <button class="btn btn-danger btn-sm" onclick="delAdmin(${esc(JSON.stringify(a.userId))},${esc(JSON.stringify(a.fullName))})">Quitar</button>
+            </div></td>
+          </tr>`).join("")}</tbody></table>` : emptyHtml("shield","Aún no hay administradores asignados")}
+      </div>
     </div>`;
+}
+function adminForm(){
+  openModal("Nuevo administrador", `
+    <div class="muted" style="margin-bottom:14px;font-size:13px">Tendrá acceso de administración solo a este edificio. Si no tiene cuenta, se le enviará una invitación por email.</div>
+    <div class="field"><label>Nombre completo</label><input id="a_name" placeholder="Laura Méndez"/></div>
+    <div class="field"><label>Email (acceso)</label><input id="a_email" type="email" placeholder="correo@ejemplo.com"/></div>
+  `, `<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button>
+      <button class="btn" id="a_save">Agregar</button>`);
+  $("#a_save").onclick=async()=>{
+    const fullName=$("#a_name").value.trim(), email=$("#a_email").value.trim();
+    if(!fullName||!email){ toast("Nombre y email son obligatorios","err"); return; }
+    $("#a_save").disabled=true;
+    try{
+      await gql(M.addBuildingAdmin,{i:{buildingId:S.building,fullName,email}});
+      closeModal(); toast("Administrador agregado");
+      await loadBuildingData(); render();
+    }catch(e){ toast(e.message,"err"); $("#a_save").disabled=false; }
+  };
+}
+async function delAdmin(userId,name){
+  if(!confirm(`¿Quitar a ${name} como administrador de este edificio?`)) return;
+  try{ await gql(M.removeBuildingAdmin,{b:S.building,u:userId}); toast("Administrador quitado"); await loadBuildingData(); render(); }
+  catch(e){ toast(e.message,"err"); }
 }
 function guardStatus(s){
   if(s==="CONFIRMED") return `<span class="badge b-entregado"><span class="dot" style="background:var(--green)"></span>Activo</span>`;
