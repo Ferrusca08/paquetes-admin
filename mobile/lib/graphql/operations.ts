@@ -766,3 +766,28 @@ export const listOfflinePasses = /* GraphQL */ `
     }
   }
 `;
+
+// ─── Asistente (Bedrock) ────────────────────────────────────────────────────
+const ASSISTANT_REPLY = `
+  conversationId
+  remainingToday
+  messages { role text createdAt action { id type summary status } }
+`;
+
+export const askAssistant = /* GraphQL */ `
+  mutation AskAssistant($conversationId: ID, $message: String!) {
+    askAssistant(conversationId: $conversationId, message: $message) { ${ASSISTANT_REPLY} }
+  }
+`;
+
+export const resolveAssistantAction = /* GraphQL */ `
+  mutation ResolveAssistantAction($conversationId: ID!, $actionId: ID!, $confirm: Boolean!) {
+    resolveAssistantAction(conversationId: $conversationId, actionId: $actionId, confirm: $confirm) { ${ASSISTANT_REPLY} }
+  }
+`;
+
+export const getAssistantConversation = /* GraphQL */ `
+  query GetAssistantConversation($conversationId: ID!) {
+    getAssistantConversation(conversationId: $conversationId) { ${ASSISTANT_REPLY} }
+  }
+`;

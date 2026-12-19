@@ -229,6 +229,36 @@ type Guard {
   createdAt: AWSDateTime
 }
 
+# ─── Resident assistant ─────────────────────────────────────
+# A proposal the assistant prepared (book, cancel, visit pass, report).
+# Nothing happens until the resident confirms it. status: PENDING, CONFIRMED,
+# CANCELLED or FAILED. type: RESERVA, CANCELAR_RESERVA, PASE_VISITA, REPORTE.
+type AssistantAction {
+  id: ID!
+  type: String!
+  summary: String!
+  status: String!
+}
+
+type AssistantMessage {
+  role: String!
+  text: String!
+  createdAt: AWSDateTime!
+  action: AssistantAction
+}
+
+type AssistantReply {
+  conversationId: ID!
+  messages: [AssistantMessage!]!
+  remainingToday: Int
+}
+
+# A question the assistant couldn't answer from the building's information.
+type AssistantGap {
+  question: String!
+  createdAt: AWSDateTime!
+}
+
 # A person who administers one building (one membership per building).
 type BuildingAdmin {
   buildingId: ID!
@@ -1313,6 +1343,10 @@ type Query {
   listGuardNames(buildingId: ID!): [String!]!
   # Admin: who administers this building.
   listBuildingAdmins(buildingId: ID!): [BuildingAdmin!]!
+  # Resident assistant
+  getAssistantConversation(conversationId: ID!): AssistantReply
+  getAssistantFaq(buildingId: ID!): String
+  listAssistantGaps(buildingId: ID!): [AssistantGap!]!
   listAssemblies(buildingId: ID!): [Assembly!]!
   getAssembly(buildingId: ID!, id: ID!): Assembly
   getAssemblyResults(buildingId: ID!, id: ID!): AssemblyResults!
@@ -1436,6 +1470,11 @@ type Mutation {
   # --- Guards (staff Cognito users) ---
   createGuard(input: CreateGuardInput!): Guard!
   deleteGuard(username: String!): ID!
+
+  # --- Resident assistant ---
+  askAssistant(conversationId: ID, message: String!): AssistantReply!
+  resolveAssistantAction(conversationId: ID!, actionId: ID!, confirm: Boolean!): AssistantReply!
+  setAssistantFaq(buildingId: ID!, faq: String!): Boolean!
 
   # --- Building administrators ---
   addBuildingAdmin(input: AddBuildingAdminInput!): BuildingAdmin!

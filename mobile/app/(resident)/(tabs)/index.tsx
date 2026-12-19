@@ -242,6 +242,25 @@ export default function ResidentHome() {
             </FadeIn>
           ) : null}
 
+          {/* Assistant */}
+          <FadeIn>
+            <PressableScale
+              style={styles.assistant}
+              onPress={() => router.push('/(resident)/assistant')}
+              accessibilityRole="button"
+              accessibilityLabel="Pregúntale al asistente"
+            >
+              <View style={styles.assistantIcon}>
+                <Feather name="message-circle" size={22} color={colors.white} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.assistantTitle}>Pregúntale al asistente</Text>
+                <Text style={styles.assistantText}>Reglamento, saldo, paquetes, reservas y pases</Text>
+              </View>
+              <Feather name="chevron-right" size={20} color={colors.accent} />
+            </PressableScale>
+          </FadeIn>
+
           {/* Quick actions */}
           <SectionHeader title="Accesos rápidos" />
           <View style={styles.actions}>
@@ -390,6 +409,19 @@ const styles = StyleSheet.create({
   codeBox: { backgroundColor: colors.ink, borderRadius: 16, paddingVertical: 10, paddingHorizontal: 14, alignItems: 'center' },
   codeLabel: { fontSize: 10, fontWeight: '800', color: colors.accent, letterSpacing: 1.5 },
   code: { fontFamily: fonts.display, fontSize: 24, color: colors.white, letterSpacing: 3, marginTop: 2 },
+
+  assistant: {
+    marginTop: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.ink,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+  },
+  assistantIcon: { width: 44, height: 44, borderRadius: 14, backgroundColor: colors.inkSoft, alignItems: 'center', justifyContent: 'center' },
+  assistantTitle: { fontFamily: fonts.displayBold, fontSize: fontSize.base, color: colors.white },
+  assistantText: { fontSize: fontSize.sm, color: 'rgba(255,255,255,0.72)', marginTop: 2 },
 
   actions: { flexDirection: 'row', gap: 10 },
   action: {

@@ -28,6 +28,7 @@
     "confirm-pickup/**/*.ts",
     "get-upload-url/**/*.ts",
     "packages-resolver/**/*.ts",
+    "assistant-resolver/**/*.ts",
     "admin-resolver/**/*.ts"
   ],
   "exclude": ["node_modules", "dist"]

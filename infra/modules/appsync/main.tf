@@ -369,6 +369,29 @@ resource "aws_appsync_resolver" "operations" {
 }
 
 # -----------------------------------------------------------------------------
+# Resolvers — Resident assistant (Amazon Nova)
+# -----------------------------------------------------------------------------
+locals {
+  assistant_resolver_fields = {
+    "Mutation-askAssistant"           = { type = "Mutation", field = "askAssistant" }
+    "Mutation-resolveAssistantAction" = { type = "Mutation", field = "resolveAssistantAction" }
+    "Mutation-setAssistantFaq"        = { type = "Mutation", field = "setAssistantFaq" }
+    "Query-getAssistantConversation"  = { type = "Query", field = "getAssistantConversation" }
+    "Query-getAssistantFaq"           = { type = "Query", field = "getAssistantFaq" }
+    "Query-listAssistantGaps"         = { type = "Query", field = "listAssistantGaps" }
+  }
+}
+
+resource "aws_appsync_resolver" "assistant" {
+  for_each = contains(keys(var.lambda_function_arns), "assistant-resolver") ? local.assistant_resolver_fields : {}
+
+  api_id      = aws_appsync_graphql_api.main.id
+  type        = each.value.type
+  field       = each.value.field
+  data_source = aws_appsync_datasource.lambda["assistant-resolver"].name
+}
+
+# -----------------------------------------------------------------------------
 # Resolvers — Subscriptions (NONE data source, local resolvers)
 # -----------------------------------------------------------------------------
 locals {

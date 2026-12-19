@@ -30,6 +30,7 @@ export default function ResidentLayout() {
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
       <Stack.Screen name="(tabs)" />
+      <Stack.Screen name="assistant" options={detail('Asistente')} />
       <Stack.Screen name="finance" options={detail('Finanzas')} />
       <Stack.Screen name="household" options={detail('Mi hogar')} />
       <Stack.Screen name="assemblies" options={detail('Asambleas')} />
