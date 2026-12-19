@@ -116,6 +116,15 @@ function More() {
         </Card>
 
         <ListItem
+          icon="message-circle"
+          iconColor={colors.primary}
+          iconBg={colors.primaryLight}
+          title="Asistente"
+          subtitle="Pregunta por cobranza, incidencias y reglamento; redacta avisos"
+          onPress={() => router.push('/(admin)/assistant')}
+        />
+
+        <ListItem
           icon="shield"
           iconColor={colors.ink}
           iconBg={colors.gray100}
