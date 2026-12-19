@@ -562,6 +562,8 @@ const Q = {
   listAnnouncements: `query($b:ID!){ listAnnouncements(buildingId:$b){ items{ id title body createdAt } } }`,
   listReports: `query($b:ID!){ listReports(buildingId:$b){ items{ id residentName towerName unitNumber category description status createdAt resolvedAt photoUrls } } }`,
   listDocuments: `query($b:ID!){ listDocuments(buildingId:$b){ items{ id title createdAt } } }`,
+  getAssistantFaq: `query($b:ID!){ getAssistantFaq(buildingId:$b) }`,
+  listAssistantGaps: `query($b:ID!){ listAssistantGaps(buildingId:$b){ question createdAt } }`,
   getDocumentUrl: `query($b:ID!,$d:ID!){ getDocumentUrl(buildingId:$b,documentId:$d) }`,
   listServiceSchedules: `query($b:ID!){ listServiceSchedules(buildingId:$b){ items{ id title category days startTime endTime notes visibleToResidents } } }`,
   listShifts: `query($b:ID!){ listShifts(buildingId:$b){ items{ id personName role phone guardId days startTime endTime notes visibleToResidents } } }`,
@@ -600,6 +602,7 @@ const M = {
   setReportStatus: `mutation($b:ID!,$r:ID!,$s:ReportStatus!){ setReportStatus(buildingId:$b,reportId:$r,status:$s){ id status } }`,
   createDocument: `mutation($i:CreateDocumentInput!){ createDocument(input:$i){ document{ id } uploadUrl } }`,
   deleteDocument: `mutation($b:ID!,$d:ID!){ deleteDocument(buildingId:$b,documentId:$d) }`,
+  setAssistantFaq: `mutation($b:ID!,$f:String!){ setAssistantFaq(buildingId:$b,faq:$f) }`,
   saveServiceSchedule: `mutation($i:SaveServiceScheduleInput!){ saveServiceSchedule(input:$i){ id } }`,
   deleteServiceSchedule: `mutation($b:ID!,$i:ID!){ deleteServiceSchedule(buildingId:$b,scheduleId:$i) }`,
   saveShift: `mutation($i:SaveShiftInput!){ saveShift(input:$i){ id } }`,
@@ -2345,12 +2348,19 @@ async function toggleReport(id,status){ try{ await gql(M.setReportStatus,{b:S.bu
 async function renderDocuments(){
   if(!S.building){ return emptyState("upload","Selecciona un edificio"); }
   setLoading();
-  let items=[];
-  try{ const d=await gql(Q.listDocuments,{b:S.building}); items=d.listDocuments.items||[]; }
+  let items=[], faq="", gaps=[];
+  try{
+    const [d,f,g]=await Promise.all([
+      gql(Q.listDocuments,{b:S.building}),
+      gql(Q.getAssistantFaq,{b:S.building}).catch(()=>({getAssistantFaq:""})),
+      gql(Q.listAssistantGaps,{b:S.building}).catch(()=>({listAssistantGaps:[]})),
+    ]);
+    items=d.listDocuments.items||[]; faq=f.getAssistantFaq||""; gaps=g.listAssistantGaps||[];
+  }
   catch(e){ $("#content").innerHTML=`<div class="empty">Error: ${esc(e.message)}</div>`; return; }
   $("#content").innerHTML = `
     <div class="page-title">Documentos</div>
-    <div class="page-sub">${items.length} documento(s) · reglamento y archivos del condominio</div>
+    <div class="page-sub">${items.length} documento(s) · reglamento y archivos del condominio. El asistente de la app responde con los PDF de esta lista y las preguntas frecuentes.</div>
     <div class="card"><div class="card-head"><h3>Archivos</h3>
       <button class="btn btn-sm" onclick="documentForm()">+ Subir documento</button></div>
       <div class="card-body">${items.length? `<table>
@@ -2361,7 +2371,39 @@ async function renderDocuments(){
           <td class="row-actions">
             <button class="btn btn-ghost btn-sm" onclick="openDocument('${d.id}')">Ver</button>
             <button class="btn btn-danger btn-sm" onclick="delDocument('${d.id}',${esc(JSON.stringify(d.title))})">Eliminar</button>
-          </td></tr>`).join("")}</tbody></table>` : emptyHtml("upload","Sin documentos")}</div></div>`;
+          </td></tr>`).join("")}</tbody></table>` : emptyHtml("upload","Sin documentos")}</div></div>
+
+    <div class="card"><div class="card-head"><h3>Preguntas frecuentes del asistente</h3>
+      <button class="btn btn-sm" id="faq_save">Guardar</button></div>
+      <div class="card-body">
+        <p class="muted" style="font-size:13px;margin:0;padding:14px 22px 10px">Escribe aquí lo que no está en el reglamento: wifi, teléfonos de proveedores, horarios de la oficina, datos para pagar. Una pregunta y su respuesta por párrafo.</p>
+        <div class="field" style="margin:0;padding:0 22px"><textarea id="faq_text" rows="12" maxlength="30000" aria-label="Preguntas frecuentes" placeholder="¿Cuál es el wifi del salón? Red CondoSalon, contraseña ...&#10;&#10;¿Teléfono del plomero? ...">${esc(faq)}</textarea></div>
+        <div class="muted" id="faq_count" style="font-size:12px;padding:6px 22px 14px;text-align:right">${faq.length.toLocaleString("es-MX")} / 30,000</div>
+      </div></div>
+
+    <div class="card"><div class="card-head"><h3>Preguntas sin respuesta</h3></div>
+      <div class="card-body">${gaps.length? `
+        <p class="muted" style="font-size:13px;margin:0;padding:14px 22px 4px">Residentes preguntaron esto y el asistente no encontró la respuesta. Agrégala a las preguntas frecuentes o a un documento. Se borran solas a los 90 días.</p>
+        <table><thead><tr><th>Pregunta</th><th>Fecha</th><th></th></tr></thead>
+        <tbody>${gaps.map(g=>`<tr>
+          <td>${esc(g.question)}</td>
+          <td class="muted">${fmtDate(g.createdAt)}</td>
+          <td class="row-actions"><button class="btn btn-ghost btn-sm" onclick="faqAdd(${esc(JSON.stringify(g.question))})">Responder</button></td>
+        </tr>`).join("")}</tbody></table>` : emptyHtml("check","Por ahora el asistente ha podido responder todo")}</div></div>`;
+  const ta=$("#faq_text");
+  ta.oninput=()=>{ $("#faq_count").textContent=`${ta.value.length.toLocaleString("es-MX")} / 30,000`; };
+  $("#faq_save").onclick=async()=>{
+    const btn=$("#faq_save"); btn.disabled=true;
+    try{ await gql(M.setAssistantFaq,{b:S.building,f:ta.value}); toast("Preguntas frecuentes guardadas"); }
+    catch(e){ toast(e.message,"err"); }
+    finally{ btn.disabled=false; }
+  };
+}
+function faqAdd(q){
+  const ta=$("#faq_text"); if(!ta) return;
+  ta.value=(ta.value.trim()? ta.value.trimEnd()+"\n\n" : "")+q+" ";
+  ta.oninput(); ta.focus(); ta.setSelectionRange(ta.value.length,ta.value.length);
+  ta.scrollIntoView({behavior:"smooth",block:"center"});
 }
 function documentForm(){
   openModal("Subir documento",
