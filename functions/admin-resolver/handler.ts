@@ -26,9 +26,23 @@ import {
   ListUsersInGroupCommand,
   AdminDeleteUserCommand,
   AdminGetUserCommand,
+  AdminListGroupsForUserCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { requireStaff, listBuildingResidents, activeAccountKeys, isActiveIn } from "../shared/accounts.js";
+import {
+  authorize,
+  caller,
+  adminBuildingIds,
+  requireAdminOf,
+  requireResidentCaller,
+  clearMembershipCache,
+  ADMIN_SK,
+  ADMIN_SK_PREFIX,
+  ADMIN_GSI1PK,
+  GROUP,
+  type Policy,
+} from "../shared/authz.js";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { SNSClient, PublishCommand } from "@aws-sdk/client-sns";
 import { docClient } from "../shared/dynamo-client.js";
@@ -63,49 +77,60 @@ const GROUP_RESIDENTS = "residentes";
 const GROUP_GUARDS = "guardias";
 const cognito = new CognitoIdentityProviderClient({ region: REGION });
 
-// Fields that mutate/manage data and must only be callable by admins.
-// Read queries used by the mobile app (searchResidents, listBuildings, etc.)
-// and registerPushToken (called by residents) are intentionally excluded.
-const ADMIN_ONLY = new Set([
-  "createBuilding",
-  "updateBuilding",
-  "deleteBuilding",
-  "createTower",
-  "deleteTower",
-  "createUnit",
-  "deleteUnit",
-  "createResident",
-  "updateResident",
-  "deleteResident",
-  "resendInvitation",
-  "createGuard",
-  "listGuards",
-  "deleteGuard",
-  "createAnnouncement",
-  "deleteAnnouncement",
-  "listReports",
-  "setReportStatus",
-  "createDocument",
-  "deleteDocument",
-]);
+// Who may call each field (deny by default — see shared/authz.ts).
+export const POLICY: Policy = {
+  // Own data, resolved from the token inside the handler.
+  getMyProfile: "authenticated",
+  listBuildings: "authenticated", // filtered to the caller's buildings
+  listMyHousehold: "resident",
+  addHouseholdMember: "resident",
+  removeHouseholdMember: "resident",
+  deleteMyAccount: "resident",
+  registerPushToken: "resident",
+  createReport: "resident",
+  getReportUploadUrl: "resident",
+  listMyReports: "resident",
 
-function callerGroups(event: AppSyncResolverEvent): string[] {
-  const id = (event.identity || {}) as {
-    groups?: string[];
-    claims?: Record<string, unknown>;
-  };
-  if (Array.isArray(id.groups)) return id.groups;
-  const c = id.claims?.["cognito:groups"];
-  if (Array.isArray(c)) return c as string[];
-  if (typeof c === "string") return c.split(",");
-  return [];
-}
+  // Readable by anyone who belongs to the building.
+  getBuilding: { rule: "member", building: (a) => a?.id },
+  listTowers: "member",
+  listUnits: "member",
+  listAnnouncements: "member",
+  listDocuments: "member",
+  getDocumentUrl: "member",
 
-function requireAdmin(event: AppSyncResolverEvent): void {
-  if (!callerGroups(event).includes("admins")) {
-    throw new Error("Unauthorized: this operation requires the 'admins' group");
-  }
-}
+  // Guard booth + administration.
+  listResidents: "staff",
+  searchResidents: "staff",
+  listGuardNames: "staff",
+
+  // Administration of the building.
+  updateBuilding: { rule: "admin", building: (a) => a?.input?.id },
+  createTower: "admin",
+  deleteTower: "admin",
+  createUnit: "admin",
+  deleteUnit: "admin",
+  createResident: "admin",
+  updateResident: "admin",
+  deleteResident: "admin",
+  resendInvitation: "admin",
+  createGuard: "admin",
+  listGuards: "admin",
+  deleteGuard: "authenticated", // handler: admin of the guard's building
+  createAnnouncement: "admin",
+  deleteAnnouncement: "admin",
+  listReports: "admin",
+  setReportStatus: "admin",
+  createDocument: "admin",
+  deleteDocument: "admin",
+  listBuildingAdmins: "admin",
+  addBuildingAdmin: "admin",
+  removeBuildingAdmin: "admin",
+
+  // Onboarding a new client: UrbantIA only.
+  createBuilding: "superadmin",
+  deleteBuilding: "superadmin",
+};
 
 /**
  * Creates a Cognito login and assigns it to a group. Returns the user's sub.
@@ -155,7 +180,7 @@ async function provisionUser(opts: {
 export const handler = async (event: AppSyncResolverEvent<any>) => {
   const field = event.info.fieldName;
 
-  if (ADMIN_ONLY.has(field)) requireAdmin(event);
+  await authorize(event, POLICY);
 
   switch (field) {
     // ─── Queries ──────────────────────────────────────────────────────
@@ -172,10 +197,10 @@ export const handler = async (event: AppSyncResolverEvent<any>) => {
     // Resident directory (names, contact, household): guards and admins only;
     // a guard only for their own building.
     case "listResidents":
-      requireStaff(event, (event.arguments as { buildingId: string }).buildingId);
+      await requireStaff(event, (event.arguments as { buildingId: string }).buildingId);
       return listResidents(event);
     case "searchResidents":
-      requireStaff(event, (event.arguments as { buildingId: string }).buildingId);
+      await requireStaff(event, (event.arguments as { buildingId: string }).buildingId);
       return searchResidents(event);
     case "listMyHousehold":
       return listMyHousehold(event);
@@ -232,7 +257,7 @@ export const handler = async (event: AppSyncResolverEvent<any>) => {
     case "listGuardNames": {
       // Guards of the building may read just the names (autocomplete).
       const b = (event.arguments as { buildingId: string }).buildingId;
-      requireStaff(event, b);
+      await requireStaff(event, b);
       // Roster = guard shifts (real people; several may share one phone/account)
       // + Cognito guard accounts. Shift names come first: they are the people.
       const [{ items }, shifts] = await Promise.all([
@@ -250,6 +275,16 @@ export const handler = async (event: AppSyncResolverEvent<any>) => {
     }
     case "deleteGuard":
       return deleteGuard(event as AppSyncResolverEvent<{ username: string }>);
+
+    // ─── Building administrators (memberships) ───────────────────────
+    case "listBuildingAdmins":
+      return listBuildingAdmins(event as AppSyncResolverEvent<{ buildingId: string }>);
+    case "addBuildingAdmin":
+      return addBuildingAdmin(
+        event as AppSyncResolverEvent<{ input: { buildingId: string; email: string; fullName: string } }>,
+      );
+    case "removeBuildingAdmin":
+      return removeBuildingAdmin(event as AppSyncResolverEvent<{ buildingId: string; userId: string }>);
 
     // ─── Community: announcements ────────────────────────────────────
     case "listAnnouncements":
@@ -354,6 +389,33 @@ async function listBuildings(
   event: AppSyncResolverEvent<{ limit?: number; nextToken?: string }>,
 ) {
   const { limit = 50 } = event.arguments;
+  const c = caller(event);
+  const out = (b: BuildingItem) => ({
+    id: b.id,
+    name: b.name,
+    address: b.address,
+    createdAt: b.createdAt,
+    updatedAt: b.updatedAt,
+  });
+
+  // Everyone except UrbantIA staff sees only their own buildings.
+  if (!c.isSuperAdmin) {
+    const ids = new Set<string>();
+    if (c.isAdmin) for (const id of await adminBuildingIds(c.sub)) ids.add(id);
+    if ((c.isGuard || c.isResident) && c.buildingId) ids.add(c.buildingId);
+    const got = await Promise.all(
+      [...ids].map((id) =>
+        docClient.send(new GetCommand({ TableName: TABLE_NAME, Key: { PK: PK.building(id), SK: SK.meta } })),
+      ),
+    );
+    const items = got
+      .map((g) => g.Item as BuildingItem | undefined)
+      .filter((b): b is BuildingItem => !!b)
+      .sort((a, b) => (a.name || "").localeCompare(b.name || "", "es"))
+      .map(out);
+    return { items, nextToken: null };
+  }
+
   // Scan the whole table for building META records. DynamoDB applies `Limit`
   // BEFORE the filter, so a limited scan silently drops buildings once the
   // table grows — always page through to the end. OK for MVP (<100 buildings);
@@ -378,13 +440,7 @@ async function listBuildings(
     items: found
       .sort((a, b) => (a.name || "").localeCompare(b.name || "", "es"))
       .slice(0, Math.max(limit, 1000))
-      .map((b) => ({
-        id: b.id,
-        name: b.name,
-        address: b.address,
-        createdAt: b.createdAt,
-        updatedAt: b.updatedAt,
-      })),
+      .map(out),
     nextToken: null,
   };
 }
@@ -1024,6 +1080,23 @@ async function deleteGuard(
   event: AppSyncResolverEvent<{ username: string }>,
 ) {
   const { username } = event.arguments;
+  // Only an admin of the guard's own building may remove the account, and only
+  // guard accounts (never a resident or another admin).
+  let u;
+  try {
+    u = await cognito.send(new AdminGetUserCommand({ UserPoolId: USER_POOL_ID, Username: username }));
+  } catch (e: any) {
+    if (e?.name === "UserNotFoundException") throw new NotFoundError("Guard", username);
+    throw e;
+  }
+  const guardBuilding = u.UserAttributes?.find((a) => a.Name === "custom:buildingId")?.Value || "";
+  const groups = await cognito.send(
+    new AdminListGroupsForUserCommand({ UserPoolId: USER_POOL_ID, Username: username }),
+  );
+  if (!(groups.Groups || []).some((g) => g.GroupName === GROUP_GUARDS)) {
+    throw new NotFoundError("Guard", username);
+  }
+  await requireAdminOf(event, guardBuilding);
   await cognito.send(
     new AdminDeleteUserCommand({
       UserPoolId: USER_POOL_ID,
@@ -1031,6 +1104,137 @@ async function deleteGuard(
     }),
   );
   return username;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// BUILDING ADMINISTRATORS — membership items PK BLDG#<b> / SK ADMIN#<sub>
+// ═══════════════════════════════════════════════════════════════════════════
+
+interface AdminMemberItem {
+  PK: string;
+  SK: string;
+  entityType: "BUILDING_ADMIN";
+  buildingId: string;
+  userId: string;
+  email: string;
+  fullName: string;
+  createdAt: string;
+  createdBy: string;
+  gsi1pk: string;
+  gsi1sk: string;
+}
+
+function adminMemberOut(m: AdminMemberItem) {
+  return {
+    buildingId: m.buildingId,
+    userId: m.userId,
+    email: m.email,
+    fullName: m.fullName,
+    createdAt: m.createdAt,
+  };
+}
+
+async function listBuildingAdmins(event: AppSyncResolverEvent<{ buildingId: string }>) {
+  const { buildingId } = event.arguments;
+  const items: AdminMemberItem[] = [];
+  let start: Record<string, unknown> | undefined;
+  do {
+    const r = await docClient.send(
+      new QueryCommand({
+        TableName: TABLE_NAME,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
+        ExpressionAttributeValues: { ":pk": PK.building(buildingId), ":sk": ADMIN_SK_PREFIX },
+        ExclusiveStartKey: start,
+      }),
+    );
+    items.push(...((r.Items as AdminMemberItem[]) || []));
+    start = r.LastEvaluatedKey;
+  } while (start);
+  return items.sort((a, b) => a.fullName.localeCompare(b.fullName, "es")).map(adminMemberOut);
+}
+
+/**
+ * Gives a person admin access to one building. Creates their login (admins
+ * group, no building attribute) if they don't have one; an existing admin who
+ * already manages another building just gains this one. Resident and guard
+ * logins can't be promoted: roles stay separate.
+ */
+async function addBuildingAdmin(
+  event: AppSyncResolverEvent<{ input: { buildingId: string; email: string; fullName: string } }>,
+) {
+  const { buildingId } = event.arguments.input;
+  const email = (event.arguments.input.email || "").trim().toLowerCase();
+  const fullName = (event.arguments.input.fullName || "").replace(/\s+/g, " ").trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ValidationError("Escribe un correo válido.");
+  if (fullName.length < 3) throw new ValidationError("Escribe el nombre completo.");
+
+  const b = await docClient.send(
+    new GetCommand({ TableName: TABLE_NAME, Key: { PK: PK.building(buildingId), SK: SK.meta } }),
+  );
+  if (!b.Item) throw new NotFoundError("Building", buildingId);
+
+  let sub: string | undefined;
+  try {
+    const u = await cognito.send(new AdminGetUserCommand({ UserPoolId: USER_POOL_ID, Username: email }));
+    const groups = await cognito.send(
+      new AdminListGroupsForUserCommand({ UserPoolId: USER_POOL_ID, Username: email }),
+    );
+    const names = (groups.Groups || []).map((g) => g.GroupName);
+    if (names.includes(GROUP_RESIDENTS) || names.includes(GROUP_GUARDS)) {
+      throw new ValidationError("Ese correo ya es de un residente o de caseta. Usa otro correo para administración.");
+    }
+    if (!names.includes(GROUP.admin)) {
+      await cognito.send(
+        new AdminAddUserToGroupCommand({ UserPoolId: USER_POOL_ID, Username: email, GroupName: GROUP.admin }),
+      );
+    }
+    sub = u.UserAttributes?.find((a) => a.Name === "sub")?.Value;
+  } catch (e: any) {
+    if (e?.name !== "UserNotFoundException") throw e;
+    sub = await provisionUser({ email, fullName, group: GROUP.admin });
+  }
+  if (!sub) throw new Error("No se pudo obtener el usuario.");
+
+  const item: AdminMemberItem = {
+    PK: PK.building(buildingId),
+    SK: ADMIN_SK(sub),
+    entityType: "BUILDING_ADMIN",
+    buildingId,
+    userId: sub,
+    email,
+    fullName,
+    createdAt: now(),
+    createdBy: caller(event).sub,
+    gsi1pk: ADMIN_GSI1PK(sub),
+    gsi1sk: PK.building(buildingId),
+  };
+  await docClient.send(new PutCommand({ TableName: TABLE_NAME, Item: item }));
+  clearMembershipCache();
+  return adminMemberOut(item);
+}
+
+async function removeBuildingAdmin(event: AppSyncResolverEvent<{ buildingId: string; userId: string }>) {
+  const { buildingId, userId } = event.arguments;
+  const c = caller(event);
+  if (userId === c.sub && !c.isSuperAdmin) {
+    throw new ValidationError("No puedes quitarte a ti mismo. Pide a otro administrador que lo haga.");
+  }
+  try {
+    await docClient.send(
+      new DeleteCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: PK.building(buildingId), SK: ADMIN_SK(userId) },
+        ConditionExpression: "attribute_exists(PK)",
+      }),
+    );
+  } catch (e: any) {
+    if (e?.name === "ConditionalCheckFailedException") throw new NotFoundError("BuildingAdmin", userId);
+    throw e;
+  }
+  clearMembershipCache();
+  // The login stays: they may manage other buildings. With no memberships left
+  // they simply see no building.
+  return userId;
 }
 
 async function updateResident(
@@ -1142,7 +1346,9 @@ async function deleteResident(
 async function registerPushToken(
   event: AppSyncResolverEvent<{ residentId: string; buildingId: string; pushToken: string }>,
 ) {
-  const { residentId, buildingId, pushToken } = event.arguments;
+  // The token says who is registering; client-sent ids are ignored.
+  const { residentId, buildingId } = requireResidentCaller(event);
+  const { pushToken } = event.arguments;
   await docClient.send(
     new UpdateCommand({
       TableName: TABLE_NAME,
@@ -1268,10 +1474,6 @@ const REPORT_IMG: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpe
 const MAX_REPORT_PHOTOS = 3;
 const MAX_REPORT_PHOTO_BYTES = 10 * 1024 * 1024;
 
-function tokenClaim(event: AppSyncResolverEvent, name: string): string | undefined {
-  const v = ((event.identity || {}) as { claims?: Record<string, unknown> }).claims?.[name];
-  return typeof v === "string" && v ? v : undefined;
-}
 
 const reportPhotoPrefix = (buildingId: string, residentId: string) => `report/${buildingId}/${residentId}/`;
 
@@ -1307,11 +1509,7 @@ async function reportOut(r: ReportItem) {
 
 /** Presigned PUT for one incident photo. Residents only; the key is tied to their token. */
 async function getReportUploadUrl(event: AppSyncResolverEvent<{ fileExtension: string }>) {
-  const buildingId = tokenClaim(event, "custom:buildingId");
-  const residentId = tokenClaim(event, "custom:residentId");
-  if (!callerGroups(event).includes(GROUP_RESIDENTS) || !buildingId || !residentId) {
-    throw new Error("Unauthorized: requires resident account linked to a unit");
-  }
+  const { buildingId, residentId } = requireResidentCaller(event);
   const ext = (event.arguments.fileExtension || "").toLowerCase().replace(".", "");
   if (!REPORT_IMG[ext]) throw new ValidationError("Formato no permitido. Usa JPG, PNG o WEBP.");
   const uploadKey = `${reportPhotoPrefix(buildingId, residentId)}${generateId()}.${ext}`;
@@ -1331,9 +1529,7 @@ async function createReport(
   if (input.description.trim().length > 2000) throw new ValidationError("La descripción es demasiado larga.");
 
   // A resident can only report as themselves: take the ids from the token, not the client.
-  const isResident = callerGroups(event).includes(GROUP_RESIDENTS);
-  const buildingId = (isResident && tokenClaim(event, "custom:buildingId")) || input.buildingId;
-  const residentId = (isResident && tokenClaim(event, "custom:residentId")) || input.residentId;
+  const { buildingId, residentId } = requireResidentCaller(event);
 
   const photoKeys = [...new Set((input.photoKeys || []).filter(Boolean))];
   if (photoKeys.length > MAX_REPORT_PHOTOS) {
@@ -1411,7 +1607,7 @@ async function listReports(event: AppSyncResolverEvent<{ buildingId: string }>) 
 }
 
 async function listMyReports(event: AppSyncResolverEvent<{ residentId: string }>) {
-  const { residentId } = event.arguments;
+  const { residentId } = requireResidentCaller(event);
   const r = await docClient.send(
     new QueryCommand({
       TableName: TABLE_NAME,

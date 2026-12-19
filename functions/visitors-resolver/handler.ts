@@ -43,6 +43,7 @@ import type {
 import { VisitStatus, VisitPassStatus } from "../shared/types.js";
 import { NotFoundError, ValidationError } from "../shared/errors.js";
 import { actorName, generateId, now } from "../shared/utils.js";
+import { authorize, requireStaffOf, type Policy } from "../shared/authz.js";
 
 const TZ = "America/Mexico_City";
 /** Longest window a resident may open a pass for. */
@@ -76,11 +77,6 @@ function isStaff(event: AppSyncResolverEvent): boolean {
   const groups = callerGroups(event);
   return groups.includes("guardias") || groups.includes("admins");
 }
-function requireStaff(event: AppSyncResolverEvent): void {
-  if (!isStaff(event)) {
-    throw new Error("Unauthorized: this operation requires the 'guardias' or 'admins' group");
-  }
-}
 function claim(event: AppSyncResolverEvent, name: string): string | undefined {
   const v = (event.identity?.claims || {})[name];
   return typeof v === "string" && v ? v : undefined;
@@ -94,14 +90,29 @@ function requireResident(event: AppSyncResolverEvent): { buildingId: string; res
   }
   return { buildingId, residentId };
 }
-/** Guards are pinned to their building; admins are not. */
-function requireSameBuilding(event: AppSyncResolverEvent, buildingId: string): void {
-  if (callerGroups(event).includes("admins")) return;
-  const own = claim(event, "custom:buildingId");
-  if (own && own !== buildingId) {
-    throw new Error("Unauthorized: this pass belongs to another building");
-  }
+/** Guard of that building or one of its admins (membership). */
+async function requireSameBuilding(event: AppSyncResolverEvent, buildingId: string): Promise<void> {
+  await requireStaffOf(event, buildingId);
 }
+
+// Who may call each field (deny by default — see shared/authz.ts).
+const POLICY: Policy = {
+  getVisitPass: "public", // visitor's pass page, random token
+  getVisitBadge: "public", // visitor's badge page, random token
+  createVisitPass: "authenticated", // residents: own; staff: for a resident of their building
+  listMyVisitPasses: "resident",
+  cancelVisitPass: "resident",
+  // Looked up by token: the handler checks the pass/visit's building.
+  verifyVisitPass: "authenticated",
+  redeemVisitPass: "authenticated",
+  admitGroupPass: "authenticated",
+  checkOutVisit: "authenticated",
+  checkInVisit: "staff",
+  listExpectedVisits: "staff",
+  listOfflinePasses: "staff",
+  listActiveVisits: "staff",
+  listGroupPasses: "staff",
+};
 
 // ─── dates (building timezone) ───────────────────────────────────────────
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
@@ -251,16 +262,7 @@ function badgeOut(v: VisitItem) {
 export const handler = async (event: AppSyncResolverEvent) => {
   const field = event.info.fieldName;
 
-  // Public (API key) and resident fields authorize inside their handlers;
-  // everything else requires staff.
-  const selfAuthorized = new Set([
-    "getVisitBadge",
-    "getVisitPass",
-    "createVisitPass",
-    "listMyVisitPasses",
-    "cancelVisitPass",
-  ]);
-  if (!selfAuthorized.has(field)) requireStaff(event);
+  await authorize(event, POLICY);
 
   switch (field) {
     case "createVisitPass":
@@ -472,6 +474,7 @@ async function checkOutVisit(event: AppSyncResolverEvent<{ token: string; at?: s
 
   const visit = await findByToken(token);
   if (!visit) throw new NotFoundError("Visit", token);
+  await requireSameBuilding(event, visit.buildingId);
   if (visit.status === VisitStatus.ENDED) return visitOut(visit); // idempotent
 
   // Offline replay: the real exit time (never before the check-in).
@@ -559,7 +562,7 @@ async function createVisitPass(event: AppSyncResolverEvent<{ input: CreateVisitP
   const byStaff = isStaff(event);
   if (byStaff) {
     if (!input.buildingId || !input.residentId) throw new ValidationError("buildingId and residentId are required");
-    requireSameBuilding(event, input.buildingId);
+    await requireSameBuilding(event, input.buildingId);
     buildingId = input.buildingId;
     residentId = input.residentId;
   } else {
@@ -681,7 +684,7 @@ async function buildingPasses(buildingId: string): Promise<VisitPassItem[]> {
 
 async function listExpectedVisits(event: AppSyncResolverEvent<{ buildingId: string }>) {
   const { buildingId } = event.arguments;
-  requireSameBuilding(event, buildingId);
+  await requireSameBuilding(event, buildingId);
   const when = new Date();
   return (await buildingPasses(buildingId))
     .filter((p) => {
@@ -699,7 +702,7 @@ async function listExpectedVisits(event: AppSyncResolverEvent<{ buildingId: stri
  */
 async function listOfflinePasses(event: AppSyncResolverEvent<{ buildingId: string }>) {
   const { buildingId } = event.arguments;
-  requireSameBuilding(event, buildingId);
+  await requireSameBuilding(event, buildingId);
   const today = todayLocal();
   const tomorrow = todayLocal(new Date(Date.now() + 86400_000));
   return (await buildingPasses(buildingId))
@@ -761,7 +764,7 @@ async function verifyVisitPass(event: AppSyncResolverEvent<{ token: string }>) {
   if (!token) throw new ValidationError("token is required");
   const pass = await findPassByToken(token);
   if (!pass) throw new NotFoundError("VisitPass", token);
-  requireSameBuilding(event, pass.buildingId);
+  await requireSameBuilding(event, pass.buildingId);
   return passOut(pass);
 }
 
@@ -773,7 +776,7 @@ async function redeemVisitPass(event: AppSyncResolverEvent<RedeemArgs>) {
   if (!token) throw new ValidationError("token is required");
   const pass = await findPassByToken(token);
   if (!pass) throw new NotFoundError("VisitPass", token);
-  requireSameBuilding(event, pass.buildingId);
+  await requireSameBuilding(event, pass.buildingId);
   // Offline replay: validated at the moment it happened, applied once.
   const offline = offlineIds(event.arguments);
   const when = offline ? new Date(offline.at) : new Date();
@@ -874,7 +877,7 @@ async function admitGroupPass(event: AppSyncResolverEvent<GroupArgs>) {
   const guestName = event.arguments.guestName?.trim().slice(0, 80) || undefined;
   const pass = await findPassByToken(token);
   if (!pass) throw new NotFoundError("VisitPass", token);
-  requireSameBuilding(event, pass.buildingId);
+  await requireSameBuilding(event, pass.buildingId);
   if (pass.kind !== "GROUP") throw new ValidationError("Este pase no es grupal");
   const offline = offlineIds(event.arguments);
   if (offline) {
@@ -969,7 +972,7 @@ async function admitGuests(
 /** Group passes of the building (not yet purged), newest event first. */
 async function listGroupPasses(event: AppSyncResolverEvent<{ buildingId: string }>) {
   const { buildingId } = event.arguments;
-  requireSameBuilding(event, buildingId);
+  await requireSameBuilding(event, buildingId);
   const out: VisitPassItem[] = [];
   let lastKey: Record<string, unknown> | undefined;
   do {

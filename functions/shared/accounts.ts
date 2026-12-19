@@ -16,7 +16,7 @@ import {
 import { docClient } from "./dynamo-client.js";
 import { TABLE_NAME, PK } from "./constants.js";
 import type { AppSyncResolverEvent, ResidentItem } from "./types.js";
-import { UnauthorizedError } from "./errors.js";
+import { requireStaffOf } from "./authz.js";
 
 const cognito = new CognitoIdentityProviderClient({});
 const USER_POOL_ID = process.env.USER_POOL_ID || "";
@@ -30,16 +30,12 @@ export function callerGroups(event: AppSyncResolverEvent<any>): string[] {
   return [];
 }
 
-/** Guards and admins only; a guard may only act on their own building. */
-export function requireStaff(event: AppSyncResolverEvent<any>, buildingId: string) {
-  const groups = callerGroups(event);
-  if (!groups.includes("guardias") && !groups.includes("admins")) {
-    throw new UnauthorizedError("requires a guard or admin account");
-  }
-  const own = ((event.identity as any)?.claims || {})["custom:buildingId"];
-  if (!groups.includes("admins") && typeof own === "string" && own && own !== buildingId) {
-    throw new UnauthorizedError("not your building");
-  }
+/**
+ * Guard of that building or an admin of it (membership). A guard without a
+ * building is rejected. Kept for existing call sites; see shared/authz.ts.
+ */
+export async function requireStaff(event: AppSyncResolverEvent<any>, buildingId: string): Promise<void> {
+  await requireStaffOf(event, buildingId);
 }
 
 /** Every resident of the building (paginated). */

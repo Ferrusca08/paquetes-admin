@@ -33,15 +33,23 @@ import type {
 import { AmenityStatus } from "../shared/types.js";
 import { NotFoundError, ValidationError, ConflictError } from "../shared/errors.js";
 import { generateId, now } from "../shared/utils.js";
+import { authorize, caller, canStaff, requireStaffOf, type Policy } from "../shared/authz.js";
 
 const TZ = "America/Mexico_City";
 
-const ADMIN_ONLY = new Set([
-  "createAmenity",
-  "updateAmenity",
-  "setAmenityStatus",
-  "deleteAmenity",
-]);
+// Who may call each field (deny by default — see shared/authz.ts).
+const POLICY: Policy = {
+  listAmenities: "member",
+  getAmenityAvailability: "member",
+  createReservation: "member", // residents: themselves; staff: for a resident
+  cancelReservation: "member", // residents: only their own (checked below)
+  listMyReservations: "authenticated", // residents: own; staff: filtered to their buildings
+  listReservations: "staff",
+  createAmenity: "admin",
+  updateAmenity: "admin",
+  setAmenityStatus: "admin",
+  deleteAmenity: "admin",
+};
 
 function callerGroups(event: AppSyncResolverEvent): string[] {
   const id = (event.identity || {}) as { groups?: string[]; claims?: Record<string, unknown> };
@@ -51,11 +59,6 @@ function callerGroups(event: AppSyncResolverEvent): string[] {
   if (typeof c === "string") return c.split(",");
   return [];
 }
-function requireAdmin(event: AppSyncResolverEvent): void {
-  if (!callerGroups(event).includes("admins")) {
-    throw new Error("Unauthorized: this operation requires the 'admins' group");
-  }
-}
 function claim(event: AppSyncResolverEvent, key: string): string | undefined {
   return (event.identity?.claims || {})[key];
 }
@@ -63,23 +66,19 @@ function isStaff(event: AppSyncResolverEvent): boolean {
   const g = callerGroups(event);
   return g.includes("admins") || g.includes("guardias");
 }
-/** Guards are pinned to their building; admins are not. */
-function requireStaffFor(event: AppSyncResolverEvent, buildingId: string): void {
-  const g = callerGroups(event);
-  if (g.includes("admins")) return;
-  if (!g.includes("guardias")) throw new Error("Unauthorized: requires a guard or admin account");
-  const own = claim(event, "custom:buildingId");
-  if (own && own !== buildingId) throw new Error("Unauthorized: not your building");
+/** Guard of that building or one of its admins (membership). */
+async function requireStaffFor(event: AppSyncResolverEvent, buildingId: string): Promise<void> {
+  await requireStaffOf(event, buildingId);
 }
 /**
  * Who the reservation is for. Residents: always themselves (from the ID token,
  * never a client-sent id). Staff: the resident they book for — e.g. a resident
  * without the app who called the office.
  */
-function reservationOwner(event: AppSyncResolverEvent, input: { buildingId: string; residentId?: string }) {
+async function reservationOwner(event: AppSyncResolverEvent, input: { buildingId: string; residentId?: string }) {
   if (isStaff(event)) {
     if (!input.buildingId || !input.residentId) throw new ValidationError("buildingId and residentId are required");
-    requireStaffFor(event, input.buildingId);
+    await requireStaffFor(event, input.buildingId);
     return { buildingId: input.buildingId, residentId: input.residentId, byStaff: true };
   }
   const residentId = claim(event, "custom:residentId");
@@ -157,9 +156,7 @@ function reservationOut(r: ReservationItem) {
 
 export const handler = async (event: AppSyncResolverEvent) => {
   const field = event.info.fieldName;
-  if (ADMIN_ONLY.has(field)) requireAdmin(event);
-  // Guards see the building's bookings too (who has the party room tonight).
-  if (field === "listReservations") requireStaffFor(event, (event.arguments as { buildingId: string }).buildingId);
+  await authorize(event, POLICY);
 
   switch (field) {
     case "listAmenities":
@@ -348,7 +345,7 @@ async function getAmenityAvailability(
 
 async function createReservation(event: AppSyncResolverEvent<{ input: CreateReservationInput }>) {
   const { input } = event.arguments;
-  const { buildingId, residentId, byStaff } = reservationOwner(event, input);
+  const { buildingId, residentId, byStaff } = await reservationOwner(event, input);
 
   const amenity = await getAmenity(buildingId, input.amenityId);
   if (amenity.status !== AmenityStatus.ACTIVE)
@@ -446,7 +443,7 @@ async function cancelReservation(
 
   // Staff may cancel any reservation of their building (phone requests);
   // residents only their own (identity from the ID token).
-  if (isStaff(event)) requireStaffFor(event, buildingId);
+  if (isStaff(event)) await requireStaffFor(event, buildingId);
   else if (claim(event, "custom:residentId") !== resv.residentId) {
     throw new Error("Unauthorized: cannot cancel another resident's reservation");
   }
@@ -493,6 +490,12 @@ async function listMyReservations(
   );
   const today = nowLocal().date;
   let items = r.Items as ReservationItem[];
+  // Staff only see bookings of buildings they work in.
+  if (isStaff(event)) {
+    const c = caller(event);
+    const allowed = await Promise.all(items.map((x) => canStaff(c, x.buildingId)));
+    items = items.filter((_, i) => allowed[i]);
+  }
   if (!includePast) items = items.filter((x) => x.date >= today); // upcoming only
   const key = (x: ReservationItem) => `${x.date}${x.startTime}`;
   items.sort((a, b) =>

@@ -205,6 +205,10 @@ locals {
     "Mutation-deleteMyAccount"       = { type = "Mutation", field = "deleteMyAccount" }
     "Mutation-createGuard"           = { type = "Mutation", field = "createGuard" }
     "Mutation-deleteGuard"           = { type = "Mutation", field = "deleteGuard" }
+    # Building administrators (memberships)
+    "Query-listBuildingAdmins"       = { type = "Query", field = "listBuildingAdmins" }
+    "Mutation-addBuildingAdmin"      = { type = "Mutation", field = "addBuildingAdmin" }
+    "Mutation-removeBuildingAdmin"   = { type = "Mutation", field = "removeBuildingAdmin" }
     # Community: announcements / reports / documents
     "Query-listAnnouncements"     = { type = "Query", field = "listAnnouncements" }
     "Query-listReports"           = { type = "Query", field = "listReports" }
@@ -375,16 +379,16 @@ locals {
   }
 }
 
+# Subscriptions go through packages-resolver when the client subscribes, so a
+# user can only listen to their own building (staff) or their own packages
+# (resident). Without it anyone signed in could follow any building live.
 resource "aws_appsync_resolver" "subscriptions" {
-  for_each = local.subscription_fields
+  for_each = contains(keys(var.lambda_function_arns), "packages-resolver") ? local.subscription_fields : {}
 
   api_id      = aws_appsync_graphql_api.main.id
   type        = "Subscription"
   field       = each.value.field
-  data_source = aws_appsync_datasource.none.name
-
-  request_template  = "{\"version\": \"2017-02-28\", \"payload\": $util.toJson($context.arguments)}"
-  response_template = "$util.toJson($context.result)"
+  data_source = aws_appsync_datasource.lambda["packages-resolver"].name
 }
 
 # -----------------------------------------------------------------------------

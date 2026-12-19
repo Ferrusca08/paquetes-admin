@@ -54,7 +54,7 @@ export const handler = async (
   const { input } = event.arguments;
   const cognitoUserId = event.identity.sub;
 
-  requireStaff(event, input.buildingId);
+  await requireStaff(event, input.buildingId);
 
   // ─── Validate Input ──────────────────────────────────────────────────
   if (!input.buildingId || !input.residentId || !input.unitId || !input.towerId) {

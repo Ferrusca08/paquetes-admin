@@ -13,6 +13,10 @@ import type {
 } from "../shared/types.js";
 import { ValidationError } from "../shared/errors.js";
 import { generateId } from "../shared/utils.js";
+import { authorize, type Policy } from "../shared/authz.js";
+
+// Label, evidence and ID photos are taken at the guard booth.
+const POLICY: Policy = { getUploadUrl: "staff" };
 
 const s3 = new S3Client({});
 const EXPIRATION_SECONDS = 300; // 5 minutes
@@ -23,6 +27,7 @@ const ALLOWED_PURPOSES = new Set(["label", "evidence", "id"]);
 export const handler = async (
   event: AppSyncResolverEvent<{ input: GetUploadUrlInput }>,
 ) => {
+  await authorize(event, POLICY);
   const { input } = event.arguments;
   const ext = input.fileExtension.toLowerCase().replace(".", "");
   const purpose = input.purpose.toLowerCase();

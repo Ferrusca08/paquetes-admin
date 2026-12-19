@@ -229,6 +229,15 @@ type Guard {
   createdAt: AWSDateTime
 }
 
+# A person who administers one building (one membership per building).
+type BuildingAdmin {
+  buildingId: ID!
+  userId: ID!
+  email: String!
+  fullName: String!
+  createdAt: AWSDateTime!
+}
+
 enum AmenityStatus {
   ACTIVE
   OUT_OF_SERVICE
@@ -933,6 +942,12 @@ input CreateGuardInput {
   phone: String
 }
 
+input AddBuildingAdminInput {
+  buildingId: ID!
+  email: String!
+  fullName: String!
+}
+
 input CreateAmenityInput {
   buildingId: ID!
   name: String!
@@ -1296,6 +1311,8 @@ type Query {
   listGuards(buildingId: ID!): GuardConnection!
   # Guard-facing: just the names, for the "received by" autocomplete.
   listGuardNames(buildingId: ID!): [String!]!
+  # Admin: who administers this building.
+  listBuildingAdmins(buildingId: ID!): [BuildingAdmin!]!
   listAssemblies(buildingId: ID!): [Assembly!]!
   getAssembly(buildingId: ID!, id: ID!): Assembly
   getAssemblyResults(buildingId: ID!, id: ID!): AssemblyResults!
@@ -1419,6 +1436,10 @@ type Mutation {
   # --- Guards (staff Cognito users) ---
   createGuard(input: CreateGuardInput!): Guard!
   deleteGuard(username: String!): ID!
+
+  # --- Building administrators ---
+  addBuildingAdmin(input: AddBuildingAdminInput!): BuildingAdmin!
+  removeBuildingAdmin(buildingId: ID!, userId: ID!): ID!
 
   # --- Amenities (admin) ---
   createAmenity(input: CreateAmenityInput!): Amenity!

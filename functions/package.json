@@ -6,10 +6,12 @@
   "scripts": {
     "build": "node esbuild.config.mjs",
     "clean": "rm -rf dist",
-    "prebuild": "npm run clean"
+    "prebuild": "npm run clean",
+    "test:isolation": "node --test --test-concurrency=1 tests/isolation.test.mjs"
   },
   "devDependencies": {
     "@aws-sdk/client-cognito-identity-provider": "^3.1189.0",
+    "@aws-sdk/client-lambda": "^3.1194.0",
     "@smithy/smithy-client": "^4.15.2",
     "@types/aws-lambda": "^8.10.145",
     "@types/node": "^22.0.0",

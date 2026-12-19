@@ -38,54 +38,62 @@ import type {
   PaymentReceiptItem,
 } from "../shared/types.js";
 import { ChargeStatus, ChargeType, PaymentMethod } from "../shared/types.js";
-import { NotFoundError, ValidationError } from "../shared/errors.js";
+import { NotFoundError, UnauthorizedError, ValidationError } from "../shared/errors.js";
+import { authorize, caller, canAdmin, requireResidentCaller, type Policy } from "../shared/authz.js";
 import { generateId, now, generateSpeiReference } from "../shared/utils.js";
 
 // ─── Auth helpers ───────────────────────────────────────────
 
-const ADMIN_ONLY = new Set([
-  "setFinanceConfig",
-  "createCharge",
-  "generateMonthlyCharges",
-  "registerPayment",
-  "applyLateFees",
-  "listCharges",
-  "listPayments",
-  "listBalances",
-  "getFinanceSummary",
-  "listPaymentReceipts",
-  "reviewPaymentReceipt",
-  "setChargeStatus",
-]);
-
-function callerGroups(event: AppSyncResolverEvent): string[] {
-  const id = (event.identity || {}) as { groups?: string[]; claims?: Record<string, unknown> };
-  if (Array.isArray(id.groups)) return id.groups;
-  const c = id.claims?.["cognito:groups"];
-  if (Array.isArray(c)) return c as string[];
-  if (typeof c === "string") return c.split(",");
-  return [];
-}
-
-function requireAdmin(event: AppSyncResolverEvent): void {
-  if (!callerGroups(event).includes("admins")) {
-    throw new Error("Unauthorized: this operation requires the 'admins' group");
-  }
-}
-
-function claim(event: AppSyncResolverEvent, name: string): string | undefined {
-  const v = ((event.identity || {}) as { claims?: Record<string, unknown> }).claims?.[name];
-  return typeof v === "string" && v ? v : undefined;
-}
+// Who may call each field (deny by default — see shared/authz.ts).
+const POLICY: Policy = {
+  getFinanceConfig: "member", // residents need the bank details to pay
+  getUnitBalance: "member", // residents: only their own unit (checked below)
+  listUnitCharges: "authenticated", // handler: own unit, or admin of the unit's building
+  listUnitPayments: "authenticated", // handler: same
+  getReceiptUploadUrl: "resident",
+  createPaymentReceipt: "resident",
+  listMyPaymentReceipts: "resident",
+  setFinanceConfig: "admin",
+  createCharge: "admin",
+  generateMonthlyCharges: "admin",
+  registerPayment: "admin",
+  applyLateFees: "admin",
+  setChargeStatus: "admin",
+  listCharges: "admin",
+  listPayments: "admin",
+  listBalances: "admin",
+  getFinanceSummary: "admin",
+  listPaymentReceipts: "admin",
+  reviewPaymentReceipt: "admin",
+};
 
 /** Resident identity from the Cognito token — never trust client-sent ids. */
 function requireResident(event: AppSyncResolverEvent): { buildingId: string; residentId: string } {
-  const buildingId = claim(event, "custom:buildingId");
-  const residentId = claim(event, "custom:residentId");
-  if (!callerGroups(event).includes("residentes") || !buildingId || !residentId) {
-    throw new Error("Unauthorized: requires resident account linked to a unit");
-  }
+  const { buildingId, residentId } = requireResidentCaller(event);
   return { buildingId, residentId };
+}
+
+/** A resident may only read their own unit's finances. */
+async function requireOwnUnit(event: AppSyncResolverEvent, unitId: string): Promise<void> {
+  const { buildingId, residentId } = requireResidentCaller(event);
+  const r = await docClient.send(
+    new GetCommand({ TableName: TABLE_NAME, Key: { PK: PK.building(buildingId), SK: SK.resident(residentId) } }),
+  );
+  if ((r.Item as { unitId?: string } | undefined)?.unitId !== unitId) {
+    throw new UnauthorizedError("Solo puedes ver el estado de cuenta de tu departamento.");
+  }
+}
+
+/**
+ * Unit-wide lists are keyed by unit only (GSI1 UNIT#<id>). Residents: their own
+ * unit. Anyone else: admin of the building the rows belong to.
+ */
+async function requireUnitReader(event: AppSyncResolverEvent, unitId: string, rows: { buildingId: string }[]) {
+  const c = caller(event);
+  if (c.isResident && !c.isAdmin && !c.isSuperAdmin) return requireOwnUnit(event, unitId);
+  for (const b of new Set(rows.map((r) => r.buildingId))) {
+    if (!(await canAdmin(c, b))) throw new UnauthorizedError("No administras este edificio.");
+  }
 }
 
 function callerSub(event: AppSyncResolverEvent): string {
@@ -98,7 +106,7 @@ export const handler = async (event: AppSyncResolverEvent): Promise<unknown> => 
   const field = event.info.fieldName;
   const args = event.arguments as Record<string, unknown>;
 
-  if (ADMIN_ONLY.has(field)) requireAdmin(event);
+  await authorize(event, POLICY);
 
   switch (field) {
     case "getFinanceConfig":
@@ -121,15 +129,22 @@ export const handler = async (event: AppSyncResolverEvent): Promise<unknown> => 
     }
     case "listUnitCharges": {
       const res = await listUnitCharges(args.unitId as string, args.limit as number, args.nextToken as string);
+      await requireUnitReader(event, args.unitId as string, res.items);
       const bid = res.items[0]?.buildingId;
       return bid ? { ...res, items: await decorateCharges(bid, res.items) } : res;
     }
     case "listPayments":
       return listPayments(args as Record<string, unknown>);
-    case "listUnitPayments":
-      return listUnitPayments(args.unitId as string, args.limit as number, args.nextToken as string);
-    case "getUnitBalance":
+    case "listUnitPayments": {
+      const res = await listUnitPayments(args.unitId as string, args.limit as number, args.nextToken as string);
+      await requireUnitReader(event, args.unitId as string, res.items);
+      return res;
+    }
+    case "getUnitBalance": {
+      const c = caller(event);
+      if (!(await canAdmin(c, args.buildingId as string))) await requireOwnUnit(event, args.unitId as string);
       return getUnitBalance(args.buildingId as string, args.unitId as string);
+    }
     case "listBalances":
       return listBalances(args.buildingId as string);
     case "getFinanceSummary":

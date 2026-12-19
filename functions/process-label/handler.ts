@@ -25,6 +25,7 @@ import { parseLabel } from "./label-parser.js";
 import { extractIdName } from "./id-parser.js";
 import type { AppSyncResolverEvent } from "../shared/types.js";
 import { ValidationError } from "../shared/errors.js";
+import { requireStaffOf } from "../shared/authz.js";
 
 const rekognition = new RekognitionClient({});
 const s3 = new S3Client({});
@@ -39,6 +40,13 @@ export const handler = async (
   if (!s3Key) {
     throw new ValidationError("s3Key is required");
   }
+  // Only booth photos (label/<buildingId>/… or id/<buildingId>/…), and only by
+  // staff of that building: never another building's photo or any other file.
+  const [kind, keyBuilding] = s3Key.split("/");
+  if (!["label", "id"].includes(kind) || !keyBuilding || s3Key.includes("..")) {
+    throw new ValidationError("Foto no válida.");
+  }
+  await requireStaffOf(event, keyBuilding);
 
   // ── Call Rekognition DetectText ────────────────────────────────────────────
   let result;

@@ -49,6 +49,32 @@ import {
   activeAccountKeys,
   isActiveIn,
 } from "../shared/accounts.js";
+import { authorize, caller, canStaff, requireResidentCaller, type Policy } from "../shared/authz.js";
+
+// Who may call each field (deny by default — see shared/authz.ts).
+export const POLICY: Policy = {
+  getPackage: "member", // residents: only their unit's packages (checked below)
+  listMyPackages: "resident",
+  sharePackagePickup: "resident",
+  revokePackagePickupShare: "resident",
+  getPackagePickupShare: "public", // pickup slip page, random token
+  verifyPickupCode: "authenticated", // handler: only packages of the caller's buildings
+  verifyPackagePickupShare: "authenticated", // handler: staff of the package's building
+  listPackagesByStatus: "staff",
+  pendingPickupSnapshot: "staff",
+  listPackagesToNotice: "staff",
+  listForgottenPackages: "staff",
+  findUnitPendingPackages: "staff",
+  findUnitDeliveredPackages: "staff",
+  searchDeliveredPackages: "staff",
+  markPackageNoticed: "staff",
+  markPackageReturned: "staff",
+  parsePackageDictation: "staff",
+  // Realtime subscriptions (authorized when the client subscribes).
+  onPackageRegistered: "staff",
+  onPackagePickedUp: "staff",
+  onMyPackageUpdated: "resident",
+};
 
 const MASKED_CODE = "••••••";
 const sns = new SNSClient({});
@@ -158,7 +184,19 @@ const isGuardOnly = (event: AppSyncResolverEvent<any>) => {
 export const handler = async (event: AppSyncResolverEvent<any>) => {
   const field = event.info.fieldName;
 
+  await authorize(event, POLICY);
+
   switch (field) {
+    // Subscriptions: the check above is the whole job; a resident may only
+    // listen to their own packages.
+    case "onPackageRegistered":
+    case "onPackagePickedUp":
+      return null;
+    case "onMyPackageUpdated":
+      if (event.arguments.residentId !== requireResidentCaller(event).residentId) {
+        throw new UnauthorizedError("Solo puedes escuchar tus propios paquetes.");
+      }
+      return null;
     case "getPackage":
       return getPackage(event);
     case "listPackagesByStatus":
@@ -214,7 +252,9 @@ async function getPackage(
     }),
   );
   if (!result.Item) return null;
-  const [pkg] = await withSignatureUrls(event, [toGraphQL(result.Item as PackageItem, isGuardOnly(event))]);
+  const item = result.Item as PackageItem;
+  if (!(await canStaff(caller(event), buildingId))) await requirePackageOwner(event, item);
+  const [pkg] = await withSignatureUrls(event, [toGraphQL(item, isGuardOnly(event))]);
   return pkg;
 }
 
@@ -263,7 +303,9 @@ async function listMyPackages(
     nextToken?: string;
   }>,
 ) {
-  const { residentId, limit = 20, nextToken } = event.arguments;
+  // Always the caller's own packages: the residentId argument is ignored.
+  const { residentId } = requireResidentCaller(event);
+  const { limit = 20, nextToken } = event.arguments;
 
   const result = await docClient.send(
     new QueryCommand({
@@ -296,19 +338,23 @@ async function verifyPickupCode(
   event: AppSyncResolverEvent<{ code: string }>,
 ) {
   const { code } = event.arguments;
+  if (!/^[A-Za-z0-9]{3,12}$/.test(code || "")) return null;
 
+  // Codes are unique per building, not globally: two buildings can share one.
+  // Only packages of a building the caller works in count.
   const result = await docClient.send(
     new QueryCommand({
       TableName: TABLE_NAME,
       IndexName: GSI_NAMES.GSI3,
       KeyConditionExpression: "gsi3pk = :pk",
       ExpressionAttributeValues: { ":pk": `CODE#${code}` },
-      Limit: 1,
     }),
   );
-
-  if (!result.Items || result.Items.length === 0) return null;
-  return toGraphQL(result.Items[0] as PackageItem);
+  const c = caller(event);
+  for (const it of (result.Items || []) as PackageItem[]) {
+    if (await canStaff(c, it.buildingId)) return toGraphQL(it, isGuardOnly(event));
+  }
+  return null;
 }
 
 // ─── Shared pickup slip ───────────────────────────────────────────────────
@@ -455,7 +501,7 @@ async function verifyPackagePickupShare(event: AppSyncResolverEvent<{ token: str
   const found = await resolveShare(event.arguments.token);
   if (!found) throw new ValidationError("Esta ficha ya no es válida. Pide al residente que la comparta de nuevo.");
   const { share, pkg } = found;
-  requireStaff(event, pkg.buildingId);
+  await requireStaff(event, pkg.buildingId);
   if (pkg.status === PackageStatus.ENTREGADO) throw new ValidationError("Este paquete ya fue entregado.");
   if (!isPendingStatus(pkg.status)) throw new ValidationError("Este paquete ya no está en caseta.");
   return { ...toGraphQL(pkg, true), sharedPickerName: share.pickerName ?? null };
@@ -497,7 +543,7 @@ async function findUnitPendingPackages(
   event: AppSyncResolverEvent<{ buildingId: string; query: string }>,
 ) {
   const { buildingId } = event.arguments;
-  requireStaff(event, buildingId);
+  await requireStaff(event, buildingId);
 
   const q = normTxt(event.arguments.query).replace(/[-#,.]/g, " ").replace(/\b(TORRE|DEPTO|DEPARTAMENTO|DEP|DPTO|EDIFICIO|NUMERO|NO)\b/g, " ").replace(/\s+/g, " ").trim();
   if (q.length < 1) throw new ValidationError("Escribe el departamento, p. ej. Dublin 1003");
@@ -555,7 +601,7 @@ async function findUnitDeliveredPackages(
   event: AppSyncResolverEvent<{ buildingId: string; query: string; days?: number }>,
 ) {
   const { buildingId } = event.arguments;
-  requireStaff(event, buildingId);
+  await requireStaff(event, buildingId);
   const days = Math.min(Math.max(event.arguments.days ?? 15, 1), 60);
 
   const q = normTxt(event.arguments.query).replace(/[-#,.]/g, " ").replace(/\b(TORRE|DEPTO|DEPARTAMENTO|DEP|DPTO|EDIFICIO|NUMERO|NO)\b/g, " ").replace(/\s+/g, " ").trim();
@@ -638,7 +684,7 @@ async function searchDeliveredPackages(
   }>,
 ) {
   const { buildingId } = event.arguments;
-  requireStaff(event, buildingId);
+  await requireStaff(event, buildingId);
   const f = event.arguments.filter ?? {};
 
   const to = parseDay(f.to, true) ?? new Date();
@@ -713,7 +759,7 @@ async function markPackageReturned(
 ) {
   const { buildingId, packageId } = event.arguments;
   // Only the guardhouse / administration can return a package.
-  requireStaff(event, buildingId);
+  await requireStaff(event, buildingId);
   const reason = event.arguments.reason?.trim().slice(0, 120) || undefined;
   const updatedAt = now();
 
@@ -799,7 +845,7 @@ async function markPackageReturned(
 
 async function listForgottenPackages(event: AppSyncResolverEvent<{ buildingId: string }>) {
   const { buildingId } = event.arguments;
-  requireStaff(event, buildingId);
+  await requireStaff(event, buildingId);
   const [pending, residents] = await Promise.all([pendingPackages(buildingId), listBuildingResidents(buildingId)]);
   const byId = new Map(residents.map((r) => [r.id, r]));
   const hide = isGuardOnly(event);
@@ -840,15 +886,6 @@ const KNOWN_CARRIERS = [
 ];
 const bedrock = new AnthropicBedrock({ awsRegion: process.env.AWS_REGION || "us-east-2" });
 
-function callerGroups(event: AppSyncResolverEvent): string[] {
-  const id = (event.identity || {}) as { groups?: string[]; claims?: Record<string, unknown> };
-  if (Array.isArray(id.groups)) return id.groups;
-  const c = id.claims?.["cognito:groups"];
-  if (Array.isArray(c)) return c as string[];
-  if (typeof c === "string") return c.split(",");
-  return [];
-}
-
 const DICTATION_TOOL = {
   name: "fill_package_form",
   description: "Llena el formulario de registro del paquete con los datos que dictó el guardia.",
@@ -870,15 +907,8 @@ const DICTATION_TOOL = {
 async function parsePackageDictation(
   event: AppSyncResolverEvent<{ buildingId: string; text: string }>,
 ) {
-  const groups = callerGroups(event);
-  if (!groups.includes("guardias") && !groups.includes("admins")) {
-    throw new Error("Unauthorized: requires a guard or admin account");
-  }
+  // Staff of this building: enforced by POLICY in the handler.
   const { buildingId } = event.arguments;
-  const own = (event.identity?.claims || {})["custom:buildingId"];
-  if (!groups.includes("admins") && typeof own === "string" && own && own !== buildingId) {
-    throw new Error("Unauthorized: building mismatch");
-  }
   const text = (event.arguments.text || "").replace(/\s+/g, " ").trim();
   if (text.length < 3) throw new ValidationError("No escuchamos nada. Intenta dictar de nuevo.");
   if (text.length > 600) throw new ValidationError("El dictado es demasiado largo.");
@@ -958,7 +988,7 @@ async function parsePackageDictation(
 
 async function pendingPickupSnapshot(event: AppSyncResolverEvent<{ buildingId: string }>) {
   const { buildingId } = event.arguments;
-  requireStaff(event, buildingId);
+  await requireStaff(event, buildingId);
   const [all, residents, active] = await Promise.all([
     pendingPackages(buildingId),
     listBuildingResidents(buildingId),
@@ -996,7 +1026,7 @@ const NOTICE_VIA = new Set(["INTERFON", "PRESENCIAL", "LLAMADA", "NOTA", "WHATSA
 
 async function listPackagesToNotice(event: AppSyncResolverEvent<{ buildingId: string }>) {
   const { buildingId } = event.arguments;
-  requireStaff(event, buildingId);
+  await requireStaff(event, buildingId);
   const [pending, residents] = await Promise.all([pendingPackages(buildingId), listBuildingResidents(buildingId)]);
   const byId = new Map(residents.map((r) => [r.id, r]));
   const hide = isGuardOnly(event);
@@ -1020,7 +1050,7 @@ async function markPackageNoticed(
   event: AppSyncResolverEvent<{ buildingId: string; packageIds: string[]; via: string }>,
 ) {
   const { buildingId, packageIds, via } = event.arguments;
-  requireStaff(event, buildingId);
+  await requireStaff(event, buildingId);
   if (!NOTICE_VIA.has(via)) throw new ValidationError("Medio de aviso inválido");
   if (!packageIds?.length || packageIds.length > 50) throw new ValidationError("packageIds: 1–50");
   const by = actorName(event);

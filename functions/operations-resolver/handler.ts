@@ -23,18 +23,24 @@ import type {
 import { ServiceCategory, StaffRole, MaintenanceStatus, MaintenancePriority } from "../shared/types.js";
 import { NotFoundError, ValidationError } from "../shared/errors.js";
 import { generateId, now } from "../shared/utils.js";
+import { authorize, type Policy } from "../shared/authz.js";
 
 const TZ = "America/Mexico_City";
 
-const ADMIN_ONLY = new Set([
-  "saveServiceSchedule",
-  "deleteServiceSchedule",
-  "saveShift",
-  "deleteShift",
-  "saveMaintenance",
-  "setMaintenanceStatus",
-  "deleteMaintenance",
-]);
+// Who may call each field (deny by default — see shared/authz.ts).
+const POLICY: Policy = {
+  listServiceSchedules: "member",
+  listShifts: "member",
+  getOnDuty: "member",
+  listMaintenance: "member",
+  saveServiceSchedule: "admin",
+  deleteServiceSchedule: "admin",
+  saveShift: "admin",
+  deleteShift: "admin",
+  saveMaintenance: "admin",
+  setMaintenanceStatus: "admin",
+  deleteMaintenance: "admin",
+};
 
 // ─── auth helpers ──────────────────────────────────────────────────────────
 function callerGroups(event: AppSyncResolverEvent): string[] {
@@ -51,16 +57,6 @@ const isStaff = (e: AppSyncResolverEvent) => {
   return g.includes("admins") || g.includes("guardias");
 };
 
-function requireAdmin(event: AppSyncResolverEvent): void {
-  if (!isAdmin(event)) throw new Error("Unauthorized: this operation requires the 'admins' group");
-}
-
-/** Non-admins may only read the building stored on their own login. */
-function requireBuildingAccess(event: AppSyncResolverEvent, buildingId: string): void {
-  if (isAdmin(event)) return;
-  const own = (event.identity?.claims || {})["custom:buildingId"];
-  if (own !== buildingId) throw new Error("Unauthorized: you do not belong to this building");
-}
 
 // ─── validation helpers ────────────────────────────────────────────────────
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -221,11 +217,9 @@ type Args = Record<string, any>;
 export const handler = async (event: AppSyncResolverEvent<Args>) => {
   const field = event.info.fieldName;
   const args = event.arguments;
-  if (ADMIN_ONLY.has(field)) requireAdmin(event);
-
   const buildingId: string | undefined = args.buildingId ?? args.input?.buildingId;
   if (!buildingId) throw new ValidationError("buildingId is required");
-  requireBuildingAccess(event, buildingId);
+  await authorize(event, POLICY);
 
   switch (field) {
     case "listServiceSchedules":

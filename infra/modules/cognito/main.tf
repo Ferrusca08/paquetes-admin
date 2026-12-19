@@ -82,9 +82,10 @@ resource "aws_cognito_user_pool" "main" {
     email_sending_account = "COGNITO_DEFAULT"
   }
 
-  # Admin can create users (for guards and initial residents)
+  # Accounts are only created by the backend (residents, guards, admins).
+  # No self sign-up: a stranger can't create a login in the pool.
   admin_create_user_config {
-    allow_admin_create_user_only = false
+    allow_admin_create_user_only = true
 
     # Sent to every resident/guard the administration registers. Must contain
     # {username} and {####}. Same text for guards, so keep it role-neutral.
@@ -151,10 +152,14 @@ resource "aws_cognito_user_pool_client" "mobile" {
     "custom:residentId",
   ]
 
+  # Tenant attributes (custom:buildingId / custom:residentId) are written only
+  # by the backend (Admin* APIs). If the app client could write them, a user
+  # could repoint their own login at another unit or building. Email must stay
+  # writable because it is a required attribute (Cognito rejects the client
+  # otherwise); authorization never relies on it — it uses sub and the tenant
+  # attributes.
   write_attributes = [
     "email",
-    "custom:buildingId",
-    "custom:residentId",
   ]
 }
 
@@ -173,6 +178,13 @@ resource "aws_cognito_user_group" "residentes" {
   user_pool_id = aws_cognito_user_pool.main.id
   description  = "Building residents — receive packages"
   precedence   = 3
+}
+
+resource "aws_cognito_user_group" "superadmins" {
+  name         = "superadmins"
+  user_pool_id = aws_cognito_user_pool.main.id
+  description  = "UrbantIA staff — every building (onboarding, support)"
+  precedence   = 0
 }
 
 resource "aws_cognito_user_group" "admins" {

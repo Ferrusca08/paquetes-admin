@@ -81,6 +81,27 @@ jobs:
             -auto-approve \
             -no-color
 
+      # Tenant isolation: users of one building must never reach another's
+      # data. Builds two throwaway buildings, tries to cross over, cleans up.
+      - name: Setup Node.js for tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: functions/package-lock.json
+
+      - name: Tenant isolation tests
+        run: |
+          cd infra
+          TABLE=$(terraform output -raw dynamodb_table_name)
+          export ISOLATION_TABLE="$TABLE"
+          export ISOLATION_PREFIX="${TABLE%-packages}"
+          export ISOLATION_USER_POOL_ID=$(terraform output -raw cognito_user_pool_id)
+          export ISOLATION_CLIENT_ID=$(terraform output -raw cognito_app_client_id)
+          cd ../functions
+          npm ci
+          npm run test:isolation
+
       - name: Output deploy summary
         working-directory: infra
         run: |

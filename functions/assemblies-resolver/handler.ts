@@ -25,6 +25,7 @@ import type { AppSyncResolverEvent, UnitItem, ResidentItem } from "../shared/typ
 import { NotFoundError, ValidationError, UnauthorizedError } from "../shared/errors.js";
 import { generateId, now } from "../shared/utils.js";
 import { callerGroups, listBuildingResidents } from "../shared/accounts.js";
+import { authorize, type Policy } from "../shared/authz.js";
 
 const sns = new SNSClient({});
 
@@ -132,21 +133,28 @@ function isAdmin(event: AppSyncResolverEvent<any>) {
   return callerGroups(event).includes("admins");
 }
 
-function requireAdmin(event: AppSyncResolverEvent<any>) {
-  if (!isAdmin(event)) throw new UnauthorizedError("requires an admin account");
-}
+// Who may call each field (deny by default — see shared/authz.ts).
+const POLICY: Policy = {
+  listAssemblies: "member",
+  getAssembly: "member",
+  getAssemblyResults: "member",
+  castVote: "resident",
+  checkInAssembly: "resident",
+  createAssembly: "admin",
+  updateAssembly: "admin",
+  deleteAssembly: "admin",
+  setAssemblyStatus: "admin",
+  recordVote: "admin",
+  markAttendance: "admin",
+  listUnitOwnership: "admin",
+  setUnitOwnership: "admin",
+};
 
 function claim(event: AppSyncResolverEvent<any>, name: string): string | undefined {
   const v = (event.identity?.claims || {})[name];
   return typeof v === "string" && v ? v : undefined;
 }
 
-/** Admins see any building; anyone else only the building in their token. */
-function requireMember(event: AppSyncResolverEvent<any>, buildingId: string) {
-  if (isAdmin(event)) return;
-  const own = claim(event, "custom:buildingId");
-  if (!own || own !== buildingId) throw new UnauthorizedError("not your building");
-}
 
 async function currentResident(event: AppSyncResolverEvent<any>): Promise<ResidentItem> {
   const buildingId = claim(event, "custom:buildingId");
@@ -165,43 +173,33 @@ async function currentResident(event: AppSyncResolverEvent<any>): Promise<Reside
 
 export const handler = async (event: AppSyncResolverEvent<any>): Promise<unknown> => {
   const a = (event.arguments || {}) as Record<string, any>;
+  await authorize(event, POLICY);
   switch (event.info.fieldName) {
     case "listAssemblies":
-      requireMember(event, a.buildingId);
       return listAssemblies(event, a.buildingId);
     case "getAssembly":
-      requireMember(event, a.buildingId);
       return getAssemblyOut(event, a.buildingId, a.id);
     case "getAssemblyResults":
-      requireMember(event, a.buildingId);
       return getAssemblyResults(event, a.buildingId, a.id);
     case "createAssembly":
-      requireAdmin(event);
       return createAssembly(event, a.input);
     case "updateAssembly":
-      requireAdmin(event);
       return updateAssembly(a.input);
     case "deleteAssembly":
-      requireAdmin(event);
       return deleteAssembly(a.buildingId, a.id);
     case "setAssemblyStatus":
-      requireAdmin(event);
       return setAssemblyStatus(a.buildingId, a.id, a.status);
     case "castVote":
       return castVote(event, a.input);
     case "checkInAssembly":
       return checkInAssembly(event, a.assemblyId);
     case "recordVote":
-      requireAdmin(event);
       return recordVote(event, a.input);
     case "markAttendance":
-      requireAdmin(event);
       return markAttendance(a.buildingId, a.assemblyId, a.unitId, !!a.present);
     case "listUnitOwnership":
-      requireAdmin(event);
       return listUnitOwnership(a.buildingId);
     case "setUnitOwnership":
-      requireAdmin(event);
       return setUnitOwnership(a.buildingId, a.items || []);
     default:
       throw new Error(`Unknown field: ${event.info.fieldName}`);
