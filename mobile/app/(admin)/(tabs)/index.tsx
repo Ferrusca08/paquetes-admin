@@ -5,6 +5,7 @@ import { useCallback, useState } from 'react';
 import { View, Text, StyleSheet, RefreshControl, ScrollView } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { router, useFocusEffect } from 'expo-router';
+import { useModules, type ModuleKey } from '../../../lib/hooks/useModules';
 import { Feather } from '@expo/vector-icons';
 import {
   adminCountPackages,
@@ -49,11 +50,11 @@ type Summary = {
 type Report = { id: string; category: string; description: string; residentName: string | null; towerName: string | null; unitNumber: string | null; status: string; createdAt: string; photoUrls?: string[] | null };
 type Receipt = { id: string; residentName: string | null; towerName: string | null; unitNumber: string | null; amount: number; createdAt: string };
 
-const ACTIONS: { label: string; sub: string; icon: IconName; color: string; bg: string; to: string }[] = [
-  { label: 'Publicar aviso', sub: 'A todos los residentes', icon: 'volume-2', color: colors.primary, bg: colors.primaryLight, to: '/(admin)/(tabs)/more?compose=1' },
-  { label: 'Cobranza', sub: 'Cargos y estatus', icon: 'dollar-sign', color: '#0B6B36', bg: colors.successLight, to: '/(admin)/(tabs)/finance?tab=charges' },
+const ACTIONS: { label: string; sub: string; icon: IconName; color: string; bg: string; to: string; module?: ModuleKey[] }[] = [
+  { label: 'Publicar aviso', sub: 'A todos los residentes', icon: 'volume-2', color: colors.primary, bg: colors.primaryLight, to: '/(admin)/(tabs)/more?compose=1', module: ['COMMUNITY'] },
+  { label: 'Cobranza', sub: 'Cargos y estatus', icon: 'dollar-sign', color: '#0B6B36', bg: colors.successLight, to: '/(admin)/(tabs)/finance?tab=charges', module: ['FINANCE'] },
   { label: 'Residentes', sub: 'Invitaciones y app', icon: 'users', color: colors.accentText, bg: '#E3F5F8', to: '/(admin)/(tabs)/residents' },
-  { label: 'Modo caseta', sub: 'Paquetes y visitas', icon: 'shield', color: colors.ink, bg: colors.gray100, to: '/(guard)/(tabs)' },
+  { label: 'Modo caseta', sub: 'Paquetes y visitas', icon: 'shield', color: colors.ink, bg: colors.gray100, to: '/(guard)/(tabs)', module: ['PACKAGES', 'VISITS'] },
 ];
 
 export default function AdminHome() {
@@ -67,6 +68,10 @@ export default function AdminHome() {
 function Home() {
   const { buildingId, building } = useAdminBuilding();
   const bottom = useTabBarSpace();
+  const { has } = useModules();
+  const fin = has('FINANCE');
+  const com = has('COMMUNITY');
+  const pkg = has('PACKAGES');
   const period = currentPeriod();
   const [summary, setSummary] = useState<Summary | null | undefined>(undefined);
   const [reports, setReports] = useState<Report[] | null>(null);
@@ -76,14 +81,14 @@ function Home() {
 
   const load = useCallback(async () => {
     if (!buildingId) return;
-    const q = (query: string, variables: Record<string, unknown>) =>
-      (adminClient.graphql({ query, variables }) as Promise<{ data: any }>).then((r) => r.data);
+    const q = (query: string, variables: Record<string, unknown>, on = true) =>
+      !on ? Promise.reject(new Error('off')) : (adminClient.graphql({ query, variables }) as Promise<{ data: any }>).then((r) => r.data);
     const [s, rp, rc, p1, p2] = await Promise.allSettled([
-      q(adminFinanceSummary, { buildingId, period }),
-      q(adminListReports, { buildingId }),
-      q(adminListReceipts, { buildingId, status: 'PENDING' }),
-      q(adminCountPackages, { buildingId, status: 'RECIBIDO' }),
-      q(adminCountPackages, { buildingId, status: 'NOTIFICADO' }),
+      q(adminFinanceSummary, { buildingId, period }, fin),
+      q(adminListReports, { buildingId }, com),
+      q(adminListReceipts, { buildingId, status: 'PENDING' }, fin),
+      q(adminCountPackages, { buildingId, status: 'RECIBIDO' }, pkg),
+      q(adminCountPackages, { buildingId, status: 'NOTIFICADO' }, pkg),
     ]);
     setSummary(s.status === 'fulfilled' ? s.value.getFinanceSummary : null);
     setReports(rp.status === 'fulfilled' ? rp.value.listReports.items : []);
@@ -92,7 +97,7 @@ function Home() {
       (p1.status === 'fulfilled' ? p1.value.listPackagesByStatus.items.length : 0) +
         (p2.status === 'fulfilled' ? p2.value.listPackagesByStatus.items.length : 0),
     );
-  }, [buildingId, period]);
+  }, [buildingId, period, fin, com, pkg]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
@@ -121,15 +126,17 @@ function Home() {
           <View style={{ marginTop: spacing.sm }}>
             <BuildingSwitcher tone="glass" />
           </View>
-          <View style={styles.stats}>
-            <GlassStat icon="alert-triangle" value={reports ? open.length : '–'} label="Incidencias" onPress={() => router.navigate('/(admin)/(tabs)/reports')} />
-            <GlassStat icon="file-text" value={receipts ? receipts.length : '–'} label="Por revisar" onPress={() => router.navigate('/(admin)/(tabs)/finance?tab=receipts')} />
-            <GlassStat icon="package" value={inCaseta ?? '–'} label="En caseta" onPress={() => router.navigate('/(guard)/(tabs)')} />
-          </View>
+          {com || fin || pkg ? (
+            <View style={styles.stats}>
+              {com ? <GlassStat icon="alert-triangle" value={reports ? open.length : '–'} label="Incidencias" onPress={() => router.navigate('/(admin)/(tabs)/reports')} /> : null}
+              {fin ? <GlassStat icon="file-text" value={receipts ? receipts.length : '–'} label="Por revisar" onPress={() => router.navigate('/(admin)/(tabs)/finance?tab=receipts')} /> : null}
+              {pkg ? <GlassStat icon="package" value={inCaseta ?? '–'} label="En caseta" onPress={() => router.navigate('/(guard)/(tabs)')} /> : null}
+            </View>
+          ) : null}
         </HeroHeader>
 
         <View style={styles.body}>
-          <FadeIn>
+          {has('ADMIN_ASSISTANT') ? <FadeIn>
             <PressableScale
               style={styles.assistant}
               onPress={() => router.push('/(admin)/assistant')}
@@ -145,9 +152,9 @@ function Home() {
               </View>
               <Feather name="chevron-right" size={20} color={colors.accent} />
             </PressableScale>
-          </FadeIn>
-          <SectionHeader title={`Cobranza de ${periodLabel(period)}`} action="Ver finanzas" onAction={() => router.navigate('/(admin)/(tabs)/finance')} />
-          <Card>
+          </FadeIn> : null}
+          {fin ? <SectionHeader title={`Cobranza de ${periodLabel(period)}`} action="Ver finanzas" onAction={() => router.navigate('/(admin)/(tabs)/finance')} /> : null}
+          {fin ? <Card>
             {summary === undefined ? (
               <View style={{ gap: 10 }}>
                 <Skeleton height={30} width="55%" />
@@ -183,10 +190,10 @@ function Home() {
                 </View>
               </>
             )}
-          </Card>
+          </Card> : null}
 
           <View style={styles.grid}>
-            {ACTIONS.map((a, i) => (
+            {ACTIONS.filter((a) => !a.module || a.module.some(has)).map((a, i) => (
               <FadeIn key={a.label} index={i} style={styles.gridCell}>
                 <PressableScale
                   style={styles.action}
@@ -239,7 +246,7 @@ function Home() {
                 ))}
               </View>
             </>
-          ) : reports ? (
+          ) : reports && com ? (
             <View style={styles.allClear}>
               <Feather name="check-circle" size={16} color={colors.success} />
               <Text style={styles.allClearText}>Sin incidencias abiertas</Text>

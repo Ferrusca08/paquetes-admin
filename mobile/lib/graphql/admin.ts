@@ -5,7 +5,7 @@
 
 export const adminListBuildings = /* GraphQL */ `
   query AdminListBuildings {
-    listBuildings(limit: 200) { items { id name address } }
+    listBuildings(limit: 200) { items { id name address plan { modules guardStations adminSeats } } }
   }
 `;
 

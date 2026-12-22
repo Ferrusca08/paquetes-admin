@@ -13,7 +13,12 @@ import { EmptyState, IconBubble, PressableScale, haptic, useSheetKeyboard } from
 
 export const adminClient = generateClient();
 
-export type Building = { id: string; name: string; address?: string | null };
+export type Building = {
+  id: string;
+  name: string;
+  address?: string | null;
+  plan?: { modules: string[]; guardStations?: number; adminSeats?: number | null } | null;
+};
 
 // ─── Formatting ──────────────────────────────────────────────
 
@@ -76,25 +81,37 @@ export const PAY_METHOD: Record<string, string> = {
 
 // ─── Buildings ───────────────────────────────────────────────
 
-let buildingsCache: Building[] | null = null;
+/** Per signed-in user, so switching accounts on a device never shows the previous one's buildings. */
+let buildingsCache: { sub: string; items: Building[] } | null = null;
+let buildingsInflight: Promise<Building[]> | null = null;
 
 export function useBuildings() {
-  const [buildings, setBuildings] = useState<Building[] | null>(buildingsCache);
+  const { user } = useAuth();
+  const sub = user?.sub ?? '';
+  const cached = buildingsCache && buildingsCache.sub === sub ? buildingsCache.items : null;
+  const [buildings, setBuildings] = useState<Building[] | null>(cached);
   const [error, setError] = useState(false);
   const load = useCallback(async () => {
+    if (!sub) return;
     setError(false);
     try {
-      const r = (await adminClient.graphql({ query: adminListBuildings })) as { data: { listBuildings: { items: Building[] } } };
-      buildingsCache = r.data.listBuildings.items;
-      setBuildings(buildingsCache);
+      if (!buildingsInflight) {
+        buildingsInflight = (adminClient.graphql({ query: adminListBuildings }) as Promise<{ data: { listBuildings: { items: Building[] } } }>)
+          .then((r) => r.data.listBuildings.items)
+          .finally(() => (buildingsInflight = null));
+      }
+      const items = await buildingsInflight;
+      buildingsCache = { sub, items };
+      setBuildings(items);
     } catch {
       setError(true);
     }
-  }, []);
+  }, [sub]);
   useEffect(() => {
-    if (!buildingsCache) load();
+    if (cached) setBuildings(cached);
+    else load();
   }, [load]);
-  return { buildings, error, reload: load };
+  return { buildings: cached ?? (buildingsCache?.sub === sub ? buildings : null), error, reload: load };
 }
 
 /** The building the admin is working on, and its name. */

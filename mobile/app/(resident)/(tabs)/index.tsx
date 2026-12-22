@@ -13,6 +13,7 @@ import { Feather } from '@expo/vector-icons';
 import { generateClient } from 'aws-amplify/api';
 import { useAuth } from '../../../lib/hooks/useAuth';
 import { firstName, useProfile } from '../../../lib/hooks/useProfile';
+import { useModules, type ModuleKey } from '../../../lib/hooks/useModules';
 import {
   getUnitBalance,
   listAnnouncements,
@@ -62,17 +63,19 @@ function ago(iso: string) {
   return d <= 0 ? 'Llegó hoy' : d === 1 ? 'Llegó ayer' : `Hace ${d} días`;
 }
 
-const ACTIONS: { icon: IconName; label: string; to: string; color: string; bg: string }[] = [
-  { icon: 'user-plus', label: 'Pase de\nvisita', to: '/(resident)/(tabs)/visit-passes', color: colors.primary, bg: colors.primaryLight },
-  { icon: 'calendar', label: 'Reservar\namenidad', to: '/(resident)/(tabs)/amenities', color: '#7C3AED', bg: '#F1EBFE' },
-  { icon: 'alert-triangle', label: 'Reportar\nincidencia', to: '/(resident)/(tabs)/community', color: colors.warning, bg: colors.warningLight },
-  { icon: 'credit-card', label: 'Pagar\ncuota', to: '/(resident)/finance', color: colors.success, bg: colors.successLight },
+const ACTIONS: { icon: IconName; label: string; to: string; color: string; bg: string; module: ModuleKey }[] = [
+  { icon: 'user-plus', label: 'Pase de\nvisita', to: '/(resident)/(tabs)/visit-passes', color: colors.primary, bg: colors.primaryLight, module: 'VISITS' },
+  { icon: 'calendar', label: 'Reservar\namenidad', to: '/(resident)/(tabs)/amenities', color: '#7C3AED', bg: '#F1EBFE', module: 'AMENITIES' },
+  { icon: 'alert-triangle', label: 'Reportar\nincidencia', to: '/(resident)/(tabs)/community', color: colors.warning, bg: colors.warningLight, module: 'COMMUNITY' },
+  { icon: 'credit-card', label: 'Pagar\ncuota', to: '/(resident)/finance', color: colors.success, bg: colors.successLight, module: 'FINANCE' },
 ];
 
 export default function ResidentHome() {
   const { user, signOut } = useAuth();
   const { profile, reload: reloadProfile } = useProfile();
   const bottom = useTabBarSpace();
+  const { has } = useModules();
+  const actions = ACTIONS.filter((a) => has(a.module));
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -88,16 +91,19 @@ export default function ResidentHome() {
     if (!user?.residentId || !user.buildingId) return;
     const p = profile ?? (await reloadProfile());
     const settle = await Promise.allSettled([
-      client.graphql({ query: listMyPackages, variables: { residentId: user.residentId, limit: 30 } }),
-      client.graphql({ query: listMyVisitPasses }),
-      client.graphql({ query: listAnnouncements, variables: { buildingId: user.buildingId } }),
+      has('PACKAGES') ? client.graphql({ query: listMyPackages, variables: { residentId: user.residentId, limit: 30 } }) : null,
+      has('VISITS') ? client.graphql({ query: listMyVisitPasses }) : null,
+      has('COMMUNITY') ? client.graphql({ query: listAnnouncements, variables: { buildingId: user.buildingId } }) : null,
       client.graphql({ query: listMyHousehold }),
-      client.graphql({ query: listAssemblies, variables: { buildingId: user.buildingId } }),
-      p?.unitId
+      has('ASSEMBLIES') ? client.graphql({ query: listAssemblies, variables: { buildingId: user.buildingId } }) : null,
+      p?.unitId && has('FINANCE')
         ? client.graphql({ query: getUnitBalance, variables: { buildingId: user.buildingId, unitId: p.unitId } })
         : Promise.resolve(null),
     ]);
     const [pk, vp, an, hh, asm, bal] = settle.map((r) => (r.status === 'fulfilled' ? (r.value as any)?.data : null));
+    if (!has('PACKAGES')) setPending([]);
+    if (!has('COMMUNITY')) setNews(null);
+    if (!has('ASSEMBLIES')) setAssembly(null);
     if (pk) {
       const items: Pkg[] = pk.listMyPackages.items;
       setPending(
@@ -114,7 +120,7 @@ export default function ResidentHome() {
     }
     if (hh) setHousehold(hh.listMyHousehold.map((m: { fullName: string }) => m.fullName));
     setBalance(bal?.getUnitBalance ? bal.getUnitBalance.balance : null);
-  }, [user?.residentId, user?.buildingId, profile?.unitId]);
+  }, [user?.residentId, user?.buildingId, profile?.unitId, has('PACKAGES'), has('VISITS'), has('COMMUNITY'), has('ASSEMBLIES'), has('FINANCE')]);
 
   useFocusEffect(
     useCallback(() => {
@@ -198,16 +204,20 @@ export default function ResidentHome() {
           subtitle={unitLine || undefined}
           right={<IconButton icon="log-out" label="Cerrar sesión" tone="glass" onPress={confirmSignOut} />}
         >
-          <View style={styles.stats}>
-            <GlassStat icon="package" value={loading ? '–' : pending.length} label="Por recoger" onPress={() => router.navigate('/(resident)/(tabs)/packages')} />
-            <GlassStat icon="user-check" value={loading ? '–' : activePasses} label="Pases activos" onPress={() => router.navigate('/(resident)/(tabs)/visit-passes')} />
-            <GlassStat
-              icon="credit-card"
-              value={balance == null ? '–' : owes ? money(balance) : 'Al día'}
-              label={owes ? 'Por pagar' : 'Mantenimiento'}
-              onPress={() => router.navigate('/(resident)/finance')}
-            />
-          </View>
+          {has('PACKAGES') || has('VISITS') || has('FINANCE') ? (
+            <View style={styles.stats}>
+              {has('PACKAGES') ? <GlassStat icon="package" value={loading ? '–' : pending.length} label="Por recoger" onPress={() => router.navigate('/(resident)/(tabs)/packages')} /> : null}
+              {has('VISITS') ? <GlassStat icon="user-check" value={loading ? '–' : activePasses} label="Pases activos" onPress={() => router.navigate('/(resident)/(tabs)/visit-passes')} /> : null}
+              {has('FINANCE') ? (
+                <GlassStat
+                  icon="credit-card"
+                  value={balance == null ? '–' : owes ? money(balance) : 'Al día'}
+                  label={owes ? 'Por pagar' : 'Mantenimiento'}
+                  onPress={() => router.navigate('/(resident)/finance')}
+                />
+              ) : null}
+            </View>
+          ) : null}
         </HeroHeader>
 
         <View style={styles.body}>
@@ -243,7 +253,7 @@ export default function ResidentHome() {
           ) : null}
 
           {/* Assistant */}
-          <FadeIn>
+          {has('ASSISTANT') ? <FadeIn>
             <PressableScale
               style={styles.assistant}
               onPress={() => router.push('/(resident)/assistant')}
@@ -259,12 +269,12 @@ export default function ResidentHome() {
               </View>
               <Feather name="chevron-right" size={20} color={colors.accent} />
             </PressableScale>
-          </FadeIn>
+          </FadeIn> : null}
 
           {/* Quick actions */}
-          <SectionHeader title="Accesos rápidos" />
-          <View style={styles.actions}>
-            {ACTIONS.map((a, i) => (
+          {actions.length ? <SectionHeader title="Accesos rápidos" /> : null}
+          {actions.length ? <View style={styles.actions}>
+            {actions.map((a, i) => (
               <FadeIn key={a.label} index={i} style={{ flex: 1 }}>
                 <PressableScale
                   style={styles.action}
@@ -277,7 +287,7 @@ export default function ResidentHome() {
                 </PressableScale>
               </FadeIn>
             ))}
-          </View>
+          </View> : null}
 
           {/* Assembly — open vote or upcoming convocation */}
           {assembly ? (

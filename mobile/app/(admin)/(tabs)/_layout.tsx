@@ -1,19 +1,21 @@
 import { NativeTabs } from 'expo-router/native-tabs';
 import { colors } from '../../../lib/theme';
+import { useModules } from '../../../lib/hooks/useModules';
 
 /** Administration tabs (max 5). The caseta screens are reachable from Más → Modo caseta. */
 export default function AdminTabs() {
+  const { has } = useModules();
   return (
     <NativeTabs tintColor={colors.primary} minimizeBehavior="onScrollDown">
       <NativeTabs.Trigger name="index">
         <NativeTabs.Trigger.Icon sf={{ default: 'square.grid.2x2', selected: 'square.grid.2x2.fill' }} md="dashboard" />
         <NativeTabs.Trigger.Label>Inicio</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="reports">
+      <NativeTabs.Trigger name="reports" hidden={!has('COMMUNITY')}>
         <NativeTabs.Trigger.Icon sf={{ default: 'exclamationmark.bubble', selected: 'exclamationmark.bubble.fill' }} md="report" />
         <NativeTabs.Trigger.Label>Incidencias</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="finance">
+      <NativeTabs.Trigger name="finance" hidden={!has('FINANCE')}>
         <NativeTabs.Trigger.Icon sf={{ default: 'dollarsign.circle', selected: 'dollarsign.circle.fill' }} md="payments" />
         <NativeTabs.Trigger.Label>Finanzas</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>

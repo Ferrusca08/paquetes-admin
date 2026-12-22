@@ -7,6 +7,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { generateClient } from 'aws-amplify/api';
 import { useAuth } from '../../../lib/hooks/useAuth';
+import { useModules } from '../../../lib/hooks/useModules';
 import {
   listAnnouncements,
   listDocuments,
@@ -53,7 +54,11 @@ const fmt = (d: string) => new Date(d).toLocaleDateString('es-MX', { day: 'numer
 export default function CommunityScreen() {
   const { user } = useAuth();
   const bottom = useTabBarSpace();
-  const [tab, setTab] = useState<'news' | 'reports' | 'docs'>('news');
+  const { has } = useModules();
+  const community = has('COMMUNITY');
+  const [pickedTab, setTab] = useState<'news' | 'reports' | 'docs'>('news');
+  // Without Comunicados y reportes only the building's documents remain.
+  const tab = community ? pickedTab : 'docs';
   const [loaded, setLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
@@ -70,9 +75,9 @@ export default function CommunityScreen() {
   const load = useCallback(async () => {
     if (!user?.buildingId) return;
     const res = await Promise.allSettled([
-      client.graphql({ query: listAnnouncements, variables: { buildingId: user.buildingId } }),
+      community ? client.graphql({ query: listAnnouncements, variables: { buildingId: user.buildingId } }) : Promise.resolve(null),
       client.graphql({ query: listDocuments, variables: { buildingId: user.buildingId } }),
-      user.residentId
+      community && user.residentId
         ? client.graphql({ query: listMyReports, variables: { residentId: user.residentId } })
         : Promise.resolve(null),
     ]);
@@ -81,7 +86,7 @@ export default function CommunityScreen() {
     if (d) setDocs(d.listDocuments.items || []);
     if (r) setReports(r.listMyReports.items || []);
     setLoaded(true);
-  }, [user?.buildingId, user?.residentId]);
+  }, [user?.buildingId, user?.residentId, community]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
@@ -155,8 +160,8 @@ export default function CommunityScreen() {
 
   return (
     <View style={styles.flex}>
-      <PageHeader title="Comunidad" subtitle="Avisos, incidencias y documentos del edificio" />
-      <View style={styles.segWrap}>
+      <PageHeader title="Comunidad" subtitle={community ? 'Avisos, incidencias y documentos del edificio' : 'Documentos del edificio'} />
+      {community ? <View style={styles.segWrap}>
         <Segmented
           value={tab}
           onChange={setTab}
@@ -166,18 +171,30 @@ export default function CommunityScreen() {
             { value: 'docs', label: 'Documentos' },
           ]}
         />
-      </View>
+      </View> : null}
 
       <KeyboardAwareScrollView
         contentContainerStyle={[styles.content, { paddingBottom: bottom }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
         keyboardShouldPersistTaps="handled"
       >
+        {!community && has('ASSEMBLIES') ? (
+          <Card padded={false} style={{ marginBottom: spacing.sm }}>
+            <ListItem
+              icon="check-square"
+              iconColor={colors.success}
+              iconBg={colors.successLight}
+              title="Asambleas y votaciones"
+              subtitle="Convocatorias, vota desde la app y consulta resultados"
+              onPress={() => router.navigate('/(resident)/assemblies')}
+            />
+          </Card>
+        ) : null}
         {!loaded ? (
           <SkeletonList rows={3} />
         ) : tab === 'news' ? (
           <>
-            <Card padded={false} style={{ marginBottom: spacing.sm }}>
+            {has('ASSEMBLIES') ? <Card padded={false} style={{ marginBottom: spacing.sm }}>
               <ListItem
                 icon="check-square"
                 iconColor={colors.success}
@@ -186,7 +203,7 @@ export default function CommunityScreen() {
                 subtitle="Convocatorias, vota desde la app y consulta resultados"
                 onPress={() => router.navigate('/(resident)/assemblies')}
               />
-            </Card>
+            </Card> : null}
             {announcements.length === 0 ? (
               <EmptyState icon="volume-2" title="Sin avisos por ahora" text="Cuando la administración publique un aviso lo verás aquí y te llegará una notificación." />
             ) : (

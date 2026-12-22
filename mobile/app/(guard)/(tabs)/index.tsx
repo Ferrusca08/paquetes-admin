@@ -12,6 +12,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { generateClient } from 'aws-amplify/api';
 import { useAuth } from '../../../lib/hooks/useAuth';
+import { useModules, type ModuleKey } from '../../../lib/hooks/useModules';
 import { clearOnDuty, requestOnDutyPicker, shortName, useOnDuty } from '../../../lib/onDuty';
 import { getBuilding, listActiveVisits, listForgottenPackages, listPackagesByStatus, listPackagesToNotice, markPackageNoticed, markPackageReturned } from '../../../lib/graphql/operations';
 import { colors, fonts, fontSize, radius, spacing, statusConfig } from '../../../lib/theme';
@@ -64,17 +65,20 @@ type NoticeGroup = { unitId: string; label: string; name: string; phone?: string
 
 const client = generateClient();
 const isToday = (iso?: string) => !!iso && new Date(iso).toDateString() === new Date().toDateString();
-const ACTIONS: { icon: IconName; label: string; sub: string; to: string; color: string; bg: string }[] = [
-  { icon: 'plus-square', label: 'Registrar paquete', sub: 'Foto de la etiqueta', to: '/(guard)/(tabs)/register', color: colors.primary, bg: colors.primaryLight },
-  { icon: 'check-square', label: 'Entregar paquete', sub: 'Con código del residente', to: '/(guard)/(tabs)/pickup', color: colors.success, bg: colors.successLight },
-  { icon: 'user-plus', label: 'Registrar visita', sub: 'Con identificación', to: '/(guard)/(tabs)/visits', color: '#7C3AED', bg: '#F1EBFE' },
-  { icon: 'maximize', label: 'Escanear QR', sub: 'Pase o gafete de salida', to: '/(guard)/(tabs)/visits?scan=1', color: colors.accentText, bg: '#E3F6F8' },
+const ACTIONS: { icon: IconName; label: string; sub: string; to: string; color: string; bg: string; module: ModuleKey }[] = [
+  { icon: 'plus-square', label: 'Registrar paquete', sub: 'Foto de la etiqueta', to: '/(guard)/(tabs)/register', color: colors.primary, bg: colors.primaryLight, module: 'PACKAGES' },
+  { icon: 'check-square', label: 'Entregar paquete', sub: 'Con código del residente', to: '/(guard)/(tabs)/pickup', color: colors.success, bg: colors.successLight, module: 'PACKAGES' },
+  { icon: 'user-plus', label: 'Registrar visita', sub: 'Con identificación', to: '/(guard)/(tabs)/visits', color: '#7C3AED', bg: '#F1EBFE', module: 'VISITS' },
+  { icon: 'maximize', label: 'Escanear QR', sub: 'Pase o gafete de salida', to: '/(guard)/(tabs)/visits?scan=1', color: colors.accentText, bg: '#E3F6F8', module: 'VISITS' },
 ];
 
 export default function GuardHome() {
   const { user, signOut } = useAuth();
   const { onDuty } = useOnDuty();
   const bottom = useTabBarSpace();
+  const { has } = useModules();
+  const pk = has('PACKAGES');
+  const vis = has('VISITS');
   const [buildingName, setBuildingName] = useState<string | null>(null);
   const [pending, setPending] = useState<Pkg[] | null>(null);
   const [deliveredToday, setDeliveredToday] = useState(0);
@@ -88,15 +92,15 @@ export default function GuardHome() {
     const b = user?.buildingId;
     if (!b) return;
     const q = (status: string) =>
-      client.graphql({ query: listPackagesByStatus, variables: { buildingId: b, status, limit: 100 } }) as Promise<any>;
+      !pk ? Promise.resolve(null) : client.graphql({ query: listPackagesByStatus, variables: { buildingId: b, status, limit: 100 } }) as Promise<any>;
     const res = await Promise.allSettled([
       q('RECIBIDO'),
       q('NOTIFICADO'),
       q('ENTREGADO'),
-      client.graphql({ query: listActiveVisits, variables: { buildingId: b } }),
+      vis ? client.graphql({ query: listActiveVisits, variables: { buildingId: b } }) : null,
       buildingName ? Promise.resolve(null) : client.graphql({ query: getBuilding, variables: { id: b } }),
-      client.graphql({ query: listPackagesToNotice, variables: { buildingId: b } }),
-      client.graphql({ query: listForgottenPackages, variables: { buildingId: b } }),
+      pk ? client.graphql({ query: listPackagesToNotice, variables: { buildingId: b } }) : null,
+      pk ? client.graphql({ query: listForgottenPackages, variables: { buildingId: b } }) : null,
     ]);
     const [r, n, e, v, bl, nt, fg] = res.map((x) => (x.status === 'fulfilled' ? (x.value as any)?.data : null));
     const items: Pkg[] = [...(r?.listPackagesByStatus.items ?? []), ...(n?.listPackagesByStatus.items ?? [])];
@@ -105,6 +109,7 @@ export default function GuardHome() {
     setVisitsInside(v ? v.listActiveVisits.items.length : null);
     if (bl?.getBuilding?.name) setBuildingName(bl.getBuilding.name);
     // Only the escalated ones (15+ days); 3–14 days is the resident's reminders.
+    if (!pk) { setNotices([]); setForgotten([]); }
     if (fg) setForgotten((fg.listForgottenPackages as Forgotten[]).filter((x) => x.stage !== 'RECORDATORIO'));
     if (nt) {
       // One row per unit: the guard calls once for all its packages.
@@ -129,7 +134,7 @@ export default function GuardHome() {
       }
       setNotices([...groups.values()].sort((a, b2) => b2.days - a.days));
     }
-  }, [user?.buildingId, buildingName]);
+  }, [user?.buildingId, buildingName, pk, vis]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
@@ -232,15 +237,15 @@ export default function GuardHome() {
             </PressableScale>
           )}
           <View style={styles.stats}>
-            <GlassStat icon="package" value={pending ? pending.length : '–'} label="Por entregar" />
-            <GlassStat icon="user-check" value={visitsInside ?? '–'} label="Visitas dentro" onPress={() => router.navigate('/(guard)/(tabs)/visits')} />
-            <GlassStat icon="check-circle" value={pending ? deliveredToday : '–'} label="Entregados hoy" onPress={() => router.push('/(guard)/history')} />
+            {pk ? <GlassStat icon="package" value={pending ? pending.length : '–'} label="Por entregar" /> : null}
+            {vis ? <GlassStat icon="user-check" value={visitsInside ?? '–'} label="Visitas dentro" onPress={() => router.navigate('/(guard)/(tabs)/visits')} /> : null}
+            {pk ? <GlassStat icon="check-circle" value={pending ? deliveredToday : '–'} label="Entregados hoy" onPress={() => router.push('/(guard)/history')} /> : null}
           </View>
         </HeroHeader>
 
         <View style={styles.body}>
           <View style={styles.grid}>
-            {ACTIONS.map((a, i) => (
+            {ACTIONS.filter((a) => has(a.module)).map((a, i) => (
               <FadeIn key={a.label} index={i} style={styles.gridCell}>
                 <PressableScale
                   style={styles.action}

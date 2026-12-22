@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Alert, TextInput, RefreshControl } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useModules, MODULE_NAMES } from '../../../lib/hooks/useModules';
 import { adminCreateAnnouncement, adminDeleteAnnouncement, adminListAnnouncements } from '../../../lib/graphql/admin';
 import { useAuth } from '../../../lib/hooks/useAuth';
 import { colors, spacing, fontSize, radius } from '../../../lib/theme';
@@ -25,6 +26,8 @@ function More() {
   const { user, signOut } = useAuth();
   const params = useLocalSearchParams<{ compose?: string }>();
   const bottom = useTabBarSpace();
+  const { has, modules } = useModules();
+  const com = has('COMMUNITY');
   const [items, setItems] = useState<Announcement[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [compose, setCompose] = useState(false);
@@ -41,13 +44,14 @@ function More() {
 
   const load = useCallback(async () => {
     if (!buildingId) return;
+    if (!com) return setItems([]);
     try {
       const r = (await adminClient.graphql({ query: adminListAnnouncements, variables: { buildingId } })) as { data: { listAnnouncements: { items: Announcement[] } } };
       setItems([...r.data.listAnnouncements.items].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
     } catch {
       setItems((prev) => prev ?? []);
     }
-  }, [buildingId]);
+  }, [buildingId, com]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
@@ -108,6 +112,11 @@ function More() {
         <Card>
           <Text style={styles.bName}>{building?.name ?? 'Edificio'}</Text>
           {building?.address ? <Text style={styles.muted}>{building.address}</Text> : null}
+          {modules ? (
+            <Text style={[styles.muted, { marginTop: spacing.sm }]}>
+              Tu plan: {modules.map((m) => MODULE_NAMES[m] ?? m).join(' · ') || 'solo funciones base'}
+            </Text>
+          ) : null}
           {(buildings?.length ?? 0) > 1 ? (
             <View style={{ marginTop: spacing.md }}>
               <BuildingSwitcher />
@@ -115,26 +124,26 @@ function More() {
           ) : null}
         </Card>
 
-        <ListItem
+        {has('ADMIN_ASSISTANT') ? <ListItem
           icon="message-circle"
           iconColor={colors.primary}
           iconBg={colors.primaryLight}
           title="Asistente"
           subtitle="Pregunta por cobranza, incidencias y reglamento; redacta avisos"
           onPress={() => router.push('/(admin)/assistant')}
-        />
+        /> : null}
 
-        <ListItem
+        {has('PACKAGES') || has('VISITS') ? <ListItem
           icon="shield"
           iconColor={colors.ink}
           iconBg={colors.gray100}
           title="Modo caseta"
           subtitle="Registrar y entregar paquetes, visitas y pases"
           onPress={() => router.navigate('/(guard)/(tabs)')}
-        />
+        /> : null}
 
-        <SectionHeader title="Avisos a residentes" action="Nuevo aviso" onAction={() => setCompose(true)} />
-        {items === null ? null : items.length === 0 ? (
+        {com ? <SectionHeader title="Avisos a residentes" action="Nuevo aviso" onAction={() => setCompose(true)} /> : null}
+        {!com || items === null ? null : items.length === 0 ? (
           <EmptyState icon="volume-2" title="Sin avisos" text="Publica cortes de agua, mantenimiento o asambleas. Les llega a todos los residentes en la app." action="Publicar aviso" onAction={() => setCompose(true)} />
         ) : (
           <View style={{ gap: spacing.sm }}>
