@@ -37,8 +37,8 @@ import {
 
 const bedrock = new BedrockRuntimeClient({});
 const MODEL_ID = process.env.ASSISTANT_MODEL_ID || "us.amazon.nova-2-lite-v1:0";
-const DAILY_LIMIT = Number(process.env.ASSISTANT_DAILY_LIMIT || 30);
-const ADMIN_DAILY_LIMIT = Number(process.env.ASSISTANT_ADMIN_DAILY_LIMIT || 100);
+const DAILY_LIMIT = Number(process.env.ASSISTANT_DAILY_LIMIT || 10);
+const ADMIN_DAILY_LIMIT = Number(process.env.ASSISTANT_ADMIN_DAILY_LIMIT || 20);
 const MAX_TURNS = 5; // model calls per question
 const KEEP_MESSAGES = 24; // model messages kept per conversation
 const CONV_TTL_DAYS = 30;

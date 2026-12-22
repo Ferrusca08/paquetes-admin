@@ -71,8 +71,8 @@ locals {
       runtime = "nodejs22.x"
       env = {
         ASSISTANT_MODEL_ID          = "us.amazon.nova-2-lite-v1:0"
-        ASSISTANT_DAILY_LIMIT       = "30"
-        ASSISTANT_ADMIN_DAILY_LIMIT = "100"
+        ASSISTANT_DAILY_LIMIT       = "10"
+        ASSISTANT_ADMIN_DAILY_LIMIT = "20"
         FUNCTION_PREFIX             = "${var.project}-${var.environment}"
       }
     }
