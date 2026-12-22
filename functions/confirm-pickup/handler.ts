@@ -23,6 +23,7 @@ import { docClient } from "../shared/dynamo-client.js";
 import { TABLE_NAME, PK, SK, GSI2, BUCKET_NAME } from "../shared/constants.js";
 import type { PackageShareItem } from "../shared/types.js";
 import { requireStaff, unitHasActiveAccount } from "../shared/accounts.js";
+import { requireModuleOf } from "../shared/authz.js";
 import type {
   AppSyncResolverEvent,
   ConfirmPickupInput,
@@ -64,6 +65,7 @@ export const handler = async (
   const { input } = event.arguments;
   const cognitoUserId = event.identity.sub;
   await requireStaff(event, input.buildingId);
+  await requireModuleOf(event, input.buildingId, "PACKAGES");
 
   // ─── Load Package ────────────────────────────────────────────────────
   const result = await docClient.send(

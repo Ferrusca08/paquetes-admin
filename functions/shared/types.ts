@@ -101,6 +101,8 @@ export interface BuildingItem {
   address: string;
   createdAt: string;
   updatedAt: string;
+  /** What the building contracted; absent = every module (see shared/modules.ts). */
+  plan?: import("./modules.js").BuildingPlan;
 }
 
 export interface TowerItem {

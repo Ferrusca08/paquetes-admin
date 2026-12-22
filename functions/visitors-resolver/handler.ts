@@ -43,7 +43,7 @@ import type {
 import { VisitStatus, VisitPassStatus } from "../shared/types.js";
 import { NotFoundError, ValidationError } from "../shared/errors.js";
 import { actorName, generateId, now } from "../shared/utils.js";
-import { authorize, requireStaffOf, type Policy } from "../shared/authz.js";
+import { authorize, inModule, requireStaffOf, type Policy } from "../shared/authz.js";
 
 const TZ = "America/Mexico_City";
 /** Longest window a resident may open a pass for. */
@@ -96,7 +96,7 @@ async function requireSameBuilding(event: AppSyncResolverEvent, buildingId: stri
 }
 
 // Who may call each field (deny by default — see shared/authz.ts).
-const POLICY: Policy = {
+const POLICY: Policy = inModule("VISITS", {
   getVisitPass: "public", // visitor's pass page, random token
   getVisitBadge: "public", // visitor's badge page, random token
   createVisitPass: "authenticated", // residents: own; staff: for a resident of their building
@@ -112,7 +112,7 @@ const POLICY: Policy = {
   listOfflinePasses: "staff",
   listActiveVisits: "staff",
   listGroupPasses: "staff",
-};
+});
 
 // ─── dates (building timezone) ───────────────────────────────────────────
 const YMD = /^\d{4}-\d{2}-\d{2}$/;

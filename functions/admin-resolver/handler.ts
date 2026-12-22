@@ -66,6 +66,7 @@ import type {
 import { ReportStatus } from "../shared/types.js";
 import { NotFoundError, ValidationError } from "../shared/errors.js";
 import { generateId, now, normalizeName } from "../shared/utils.js";
+import { MODULES, planOf, isModule, forgetPlan, type BuildingPlan } from "../shared/modules.js";
 
 const s3 = new S3Client({});
 const sns = new SNSClient({});
@@ -87,15 +88,15 @@ export const POLICY: Policy = {
   removeHouseholdMember: "resident",
   deleteMyAccount: "resident",
   registerPushToken: "resident",
-  createReport: "resident",
-  getReportUploadUrl: "resident",
-  listMyReports: "resident",
+  createReport: { rule: "resident", module: "COMMUNITY" },
+  getReportUploadUrl: { rule: "resident", module: "COMMUNITY" },
+  listMyReports: { rule: "resident", module: "COMMUNITY" },
 
   // Readable by anyone who belongs to the building.
   getBuilding: { rule: "member", building: (a) => a?.id },
   listTowers: "member",
   listUnits: "member",
-  listAnnouncements: "member",
+  listAnnouncements: { rule: "member", module: "COMMUNITY" },
   listDocuments: "member",
   getDocumentUrl: "member",
 
@@ -117,10 +118,10 @@ export const POLICY: Policy = {
   createGuard: "admin",
   listGuards: "admin",
   deleteGuard: "authenticated", // handler: admin of the guard's building
-  createAnnouncement: "admin",
-  deleteAnnouncement: "admin",
-  listReports: "admin",
-  setReportStatus: "admin",
+  createAnnouncement: { rule: "admin", module: "COMMUNITY" },
+  deleteAnnouncement: { rule: "admin", module: "COMMUNITY" },
+  listReports: { rule: "admin", module: "COMMUNITY" },
+  setReportStatus: { rule: "admin", module: "COMMUNITY" },
   createDocument: "admin",
   deleteDocument: "admin",
   listBuildingAdmins: "admin",
@@ -129,6 +130,7 @@ export const POLICY: Policy = {
 
   // Onboarding a new client: UrbantIA only.
   createBuilding: "superadmin",
+  setBuildingPlan: { rule: "superadmin" },
   deleteBuilding: "superadmin",
 };
 
@@ -218,6 +220,8 @@ export const handler = async (event: AppSyncResolverEvent<any>) => {
       return updateBuilding(event);
     case "deleteBuilding":
       return deleteBuilding(event);
+    case "setBuildingPlan":
+      return setBuildingPlan(event);
 
     // ─── Tower Mutations ─────────────────────────────────────────────
     case "createTower":
@@ -362,6 +366,7 @@ async function getMyProfile(event: AppSyncResolverEvent) {
     id: res.id,
     buildingId,
     buildingName: (b.Item as BuildingItem | undefined)?.name ?? null,
+    modules: planOf(b.Item as BuildingItem | undefined).modules,
     towerId: res.towerId,
     towerName: res.towerName ?? null,
     unitId: res.unitId,
@@ -370,6 +375,11 @@ async function getMyProfile(event: AppSyncResolverEvent) {
     email: res.email ?? null,
     phone: res.phone ?? null,
   };
+}
+
+/** Building as the API returns it, plan included (no plan stored = everything). */
+function toBuilding(b: BuildingItem) {
+  return { id: b.id, name: b.name, address: b.address, createdAt: b.createdAt, updatedAt: b.updatedAt, plan: planOf(b) };
 }
 
 async function getBuilding(event: AppSyncResolverEvent<{ id: string }>) {
@@ -381,8 +391,7 @@ async function getBuilding(event: AppSyncResolverEvent<{ id: string }>) {
     }),
   );
   if (!result.Item) return null;
-  const b = result.Item as BuildingItem;
-  return { id: b.id, name: b.name, address: b.address, createdAt: b.createdAt, updatedAt: b.updatedAt };
+  return toBuilding(result.Item as BuildingItem);
 }
 
 async function listBuildings(
@@ -390,13 +399,7 @@ async function listBuildings(
 ) {
   const { limit = 50 } = event.arguments;
   const c = caller(event);
-  const out = (b: BuildingItem) => ({
-    id: b.id,
-    name: b.name,
-    address: b.address,
-    createdAt: b.createdAt,
-    updatedAt: b.updatedAt,
-  });
+  const out = toBuilding;
 
   // Everyone except UrbantIA staff sees only their own buildings.
   if (!c.isSuperAdmin) {
@@ -464,7 +467,7 @@ async function createBuilding(
   };
 
   await docClient.send(new PutCommand({ TableName: TABLE_NAME, Item: item }));
-  return { id, name: item.name, address: item.address, createdAt, updatedAt: createdAt };
+  return toBuilding(item);
 }
 
 async function updateBuilding(
@@ -495,8 +498,69 @@ async function updateBuilding(
     }),
   );
 
-  const b = result.Attributes as BuildingItem;
-  return { id: b.id, name: b.name, address: b.address, createdAt: b.createdAt, updatedAt: b.updatedAt };
+  return toBuilding(result.Attributes as BuildingItem);
+}
+
+/** UrbantIA sets what the building contracted: modules, casetas, admin seats. */
+async function setBuildingPlan(
+  event: AppSyncResolverEvent<{
+    input: { buildingId: string; modules: string[]; guardStations?: number | null; adminSeats?: number | null };
+  }>,
+) {
+  const { buildingId, modules, guardStations, adminSeats } = event.arguments.input;
+  const bad = (modules || []).filter((m) => !isModule(m));
+  if (bad.length) throw new ValidationError(`Módulo desconocido: ${bad.join(", ")}`);
+  const int = (v: unknown, label: string, min: number) => {
+    if (v === null || v === undefined) return null;
+    if (!Number.isInteger(v) || (v as number) < min || (v as number) > 500) throw new ValidationError(`${label} no es válido.`);
+    return v as number;
+  };
+  const plan: BuildingPlan = {
+    modules: MODULES.filter((m) => modules.includes(m)),
+    guardStations: int(guardStations, "Número de casetas", 1) ?? 1,
+    adminSeats: int(adminSeats, "Número de administradores", 1),
+  };
+  if (plan.adminSeats !== null) {
+    const current = (await listAdminMembers(buildingId)).length;
+    if (current > plan.adminSeats) {
+      throw new ValidationError(
+        `El edificio ya tiene ${current} administradores. Quita ${current - plan.adminSeats} antes de bajar el plan a ${plan.adminSeats}.`,
+      );
+    }
+  }
+  const r = await docClient.send(
+    new UpdateCommand({
+      TableName: TABLE_NAME,
+      Key: { PK: PK.building(buildingId), SK: SK.meta },
+      UpdateExpression: "SET #p = :p, updatedAt = :u",
+      ExpressionAttributeNames: { "#p": "plan" },
+      ExpressionAttributeValues: { ":p": plan, ":u": now() },
+      ConditionExpression: "attribute_exists(PK)",
+      ReturnValues: "ALL_NEW",
+    }),
+  );
+  forgetPlan(buildingId);
+  console.log(JSON.stringify({ event: "plan_changed", buildingId, by: caller(event).sub, plan }));
+  return toBuilding(r.Attributes as BuildingItem);
+}
+
+/** Admin membership items of a building. */
+async function listAdminMembers(buildingId: string): Promise<AdminMemberItem[]> {
+  const out: AdminMemberItem[] = [];
+  let start: Record<string, unknown> | undefined;
+  do {
+    const r = await docClient.send(
+      new QueryCommand({
+        TableName: TABLE_NAME,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)",
+        ExpressionAttributeValues: { ":pk": PK.building(buildingId), ":sk": ADMIN_SK_PREFIX },
+        ExclusiveStartKey: start,
+      }),
+    );
+    out.push(...((r.Items as AdminMemberItem[]) || []));
+    start = r.LastEvaluatedKey;
+  } while (start);
+  return out;
 }
 
 async function deleteBuilding(event: AppSyncResolverEvent<{ id: string }>) {
@@ -1172,6 +1236,17 @@ async function addBuildingAdmin(
     new GetCommand({ TableName: TABLE_NAME, Key: { PK: PK.building(buildingId), SK: SK.meta } }),
   );
   if (!b.Item) throw new NotFoundError("Building", buildingId);
+  const seats = planOf(b.Item as BuildingItem).adminSeats;
+  if (seats !== null) {
+    // Before touching Cognito, so a refused add never creates or invites anyone.
+    const members = await listAdminMembers(buildingId);
+    const already = members.some((m) => (m.email || "").toLowerCase() === email);
+    if (!already && members.length >= seats) {
+      throw new ValidationError(
+        `Tu plan incluye ${seats} ${seats === 1 ? "administrador" : "administradores"} y ya están ocupados. Escríbenos para agregar otro.`,
+      );
+    }
+  }
 
   let sub: string | undefined;
   try {

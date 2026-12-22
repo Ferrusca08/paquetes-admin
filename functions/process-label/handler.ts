@@ -25,7 +25,7 @@ import { parseLabel } from "./label-parser.js";
 import { extractIdName } from "./id-parser.js";
 import type { AppSyncResolverEvent } from "../shared/types.js";
 import { ValidationError } from "../shared/errors.js";
-import { requireStaffOf } from "../shared/authz.js";
+import { requireStaffOf, requireModuleOf } from "../shared/authz.js";
 
 const rekognition = new RekognitionClient({});
 const s3 = new S3Client({});
@@ -47,6 +47,7 @@ export const handler = async (
     throw new ValidationError("Foto no válida.");
   }
   await requireStaffOf(event, keyBuilding);
+  await requireModuleOf(event, keyBuilding, kind === "id" ? "VISITS" : "PACKAGES");
 
   // ── Call Rekognition DetectText ────────────────────────────────────────────
   let result;

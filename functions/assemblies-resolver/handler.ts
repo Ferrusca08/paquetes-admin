@@ -25,7 +25,7 @@ import type { AppSyncResolverEvent, UnitItem, ResidentItem } from "../shared/typ
 import { NotFoundError, ValidationError, UnauthorizedError } from "../shared/errors.js";
 import { generateId, now } from "../shared/utils.js";
 import { callerGroups, listBuildingResidents } from "../shared/accounts.js";
-import { authorize, type Policy } from "../shared/authz.js";
+import { authorize, inModule, type Policy } from "../shared/authz.js";
 
 const sns = new SNSClient({});
 
@@ -134,7 +134,7 @@ function isAdmin(event: AppSyncResolverEvent<any>) {
 }
 
 // Who may call each field (deny by default — see shared/authz.ts).
-const POLICY: Policy = {
+const POLICY: Policy = inModule("ASSEMBLIES", {
   listAssemblies: "member",
   getAssembly: "member",
   getAssemblyResults: "member",
@@ -148,7 +148,7 @@ const POLICY: Policy = {
   markAttendance: "admin",
   listUnitOwnership: "admin",
   setUnitOwnership: "admin",
-};
+});
 
 function claim(event: AppSyncResolverEvent<any>, name: string): string | undefined {
   const v = (event.identity?.claims || {})[name];

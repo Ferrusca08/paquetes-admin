@@ -31,6 +31,7 @@ import { PackageStatus } from "../shared/types.js";
 import { NotFoundError, ValidationError } from "../shared/errors.js";
 import { actorName, generatePickupCode, generateId, now, ttlEpoch } from "../shared/utils.js";
 import { requireStaff } from "../shared/accounts.js";
+import { requireModuleOf } from "../shared/authz.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_OFFLINE_AGE_MS = 7 * 24 * 3600 * 1000;
@@ -55,6 +56,7 @@ export const handler = async (
   const cognitoUserId = event.identity.sub;
 
   await requireStaff(event, input.buildingId);
+  await requireModuleOf(event, input.buildingId, "PACKAGES");
 
   // ─── Validate Input ──────────────────────────────────────────────────
   if (!input.buildingId || !input.residentId || !input.unitId || !input.towerId) {

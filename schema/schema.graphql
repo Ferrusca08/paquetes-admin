@@ -33,6 +33,29 @@ type Building {
   address: String!
   createdAt: AWSDateTime!
   updatedAt: AWSDateTime!
+  # What the building contracted. Buildings without a stored plan have every module.
+  plan: BuildingPlan!
+}
+
+# Contracted modules. Always included: buildings, residents, guards,
+# administrators, documents and operations (shifts, services, maintenance).
+enum BuildingModule {
+  PACKAGES
+  VISITS
+  AMENITIES
+  COMMUNITY
+  ASSEMBLIES
+  FINANCE
+  ASSISTANT
+  ADMIN_ASSISTANT
+}
+
+type BuildingPlan {
+  modules: [BuildingModule!]!
+  # Contracted access points (casetas).
+  guardStations: Int!
+  # Contracted administrator accounts; null means no limit.
+  adminSeats: Int
 }
 
 type Tower {
@@ -56,6 +79,7 @@ type MyProfile {
   id: ID!
   buildingId: ID!
   buildingName: String
+  modules: [BuildingModule!]!
   towerId: ID!
   towerName: String
   unitId: ID!
@@ -925,6 +949,13 @@ input CreateBuildingInput {
   address: String!
 }
 
+input SetBuildingPlanInput {
+  buildingId: ID!
+  modules: [BuildingModule!]!
+  guardStations: Int
+  adminSeats: Int
+}
+
 input UpdateBuildingInput {
   id: ID!
   name: String
@@ -1455,6 +1486,7 @@ type Mutation {
   createBuilding(input: CreateBuildingInput!): Building!
   updateBuilding(input: UpdateBuildingInput!): Building!
   deleteBuilding(id: ID!): ID!
+  setBuildingPlan(input: SetBuildingPlanInput!): Building!               # superadmin
 
   createTower(input: CreateTowerInput!): Tower!
   deleteTower(buildingId: ID!, towerId: ID!): ID!

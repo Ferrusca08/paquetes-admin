@@ -19,6 +19,7 @@ import { docClient } from "./dynamo-client.js";
 import { TABLE_NAME, PK, GSI_NAMES } from "./constants.js";
 import type { AppSyncResolverEvent } from "./types.js";
 import { UnauthorizedError } from "./errors.js";
+import { requireModule, type ModuleKey } from "./modules.js";
 
 export const GROUP = {
   superadmin: "superadmins",
@@ -178,9 +179,23 @@ export function requireSuperAdmin(event: AppSyncResolverEvent<any>): Caller {
  */
 export type Rule = "public" | "authenticated" | "resident" | "member" | "staff" | "admin" | "superadmin";
 
-export type FieldPolicy = Rule | { rule: Rule; building: (args: any, c: Caller) => string | undefined };
+export type FieldPolicy =
+  | Rule
+  | {
+      rule: Rule;
+      /** Where the building comes from when it is not buildingId / input.buildingId. */
+      building?: (args: any, c: Caller) => string | undefined;
+      /** The contracted module this operation belongs to (see shared/modules.ts). */
+      module?: ModuleKey;
+    };
 export type Policy = Record<string, FieldPolicy>;
 
+/** Tag every field of a policy with the module it belongs to. */
+export function inModule(m: ModuleKey, policy: Policy): Policy {
+  const out: Policy = {};
+  for (const [k, v] of Object.entries(policy)) out[k] = typeof v === "string" ? { rule: v, module: m } : { ...v, module: m };
+  return out;
+}
 /** buildingId or input.buildingId — the convention across the schema. */
 export function argBuilding(args: any): string | undefined {
   return str(args?.buildingId) || str(args?.input?.buildingId);
@@ -190,6 +205,17 @@ export async function authorize(event: AppSyncResolverEvent<any>, policy: Policy
   const field = event.info?.fieldName;
   const p = policy[field];
   if (!p) throw new UnauthorizedError(`Operación sin política de acceso: ${field}`);
+  const c = await checkAccess(event, p);
+  const m = typeof p === "string" ? undefined : p.module;
+  // Contracted modules. UrbantIA staff skip it (support); public pages are token-scoped.
+  if (m && !c.isSuperAdmin && (typeof p === "string" ? p : p.rule) !== "public") {
+    const b = (typeof p !== "string" && p.building ? p.building(event.arguments, c) : argBuilding(event.arguments)) || c.buildingId;
+    await requireModule(b, m);
+  }
+  return c;
+}
+
+async function checkAccess(event: AppSyncResolverEvent<any>, p: FieldPolicy): Promise<Caller> {
   const rule = typeof p === "string" ? p : p.rule;
   const c = caller(event);
   if (rule === "public") return c;
@@ -200,7 +226,7 @@ export async function authorize(event: AppSyncResolverEvent<any>, policy: Policy
     return c;
   }
 
-  const b = typeof p === "string" ? argBuilding(event.arguments) : p.building(event.arguments, c);
+  const b = typeof p !== "string" && p.building ? p.building(event.arguments, c) : argBuilding(event.arguments);
 
   if (rule === "resident") {
     requireResidentCaller(event);
@@ -217,4 +243,10 @@ export async function authorize(event: AppSyncResolverEvent<any>, policy: Policy
     rule === "admin" ? await canAdmin(c, b) : rule === "staff" ? await canStaff(c, b) : await canMember(c, b);
   if (!ok) throw new UnauthorizedError("No tienes acceso a este edificio.");
   return c;
+}
+
+/** Module gate for handlers outside a Policy (UrbantIA staff skip it, like authorize). */
+export async function requireModuleOf(event: AppSyncResolverEvent<any>, buildingId: string | undefined, m: ModuleKey) {
+  if (caller(event).isSuperAdmin) return;
+  await requireModule(buildingId, m);
 }

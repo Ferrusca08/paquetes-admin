@@ -33,12 +33,12 @@ import type {
 import { AmenityStatus } from "../shared/types.js";
 import { NotFoundError, ValidationError, ConflictError } from "../shared/errors.js";
 import { generateId, now } from "../shared/utils.js";
-import { authorize, caller, canStaff, requireStaffOf, type Policy } from "../shared/authz.js";
+import { authorize, inModule, caller, canStaff, requireStaffOf, type Policy } from "../shared/authz.js";
 
 const TZ = "America/Mexico_City";
 
 // Who may call each field (deny by default — see shared/authz.ts).
-const POLICY: Policy = {
+const POLICY: Policy = inModule("AMENITIES", {
   listAmenities: "member",
   getAmenityAvailability: "member",
   createReservation: "member", // residents: themselves; staff: for a resident
@@ -49,7 +49,7 @@ const POLICY: Policy = {
   updateAmenity: "admin",
   setAmenityStatus: "admin",
   deleteAmenity: "admin",
-};
+});
 
 function callerGroups(event: AppSyncResolverEvent): string[] {
   const id = (event.identity || {}) as { groups?: string[]; claims?: Record<string, unknown> };

@@ -49,10 +49,10 @@ import {
   activeAccountKeys,
   isActiveIn,
 } from "../shared/accounts.js";
-import { authorize, caller, canStaff, requireResidentCaller, type Policy } from "../shared/authz.js";
+import { authorize, inModule, caller, canStaff, requireResidentCaller, type Policy } from "../shared/authz.js";
 
 // Who may call each field (deny by default — see shared/authz.ts).
-export const POLICY: Policy = {
+export const POLICY: Policy = inModule("PACKAGES", {
   getPackage: "member", // residents: only their unit's packages (checked below)
   listMyPackages: "resident",
   sharePackagePickup: "resident",
@@ -74,7 +74,7 @@ export const POLICY: Policy = {
   onPackageRegistered: "staff",
   onPackagePickedUp: "staff",
   onMyPackageUpdated: "resident",
-};
+});
 
 const MASKED_CODE = "••••••";
 const sns = new SNSClient({});

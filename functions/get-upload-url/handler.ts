@@ -13,7 +13,7 @@ import type {
 } from "../shared/types.js";
 import { ValidationError } from "../shared/errors.js";
 import { generateId } from "../shared/utils.js";
-import { authorize, type Policy } from "../shared/authz.js";
+import { authorize, requireModuleOf, type Policy } from "../shared/authz.js";
 
 // Label, evidence and ID photos are taken at the guard booth.
 const POLICY: Policy = { getUploadUrl: "staff" };
@@ -43,6 +43,9 @@ export const handler = async (
       `Invalid purpose: ${purpose}. Allowed: ${[...ALLOWED_PURPOSES].join(", ")}`,
     );
   }
+
+  // Labels and delivery evidence belong to Paquetes; ID photos to Visitas.
+  await requireModuleOf(event, input.buildingId, purpose === "id" ? "VISITS" : "PACKAGES");
 
   // S3 key: <purpose>/<buildingId>/<uuid>.<ext>
   const key = `${purpose}/${input.buildingId}/${generateId()}.${ext}`;

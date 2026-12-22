@@ -31,6 +31,7 @@ import { authorize, caller, requireResidentCaller, type Policy } from "../shared
 import { loadKnowledge, getFaq, FAQ_SK } from "./knowledge.js";
 import { TOOL_SPECS, runTool, invokeAs, todayLocal, type PendingAction, type ToolOutcome } from "./tools.js";
 import { ADMIN_TOOL_SPECS, runAdminTool } from "./admin-tools.js";
+import { buildingPlan, isModule, MODULES, MODULE_LABEL, type ModuleKey } from "../shared/modules.js";
 import {
   ABUSE_REPLY, UNGROUNDED_REPLY, buildSources, checkGrounding, redactPII, screenInput,
 } from "./guardrails.js";
@@ -47,15 +48,15 @@ const MAX_QUESTION = 1000;
 const MAX_FAQ = 30_000;
 
 const POLICY: Policy = {
-  askAssistant: "resident",
-  resolveAssistantAction: "resident",
-  getAssistantConversation: "resident",
-  askAdminAssistant: "admin",
-  resolveAdminAssistantAction: "admin",
-  getAdminAssistantConversation: "admin",
-  getAssistantFaq: "admin",
-  setAssistantFaq: "admin",
-  listAssistantGaps: "admin",
+  askAssistant: { rule: "resident", module: "ASSISTANT" },
+  resolveAssistantAction: { rule: "resident", module: "ASSISTANT" },
+  getAssistantConversation: { rule: "resident", module: "ASSISTANT" },
+  askAdminAssistant: { rule: "admin", module: "ADMIN_ASSISTANT" },
+  resolveAdminAssistantAction: { rule: "admin", module: "ADMIN_ASSISTANT" },
+  getAdminAssistantConversation: { rule: "admin", module: "ADMIN_ASSISTANT" },
+  getAssistantFaq: { rule: "admin", module: "ASSISTANT" },
+  setAssistantFaq: { rule: "admin", module: "ASSISTANT" },
+  listAssistantGaps: { rule: "admin", module: "ASSISTANT" },
 };
 
 // ─── Who is asking ──────────────────────────────────────────────────────────
@@ -70,6 +71,48 @@ interface Persona {
   unitLabel?: string;
   tools: any[];
   run: (name: string, input: Record<string, any>) => Promise<ToolOutcome>;
+  /** Modules the building has; tools of the others are not offered. */
+  modules?: ModuleKey[];
+}
+
+/** Which contracted module each tool needs. Tools not listed are always available. */
+const TOOL_MODULE: Record<string, ModuleKey> = {
+  mis_paquetes: "PACKAGES",
+  paquetes: "PACKAGES",
+  mi_estado_de_cuenta: "FINANCE",
+  resumen_finanzas: "FINANCE",
+  adeudos: "FINANCE",
+  comprobantes_por_revisar: "FINANCE",
+  avisos: "COMMUNITY",
+  incidencias: "COMMUNITY",
+  proponer_reporte: "COMMUNITY",
+  proponer_aviso: "COMMUNITY",
+  proponer_estado_incidencia: "COMMUNITY",
+  amenidades: "AMENITIES",
+  disponibilidad_amenidad: "AMENITIES",
+  mis_reservas: "AMENITIES",
+  reservas: "AMENITIES",
+  proponer_reserva: "AMENITIES",
+  proponer_cancelar_reserva: "AMENITIES",
+  mis_pases_de_visita: "VISITS",
+  visitas: "VISITS",
+  proponer_pase_de_visita: "VISITS",
+  preguntas_de_residentes: "ASSISTANT",
+};
+
+function toolsFor(specs: any[], modules: ModuleKey[]): any[] {
+  return specs.filter((t) => {
+    const m = TOOL_MODULE[t?.toolSpec?.name];
+    return !m || modules.includes(m);
+  });
+}
+
+/** Tells the model what the building does not have, so it says so instead of guessing. */
+function missingModulesNote(modules?: ModuleKey[]): string | null {
+  if (!modules) return null;
+  const off = MODULES.filter((m) => m !== "ASSISTANT" && m !== "ADMIN_ASSISTANT" && !modules.includes(m));
+  if (!off.length) return null;
+  return `Este edificio no tiene contratados estos módulos: ${off.map((m) => MODULE_LABEL[m]).join(", ")}. Si preguntan por ellos, explica que esa función no está activa en su edificio y que la administración puede solicitarla; no inventes datos de esos temas.`;
 }
 
 const SK_PREFIX = { resident: "ASSIST", admin: "ASSISTADM" } as const;
@@ -80,6 +123,7 @@ async function residentPersona(event: AppSyncResolverEvent<any>): Promise<Person
   const c = requireResidentCaller(event);
   const p = await invokeAs(event, "admin-resolver", "getMyProfile", {});
   if (!p.ok || !p.data) throw new NotFoundError("Resident", c.residentId);
+  const modules: ModuleKey[] = Array.isArray(p.data.modules) ? p.data.modules.filter(isModule) : [...MODULES];
   const me = {
     buildingId: c.buildingId, residentId: c.residentId, unitId: p.data.unitId,
     unitNumber: p.data.unitNumber, towerName: p.data.towerName, fullName: p.data.fullName,
@@ -90,7 +134,8 @@ async function residentPersona(event: AppSyncResolverEvent<any>): Promise<Person
     ownerId: c.residentId,
     name: me.fullName,
     unitLabel: [me.towerName, me.unitNumber].filter(Boolean).join(" "),
-    tools: TOOL_SPECS,
+    tools: toolsFor(TOOL_SPECS, modules),
+    modules,
     run: (name, input) => runTool(event, me, name, input),
   };
 }
@@ -102,17 +147,19 @@ function residentKey(event: AppSyncResolverEvent<any>): Persona {
 }
 
 /** authorize() already checked the caller administers args.buildingId. */
-function adminPersona(event: AppSyncResolverEvent<{ buildingId: string }>): Persona {
+async function adminPersona(event: AppSyncResolverEvent<{ buildingId: string }>): Promise<Persona> {
   const c = caller(event);
   const claims = ((event.identity as any)?.claims || {}) as Record<string, unknown>;
   const name = String(claims.name || claims.email || "").split("@")[0] || "administrador";
   const adm = { buildingId: event.arguments.buildingId, sub: c.sub, name };
+  const modules = (await buildingPlan(adm.buildingId)).modules;
   return {
     role: "admin",
     buildingId: adm.buildingId,
     ownerId: c.sub,
     name,
-    tools: ADMIN_TOOL_SPECS,
+    tools: toolsFor(ADMIN_TOOL_SPECS, modules),
+    modules,
     run: (n, input) => runAdminTool(event, adm, n, input),
   };
 }
@@ -321,6 +368,8 @@ async function converse(p: Persona, rawQuestion: string, conversationId?: string
 
   const k = await loadKnowledge(p.buildingId);
   const system: any[] = [{ text: systemPrompt(p, k.buildingName, k.sources, k.truncated) }];
+  const note = missingModulesNote(p.modules);
+  if (note) system.push({ text: note });
   if (k.text) system.push({ text: k.text });
   system.push({ cachePoint: { type: "default" } });
 
@@ -545,11 +594,11 @@ export const handler = async (event: AppSyncResolverEvent<any>) => {
       return conv ? replyOut(conv) : null;
     }
     case "askAdminAssistant":
-      return converse(adminPersona(event), a.message, a.conversationId);
+      return converse(await adminPersona(event), a.message, a.conversationId);
     case "resolveAdminAssistantAction":
-      return resolveAction(event, adminPersona(event), a.conversationId, a.actionId, a.confirm);
+      return resolveAction(event, await adminPersona(event), a.conversationId, a.actionId, a.confirm);
     case "getAdminAssistantConversation": {
-      const conv = await loadConversation(adminPersona(event), a.conversationId);
+      const conv = await loadConversation(await adminPersona(event), a.conversationId);
       return conv ? replyOut(conv) : null;
     }
     case "getAssistantFaq":

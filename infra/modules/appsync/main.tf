@@ -187,6 +187,7 @@ locals {
     "Mutation-createBuilding"    = { type = "Mutation", field = "createBuilding" }
     "Mutation-updateBuilding"    = { type = "Mutation", field = "updateBuilding" }
     "Mutation-deleteBuilding"    = { type = "Mutation", field = "deleteBuilding" }
+    "Mutation-setBuildingPlan"   = { type = "Mutation", field = "setBuildingPlan" }
     "Mutation-createTower"       = { type = "Mutation", field = "createTower" }
     "Mutation-deleteTower"       = { type = "Mutation", field = "deleteTower" }
     "Mutation-createUnit"        = { type = "Mutation", field = "createUnit" }

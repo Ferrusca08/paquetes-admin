@@ -39,13 +39,13 @@ import type {
 } from "../shared/types.js";
 import { ChargeStatus, ChargeType, PaymentMethod } from "../shared/types.js";
 import { NotFoundError, UnauthorizedError, ValidationError } from "../shared/errors.js";
-import { authorize, caller, canAdmin, requireResidentCaller, type Policy } from "../shared/authz.js";
+import { authorize, inModule, caller, canAdmin, requireResidentCaller, type Policy } from "../shared/authz.js";
 import { generateId, now, generateSpeiReference } from "../shared/utils.js";
 
 // ─── Auth helpers ───────────────────────────────────────────
 
 // Who may call each field (deny by default — see shared/authz.ts).
-const POLICY: Policy = {
+const POLICY: Policy = inModule("FINANCE", {
   getFinanceConfig: "member", // residents need the bank details to pay
   getUnitBalance: "member", // residents: only their own unit (checked below)
   listUnitCharges: "authenticated", // handler: own unit, or admin of the unit's building
@@ -65,7 +65,7 @@ const POLICY: Policy = {
   getFinanceSummary: "admin",
   listPaymentReceipts: "admin",
   reviewPaymentReceipt: "admin",
-};
+});
 
 /** Resident identity from the Cognito token — never trust client-sent ids. */
 function requireResident(event: AppSyncResolverEvent): { buildingId: string; residentId: string } {
