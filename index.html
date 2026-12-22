@@ -127,6 +127,8 @@
   .modal-head{padding:20px 24px;border-bottom:1px solid var(--border);font-size:17px;font-weight:700}
   .modal-body{padding:22px 24px}
   .modal-foot{padding:16px 24px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:10px}
+  .pl-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  @media (max-width:640px){.pl-grid{grid-template-columns:1fr}}
   .toast{position:fixed;bottom:24px;right:24px;background:var(--bg);color:#fff;padding:13px 18px;border-radius:10px;font-size:14px;z-index:100;opacity:0;transform:translateY(10px);transition:.25s;box-shadow:0 10px 30px rgba(0,0,0,.3)}
   .toast.show{opacity:1;transform:translateY(0)}
   .toast.err{background:var(--red)}
@@ -607,7 +609,7 @@ const Q = {
   getAssembly: `query($b:ID!,$id:ID!){ getAssembly(buildingId:$b,id:$id){ id title type status scheduledAt location description quorumRequired createdAt convokedAt openedAt closedAt agenda{ id title description majority options{ id label } } } }`,
   getAssemblyResults: `query($b:ID!,$id:ID!){ getAssemblyResults(buildingId:$b,id:$id){ weighting totalUnits presentUnits presentWeight quorumRequired quorumReached final computedAt items{ itemId title majority castUnits castWeight winnerOptionId winnerLabel decided options{ optionId label votes weight pctOfCast } } attendees{ unitId towerName unitNumber name weight mode at } } }`,
   listUnitOwnership: `query($b:ID!){ listUnitOwnership(buildingId:$b){ unitId towerName unitNumber ownershipPct residentName } }`,
-  listBuildings: `query{ listBuildings(limit:100){ items{ id name address createdAt } } }`,
+  listBuildings: `query{ listBuildings(limit:100){ items{ id name address createdAt plan{ modules guardStations adminSeats } } } }`,
   listTowers: `query($b:ID!){ listTowers(buildingId:$b,limit:200){ items{ id name buildingId } } }`,
   listUnits: `query($b:ID!){ listUnits(buildingId:$b,limit:500){ items{ id number towerId towerName } } }`,
   listResidents: `query($b:ID!){ listResidents(buildingId:$b,limit:500){ items{ id fullName phone email towerName unitNumber towerId unitId householdNames appStatus createdAt } } }`,
@@ -643,6 +645,7 @@ const M = {
   setUnitOwnership: `mutation($b:ID!,$it:[UnitOwnershipInput!]!){ setUnitOwnership(buildingId:$b,items:$it){ unitId } }`,
   createBuilding: `mutation($i:CreateBuildingInput!){ createBuilding(input:$i){ id } }`,
   updateBuilding: `mutation($i:UpdateBuildingInput!){ updateBuilding(input:$i){ id } }`,
+  setBuildingPlan: `mutation($i:SetBuildingPlanInput!){ setBuildingPlan(input:$i){ id plan{ modules guardStations adminSeats } } }`,
   deleteBuilding: `mutation($id:ID!){ deleteBuilding(id:$id) }`,
   createTower: `mutation($i:CreateTowerInput!){ createTower(input:$i){ id } }`,
   createUnit: `mutation($i:CreateUnitInput!){ createUnit(input:$i){ id } }`,
@@ -727,6 +730,36 @@ async function loadBuildings(){
   S.buildings = d.listBuildings.items || [];
   if(!S.building && S.buildings.length) S.building = S.buildings[0].id;
 }
+
+/* ---- Plan del edificio: módulos contratados ---- */
+const MODULES=[
+  ["PACKAGES","Paquetes","Caseta registra, el residente recibe aviso y recoge"],
+  ["VISITS","Visitas","Pases QR, personal con horario, entradas y salidas"],
+  ["AMENITIES","Amenidades","Reservas con horarios, aforo y reglas"],
+  ["COMMUNITY","Avisos y reportes","Comunicados oficiales e incidencias de residentes"],
+  ["ASSEMBLIES","Asambleas","Convocatorias, asistencia y voto por indiviso"],
+  ["FINANCE","Finanzas","Cuotas, cargos, pagos, comprobantes y estado de cuenta"],
+  ["ASSISTANT","Asistente IA · residentes","Responde con el reglamento y los datos del residente"],
+  ["ADMIN_ASSISTANT","Asistente IA · administración","Cobranza, incidencias y avisos para la administración"],
+];
+const MOD_NAME=Object.fromEntries(MODULES.map(([k,n])=>[k,n]));
+const VIEW_MODULE={packages:"PACKAGES",visits:"VISITS",amenities:"AMENITIES",finance:"FINANCE",announcements:"COMMUNITY",reports:"COMMUNITY",assemblies:"ASSEMBLIES"};
+function planOf(id){ const b=S.buildings.find(x=>x.id===(id||S.building)); return (b&&b.plan)||null; }
+/** Sin plan conocido cuenta como contratado; el backend rechaza lo que no lo esté. */
+function has(m, id){ const p=planOf(id); return !p || p.modules.includes(m); }
+function isSuperAdmin(){
+  try{ const g=JSON.parse(atob(S.idToken.split(".")[1].replace(/-/g,"+").replace(/_/g,"/")))["cognito:groups"]||[]; return g.includes("superadmins"); }
+  catch(e){ return false; }
+}
+function applyPlan(){
+  document.querySelectorAll(".nav-item").forEach(n=>{ const m=VIEW_MODULE[n.dataset.view]; n.style.display = m && !has(m) ? "none" : ""; });
+  const ab=$("#astBtn"); if(ab) ab.style.display = has("ADMIN_ASSISTANT") ? "" : "none";
+  const m=VIEW_MODULE[S.view];
+  if(m && !has(m)){
+    S.view="overview";
+    document.querySelectorAll(".nav-item").forEach(x=>x.classList.toggle("active", x.dataset.view==="overview"));
+  }
+}
 async function loadBuildingData(){
   if(!S.building){ S.towers=[];S.units=[];S.residents=[];S.guards=[];S.admins=[]; return; }
   const [t,u,r,g,a] = await Promise.all([
@@ -754,6 +787,7 @@ async function render(){
   sel.innerHTML = S.buildings.length
     ? S.buildings.map(b=>`<option value="${b.id}" ${b.id===S.building?"selected":""}>${esc(b.name)}</option>`).join("")
     : `<option>— sin edificios —</option>`;
+  applyPlan();
 
   if(S.view==="overview") return renderOverview();
   if(S.view==="packages") return renderPackages();
@@ -798,17 +832,18 @@ async function renderOverview(){
   if(!S.building){ return emptyState("home","Crea o selecciona un edificio para ver el resumen"); }
   const b=S.building, today=mxToday(), period=today.slice(0,7);
   const in7=new Date(Date.now()+7*86400000).toLocaleDateString("en-CA",{timeZone:"America/Mexico_City"});
-  const pk = st=> safe(gql(Q.listPackages,{b,s:st}).then(d=>d.listPackagesByStatus.items||[]),[]);
+  const on = (m, p, fb)=> has(m) ? safe(p(), fb) : Promise.resolve(fb);
+  const pk = st=> on("PACKAGES", ()=>gql(Q.listPackages,{b,s:st}).then(d=>d.listPackagesByStatus.items||[]),[]);
   const [pkgLists, visits, resv, reports, maint, annc, duty, summary, balances] = await Promise.all([
     Promise.all(STATUSES.map(pk)),
-    safe(gql(Q.listActiveVisits,{b}).then(d=>d.listActiveVisits.items||[]),[]),
-    safe(gql(Q.listReservations,{b,f:today,t:in7}).then(d=>d.listReservations.items||[]),[]),
-    safe(gql(Q.listReports,{b}).then(d=>d.listReports.items||[]),[]),
+    on("VISITS", ()=>gql(Q.listActiveVisits,{b}).then(d=>d.listActiveVisits.items||[]),[]),
+    on("AMENITIES", ()=>gql(Q.listReservations,{b,f:today,t:in7}).then(d=>d.listReservations.items||[]),[]),
+    on("COMMUNITY", ()=>gql(Q.listReports,{b}).then(d=>d.listReports.items||[]),[]),
     safe(gql(Q.listMaintenance,{b}).then(d=>d.listMaintenance.items||[]),[]),
-    safe(gql(Q.listAnnouncements,{b}).then(d=>d.listAnnouncements.items||[]),[]),
+    on("COMMUNITY", ()=>gql(Q.listAnnouncements,{b}).then(d=>d.listAnnouncements.items||[]),[]),
     safe(gql(Q.getOnDuty,{b}).then(d=>d.getOnDuty||[]),[]),
-    safe(gql(OV_Q.summary,{b,p:period}).then(d=>d.getFinanceSummary),null),
-    safe(gql(OV_Q.balances,{b}).then(d=>d.listBalances.items||[]),[]),
+    on("FINANCE", ()=>gql(OV_Q.summary,{b,p:period}).then(d=>d.getFinanceSummary),null),
+    on("FINANCE", ()=>gql(OV_Q.balances,{b}).then(d=>d.listBalances.items||[]),[]),
   ]);
   const counts={}; STATUSES.forEach((st,i)=>counts[st]=pkgLists[i].length);
   const pending=[...pkgLists[0],...pkgLists[1]].sort((x,y)=>new Date(x.createdAt)-new Date(y.createdAt));
@@ -848,10 +883,10 @@ async function renderOverview(){
   const todayBody = `
       <div class="ov-sub">En turno ahora</div>
       ${duty.length?duty.map(p=>ovRow(esc(p.personName), esc(ROLE_LABEL[p.role]||p.role), p.phone?`<span class="muted">${esc(p.phone)}</span>`:"")).join(""):ovEmpty("Nadie registrado en turno.")}
-      <div class="ov-sub">Visitas dentro (${visits.length})</div>
-      ${visits.length?visits.slice(0,4).map(v=>ovRow(esc(v.visitorName), `${esc(v.towerName||"")} ${esc(v.unitNumber||"")}`, `<span class="muted">${new Date(v.checkInAt).toLocaleTimeString("es-MX",{hour:"2-digit",minute:"2-digit"})}</span>`)).join(""):ovEmpty("No hay visitas dentro.")}
-      <div class="ov-sub">Reservas de hoy (${resToday.length})</div>
-      ${resToday.length?resToday.slice(0,4).map(r=>ovRow(esc(r.amenityName), `${esc(r.residentName||"")} · ${esc(r.towerName||"")} ${esc(r.unitNumber||"")}`, `<span class="pill">${r.startTime}–${r.endTime}</span>`)).join(""):ovEmpty(resNext.length?`Sin reservas hoy · ${resNext.length} en los próximos 7 días.`:"Sin reservas hoy.")}`;
+      ${has("VISITS")?`<div class="ov-sub">Visitas dentro (${visits.length})</div>
+      ${visits.length?visits.slice(0,4).map(v=>ovRow(esc(v.visitorName), `${esc(v.towerName||"")} ${esc(v.unitNumber||"")}`, `<span class="muted">${new Date(v.checkInAt).toLocaleTimeString("es-MX",{hour:"2-digit",minute:"2-digit"})}</span>`)).join(""):ovEmpty("No hay visitas dentro.")}`:""}
+      ${has("AMENITIES")?`<div class="ov-sub">Reservas de hoy (${resToday.length})</div>
+      ${resToday.length?resToday.slice(0,4).map(r=>ovRow(esc(r.amenityName), `${esc(r.residentName||"")} · ${esc(r.towerName||"")} ${esc(r.unitNumber||"")}`, `<span class="pill">${r.startTime}–${r.endTime}</span>`)).join(""):ovEmpty(resNext.length?`Sin reservas hoy · ${resNext.length} en los próximos 7 días.`:"Sin reservas hoy.")}`:""}`;
 
   const repBody = openRep.length ? openRep.slice(0,5).map(r=>ovRow(esc(r.category||"Incidencia"), `${esc((r.description||"").slice(0,70))}${(r.description||"").length>70?"…":""}<br>${esc(r.residentName||"")} · ${esc(r.towerName||"")} ${esc(r.unitNumber||"")}`, `<span class="muted">${fmtDate(r.createdAt)}</span>`)).join("") : ovEmpty("Sin incidencias abiertas.");
   const mBody = maintOpen.length ? maintOpen.slice(0,5).map(m=>ovRow(`<i class="prio" style="background:${PRIO_COLOR[m.priority]||"#64748b"}"></i>${esc(m.title)}`, `${esc(m.area||"")}${m.assignedTo?" · "+esc(m.assignedTo):""}`, `<span class="pill">${esc(MAINT_LABEL[m.status])}${m.scheduledDate?" · "+fmtDate(m.scheduledDate+"T12:00:00"):""}</span>`)).join("") : ovEmpty("Sin trabajos pendientes.");
@@ -864,20 +899,20 @@ async function renderOverview(){
       <button class="btn btn-ghost btn-sm" id="ovRefresh">${icon('clock',14)} Actualizar</button>
     </div>
     <div class="stats ov-kpis">
-      ${kpi('package','Por entregar',pending.length, stale?`${stale} con 3+ días`:'Al día','packages', stale?'warn':'')}
-      ${kpi('user','Visitas',visits.length,'Dentro ahora','visits')}
-      ${kpi('calendar','Reservas hoy',resToday.length,`${resNext.length} próximos 7 días`,'amenities')}
-      ${kpi('alert','Incidencias',openRep.length, openRep.length?'Abiertas':'Sin pendientes','reports', openRep.length?'warn':'')}
-      ${kpi('inbox','Cobranza',pct==null?'—':pct+'%', summary?`${MXN(summary.totalCollected)} cobrado`:'Sin configurar','finance')}
+      ${has("PACKAGES")?kpi('package','Por entregar',pending.length, stale?`${stale} con 3+ días`:'Al día','packages', stale?'warn':''):""}
+      ${has("VISITS")?kpi('user','Visitas',visits.length,'Dentro ahora','visits'):""}
+      ${has("AMENITIES")?kpi('calendar','Reservas hoy',resToday.length,`${resNext.length} próximos 7 días`,'amenities'):""}
+      ${has("COMMUNITY")?kpi('alert','Incidencias',openRep.length, openRep.length?'Abiertas':'Sin pendientes','reports', openRep.length?'warn':''):""}
+      ${has("FINANCE")?kpi('inbox','Cobranza',pct==null?'—':pct+'%', summary?`${MXN(summary.totalCollected)} cobrado`:'Sin configurar','finance'):""}
       ${kpi('users','Residentes',S.residents.length,`${occupied}/${S.units.length} unidades ocupadas`,'residents')}
     </div>
     <div class="ov-grid">
-      ${ovCard('Paquetes','package','packages',pkgBody)}
-      ${ovCard(`Finanzas · ${esc(monthName)}`,'card','finance',finBody)}
-      ${ovCard('Hoy en el edificio','clock','visits',todayBody)}
-      ${ovCard('Incidencias abiertas','alert','reports',repBody)}
+      ${has("PACKAGES")?ovCard('Paquetes','package','packages',pkgBody):""}
+      ${has("FINANCE")?ovCard(`Finanzas · ${esc(monthName)}`,'card','finance',finBody):""}
+      ${ovCard('Hoy en el edificio','clock',has("VISITS")?'visits':'operations',todayBody)}
+      ${has("COMMUNITY")?ovCard('Incidencias abiertas','alert','reports',repBody):""}
       ${ovCard('Mantenimiento','tool','operations',mBody)}
-      ${ovCard('Avisos recientes','inbox','announcements',aBody)}
+      ${has("COMMUNITY")?ovCard('Avisos recientes','inbox','announcements',aBody):""}
     </div>
     <div class="card" id="ovAll"><div class="card-head"><h3>Todos tus edificios (${S.buildings.length})</h3></div>
       <div class="card-body"><div class="loading"><div class="spinner"></div>Cargando…</div></div></div>`;
@@ -893,9 +928,9 @@ async function renderOverview(){
   const list=S.buildings.slice(0,20);
   const rows=await Promise.all(list.map(async bd=>{
     const [r1,r2,rep,res]=await Promise.all([
-      safe(gql(Q.listPackages,{b:bd.id,s:"RECIBIDO"}).then(d=>d.listPackagesByStatus.items.length),0),
-      safe(gql(Q.listPackages,{b:bd.id,s:"NOTIFICADO"}).then(d=>d.listPackagesByStatus.items.length),0),
-      safe(gql(Q.listReports,{b:bd.id}).then(d=>d.listReports.items.filter(x=>x.status==="OPEN").length),0),
+      has("PACKAGES",bd.id)?safe(gql(Q.listPackages,{b:bd.id,s:"RECIBIDO"}).then(d=>d.listPackagesByStatus.items.length),0):0,
+      has("PACKAGES",bd.id)?safe(gql(Q.listPackages,{b:bd.id,s:"NOTIFICADO"}).then(d=>d.listPackagesByStatus.items.length),0):0,
+      has("COMMUNITY",bd.id)?safe(gql(Q.listReports,{b:bd.id}).then(d=>d.listReports.items.filter(x=>x.status==="OPEN").length),0):0,
       safe(gql(Q.listResidents,{b:bd.id}).then(d=>d.listResidents.items.length),0),
     ]);
     return {bd, pend:r1+r2, rep, res};
@@ -928,6 +963,7 @@ let finTab="receipts", rcptFilter="PENDING", finCache={receipts:[],balances:[]};
 
 async function refreshReceiptCount(){
   const el=$("#rcptCount"); if(!el||!S.building) return;
+  if(!has("FINANCE")){ el.style.display="none"; return; }
   try{ const d=await gql(FQ.receipts,{b:S.building,s:"PENDING"}); const n=d.listPaymentReceipts.items.length; el.textContent=n||""; el.style.display=n?"inline-block":"none"; }
   catch(e){ el.style.display="none"; }
 }
@@ -1675,7 +1711,7 @@ async function renderGuards(){
       </div>
     </div>
     <div class="card" style="margin-top:18px">
-      <div class="card-head"><h3>Administradores del edificio</h3>
+      <div class="card-head"><h3>Administradores del edificio${(()=>{ const p=planOf(); return p&&p.adminSeats!=null?` <span class="pill">${(S.admins||[]).length} de ${p.adminSeats} en tu plan</span>`:""; })()}</h3>
         <button class="btn btn-sm" onclick="adminForm()">+ Nuevo administrador</button></div>
       <div class="card-body">
         <div class="muted" style="font-size:13px;padding:14px 22px 4px">Solo estas personas pueden administrar este edificio. No ven otros edificios.</div>
@@ -1783,18 +1819,58 @@ async function renderBuildings(){
         <button class="btn btn-sm" onclick="buildingForm()">+ Nuevo edificio</button></div>
       <div class="card-body">
         ${S.buildings.length? `<table>
-          <thead><tr><th>Nombre</th><th>Dirección</th><th>Creado</th><th></th></tr></thead>
+          <thead><tr><th>Nombre</th><th>Dirección</th><th>Plan</th><th>Creado</th><th></th></tr></thead>
           <tbody>${S.buildings.map(b=>`<tr>
             <td><strong>${esc(b.name)}</strong></td>
             <td class="muted">${esc(b.address)}</td>
+            <td>${planSummary(b)}</td>
             <td class="muted">${fmtDate(b.createdAt)}</td>
             <td><div class="row-actions">
+              ${isSuperAdmin()?`<button class="btn btn-ghost btn-sm" onclick="planForm('${b.id}')">Plan</button>`:""}
               <button class="btn btn-ghost btn-sm" onclick='buildingForm(${esc(JSON.stringify(b))})'>Editar</button>
               <button class="btn btn-danger btn-sm" onclick="delBuilding('${b.id}',${esc(JSON.stringify(b.name))})">Eliminar</button>
             </div></td>
           </tr>`).join("")}</tbody></table>` : emptyHtml("home","Crea tu primer edificio")}
       </div>
     </div>`;
+}
+function planSummary(b){
+  const p=b.plan; if(!p) return `<span class="muted">—</span>`;
+  const all=p.modules.length===MODULES.length;
+  const mods = all ? "Todos los módulos" : (p.modules.map(m=>MOD_NAME[m]||m).join(" · ") || "Solo funciones base");
+  const extra = [`${p.guardStations} ${p.guardStations===1?"caseta":"casetas"}`, p.adminSeats==null?"admins sin límite":`${p.adminSeats} ${p.adminSeats===1?"admin":"admins"}`].join(" · ");
+  return `<div style="font-size:13px;line-height:1.4">${esc(mods)}</div><div class="muted" style="font-size:12px">${esc(extra)}</div>`;
+}
+/** Solo UrbantIA: qué contrató el edificio. */
+function planForm(id){
+  const b=S.buildings.find(x=>x.id===id); if(!b) return;
+  const p=b.plan||{modules:MODULES.map(([k])=>k),guardStations:1,adminSeats:null};
+  openModal(`Plan · ${b.name}`,`
+    <div class="muted" style="margin-bottom:12px;font-size:13px">Siempre incluido: residentes, guardias, administradores, documentos y operación del edificio.</div>
+    <div class="pl-grid">${MODULES.map(([k,n,d])=>`
+      <label style="display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--border);border-radius:10px;cursor:pointer">
+        <input type="checkbox" class="pl_mod" value="${k}" ${p.modules.includes(k)?"checked":""} style="margin-top:3px;width:auto"/>
+        <span><strong>${esc(n)}</strong><br><span class="muted" style="font-size:12.5px">${esc(d)}</span></span>
+      </label>`).join("")}</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px">
+      <div class="field"><label>Casetas</label><input id="pl_gs" type="number" min="1" max="500" value="${p.guardStations||1}"/></div>
+      <div class="field"><label>Administradores (vacío = sin límite)</label><input id="pl_as" type="number" min="1" max="500" value="${p.adminSeats??""}" placeholder="Sin límite"/></div>
+    </div>`,
+    `<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="pl_save">Guardar plan</button>`);
+  $(".modal").classList.add("modal-wide");
+  $("#pl_save").onclick=async()=>{
+    const modules=[...document.querySelectorAll(".pl_mod:checked")].map(x=>x.value);
+    const gs=parseInt($("#pl_gs").value,10), asRaw=$("#pl_as").value.trim();
+    const adminSeats = asRaw==="" ? null : parseInt(asRaw,10);
+    if(!(gs>=1)){ toast("Casetas debe ser 1 o más","err"); return; }
+    if(adminSeats!==null && !(adminSeats>=1)){ toast("Administradores debe ser 1 o más, o vacío","err"); return; }
+    $("#pl_save").disabled=true;
+    try{
+      const d=await gql(M.setBuildingPlan,{i:{buildingId:id,modules,guardStations:gs,adminSeats}});
+      b.plan=d.setBuildingPlan.plan;
+      closeModal(); toast("Plan guardado"); render();
+    }catch(e){ toast(e.message,"err"); $("#pl_save").disabled=false; }
+  };
 }
 function buildingForm(b){
   const isEdit=!!b; b=b||{};
