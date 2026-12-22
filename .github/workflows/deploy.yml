@@ -11,7 +11,7 @@ permissions:
 env:
   TF_VERSION: "1.9.5"
   NODE_VERSION: "20"
-  AWS_REGION: "us-east-1"
+  AWS_REGION: "us-east-2"
   AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
 
 jobs:
@@ -51,6 +51,10 @@ jobs:
     name: Deploy to Dev
     runs-on: ubuntu-latest
     needs: build
+    # Off until the repo variable AWS_ACCOUNT_ID is set and the OIDC role
+    # (infra/modules/github-oidc) can read every resource and run the
+    # isolation tests. Until then dev is deployed with terraform locally.
+    if: ${{ vars.AWS_ACCOUNT_ID != '' }}
     environment: dev   # Enables environment protection rules in GitHub
 
     steps:
@@ -65,7 +69,7 @@ jobs:
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/packtrack-dev-github-actions
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/urbantia-dev-github-actions
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Setup Terraform ${{ env.TF_VERSION }}
