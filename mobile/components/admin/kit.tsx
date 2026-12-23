@@ -8,6 +8,7 @@ import { Feather } from '@expo/vector-icons';
 import { generateClient } from 'aws-amplify/api';
 import { useAuth } from '../../lib/hooks/useAuth';
 import { adminListBuildings } from '../../lib/graphql/admin';
+import { reportIfFault } from '../../lib/errors';
 import { colors, spacing, fontSize, radius, fonts } from '../../lib/theme';
 import { EmptyState, IconBubble, PressableScale, haptic, useSheetKeyboard } from '../ui';
 
@@ -45,8 +46,11 @@ export const shiftPeriod = (p: string, delta: number) => {
 export const shortDate = (iso: string) =>
   new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
 
-export const errMsg = (e: unknown, fallback = 'Intenta de nuevo.') =>
-  (e as { errors?: { message?: string }[] })?.errors?.[0]?.message || (e as Error)?.message || fallback;
+/** User-facing message for a caught error; real server faults are also reported to UrbantIA. */
+export const errMsg = (e: unknown, fallback = 'Intenta de nuevo.') => {
+  reportIfFault('admin', e);
+  return (e as { errors?: { message?: string }[] })?.errors?.[0]?.message || (e as Error)?.message || fallback;
+};
 
 // ─── Status vocab ────────────────────────────────────────────
 

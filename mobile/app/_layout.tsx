@@ -14,6 +14,9 @@ import {
   saveAdminBuilding,
 } from '../lib/hooks/useAuth';
 import { setupPushNotifications } from '../lib/notifications';
+import { installGlobalErrorHandler, setErrorContext } from '../lib/errors';
+
+installGlobalErrorHandler();
 import {
   useFonts,
   PlusJakartaSans_600SemiBold,
@@ -79,6 +82,11 @@ export default function RootLayout() {
     });
     return () => unsubscribe();
   }, []);
+
+  // Failures reported to UrbantIA carry the building and the screen.
+  useEffect(() => {
+    setErrorContext(user?.buildingId ?? null, segments.join('/') || 'app');
+  }, [user?.buildingId, segments]);
 
   // Auth-based navigation guard
   useEffect(() => {

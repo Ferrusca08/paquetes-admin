@@ -7,8 +7,9 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useModules, MODULE_NAMES } from '../../../lib/hooks/useModules';
 import { adminCreateAnnouncement, adminDeleteAnnouncement, adminListAnnouncements } from '../../../lib/graphql/admin';
 import { useAuth } from '../../../lib/hooks/useAuth';
+import { supportUnread } from '../../../lib/support';
 import { colors, spacing, fontSize, radius } from '../../../lib/theme';
-import { Button, Card, EmptyState, ListItem, PageHeader, SectionHeader, haptic, useTabBarSpace } from '../../../components/ui';
+import { Badge, Button, Card, EmptyState, ListItem, PageHeader, SectionHeader, haptic, useTabBarSpace } from '../../../components/ui';
 import { BuildingGate, BuildingSwitcher, Sheet, adminClient, errMsg, shortDate, useAdminBuilding } from '../../../components/admin/kit';
 
 type Announcement = { id: string; title: string; body: string; createdAt: string };
@@ -54,6 +55,12 @@ function More() {
   }, [buildingId, com]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  // Replies from UrbantIA the admin hasn't opened yet.
+  const [unread, setUnread] = useState(0);
+  useFocusEffect(useCallback(() => {
+    if (buildingId) supportUnread(buildingId).then(setUnread).catch(() => {});
+  }, [buildingId]));
 
   const post = async () => {
     if (!buildingId || !title.trim() || !body.trim()) return;
@@ -159,6 +166,17 @@ function More() {
             ))}
           </View>
         )}
+
+        <SectionHeader title="Ayuda" />
+        <ListItem
+          icon="life-buoy"
+          iconColor={colors.primary}
+          iconBg={colors.primaryLight}
+          title="Reportar un problema"
+          subtitle={unread ? `${unread} ${unread === 1 ? 'respuesta nueva' : 'respuestas nuevas'} de UrbantIA` : 'Escríbenos si algo falla o quieres cambiar funciones'}
+          right={unread ? <Badge label={String(unread)} color={colors.white} bg={colors.primary} /> : undefined}
+          onPress={() => router.push('/(admin)/support')}
+        />
 
         <SectionHeader title="Cuenta" />
         <ListItem icon="log-out" iconColor="#C4262B" iconBg={colors.errorLight} title="Cerrar sesión" onPress={confirmSignOut} />

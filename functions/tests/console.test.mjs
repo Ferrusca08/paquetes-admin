@@ -103,7 +103,15 @@ after(async () => {
     }
     start = r.LastEvaluatedKey;
   } while (start);
-  for (const w of [who.resident, who.admin, who.guard]) {
+  // The foreign admin's report has no building: it lands under PLATFORM.
+  const plat = await ddb.send(
+    new QueryCommand({
+      TableName: TABLE, KeyConditionExpression: "PK = :pk AND begins_with(SK, :sk)", FilterExpression: "contains(message, :run)",
+      ExpressionAttributeValues: { ":pk": "PLATFORM", ":sk": "ERR#", ":run": RUN }, ProjectionExpression: "PK, SK",
+    }),
+  );
+  for (const k of plat.Items || []) await ddb.send(new DeleteCommand({ TableName: TABLE, Key: k }));
+  for (const w of [who.resident, who.admin, who.otherAdmin, who.guard]) {
     if (!w) continue;
     const r = await ddb.send(new QueryCommand({ TableName: TABLE, KeyConditionExpression: "PK = :pk", ExpressionAttributeValues: { ":pk": `ERRQ#${w.sub}` }, ProjectionExpression: "PK, SK" }));
     for (const k of r.Items || []) await ddb.send(new DeleteCommand({ TableName: TABLE, Key: k }));

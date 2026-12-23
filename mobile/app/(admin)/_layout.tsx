@@ -28,6 +28,7 @@ export default function AdminLayout() {
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="assistant" options={detail('Asistente')} />
+      <Stack.Screen name="support" options={detail('Reportar un problema')} />
     </Stack>
   );
 }
