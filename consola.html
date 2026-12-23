@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="robots" content="noindex" />
+<title>Consola UrbantIA</title>
+<link rel="icon" href="favicon.png" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+<style>
+  :root{
+    --bg:#0f172a; --surface:#fff; --surface2:#f8fafc; --border:#e2e8f0; --text:#0f172a; --muted:#64748b; --slate:#334155;
+    --primary:#4f46e5; --primary-d:#4338ca; --primary-l:#eef2ff; --green:#16a34a; --green-l:#dcfce7; --amber:#b45309; --amber-l:#fef3c7;
+    --red:#dc2626; --red-l:#fee2e2; --r:12px; --display:"Plus Jakarta Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--surface2);color:var(--text);font-size:14px;line-height:1.5}
+  button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit;font-size:inherit}
+  input,select,textarea{font-family:inherit;font-size:14px;color:var(--text)}
+  a{color:var(--primary)}
+  .num{font-variant-numeric:tabular-nums}
+  [hidden]{display:none!important}
+  :focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+
+  /* Login / gate */
+  .gate{min-height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#0f172a,#1e1b4b);padding:24px}
+  .gate-card{width:100%;max-width:400px;background:#fff;border-radius:18px;padding:36px 32px;box-shadow:0 30px 80px rgba(0,0,0,.35)}
+  .gate-card h1{font:800 24px var(--display);text-align:center}
+  .gate-card h1 span{color:var(--primary)}
+  .gate-card p.sub{text-align:center;color:var(--muted);margin:4px 0 26px;font-size:13px}
+  .gate-card .err{color:var(--red);font-size:13px;margin-top:10px;min-height:18px}
+
+  /* Fields */
+  .field{margin-bottom:14px}
+  .field label,.lbl{display:block;font-size:12px;font-weight:600;color:var(--slate);margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em}
+  .field input,.field select,.field textarea{width:100%;min-height:42px;padding:10px 12px;border:1.5px solid var(--border);border-radius:10px;background:#fff}
+  .field textarea{min-height:90px;resize:vertical}
+  .field input:focus,.field select:focus,.field textarea:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-l)}
+  .field small{display:block;color:var(--muted);font-size:12px;margin-top:4px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:0 14px}
+
+  /* Buttons */
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:8px 16px;border-radius:10px;font-weight:600;font-size:14px;transition:background-color .15s,border-color .15s}
+  .btn-primary{background:var(--primary);color:#fff}
+  .btn-primary:hover{background:var(--primary-d)}
+  .btn-ghost{background:#fff;border:1.5px solid var(--border);color:var(--slate)}
+  .btn-ghost:hover{border-color:#cbd5e1;background:var(--surface2)}
+  .btn-danger{background:#fff;border:1.5px solid #fecaca;color:var(--red)}
+  .btn-danger:hover{background:var(--red-l)}
+  .btn-ok{background:#fff;border:1.5px solid #bbf7d0;color:var(--green)}
+  .btn-ok:hover{background:var(--green-l)}
+  .btn-sm{min-height:32px;padding:4px 12px;font-size:13px;border-radius:8px}
+  .btn-block{width:100%}
+  .btn[disabled]{opacity:.55;pointer-events:none}
+
+  /* Shell */
+  .top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:16px;height:60px;padding:0 24px;background:var(--bg);color:#fff}
+  .brand{font:800 17px var(--display);letter-spacing:-.01em;white-space:nowrap}
+  .brand span{color:#a5b4fc}
+  .brand em{font-style:normal;font-weight:600;color:#94a3b8;margin-left:8px;font-size:13px}
+  .tabs{display:flex;gap:2px;margin-left:12px}
+  .tabs button{height:60px;padding:0 14px;color:#cbd5e1;font-weight:600;border-bottom:2px solid transparent}
+  .tabs button:hover{color:#fff}
+  .tabs button[aria-selected="true"]{color:#fff;border-bottom-color:#a5b4fc}
+  .tabs .pill{display:inline-block;min-width:20px;padding:0 6px;margin-left:6px;border-radius:999px;background:#ef4444;color:#fff;font-size:11px;line-height:18px;text-align:center}
+  .top-r{margin-left:auto;display:flex;align-items:center;gap:12px}
+  .top-r select{height:34px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#fff;padding:0 8px}
+  .top-r .who{font-size:13px;color:#94a3b8}
+  .top-r a,.top-r button{color:#cbd5e1;font-size:13px;font-weight:600;text-decoration:none}
+  .top-r a:hover,.top-r button:hover{color:#fff}
+  main{max-width:1320px;margin:0 auto;padding:24px}
+  .head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:18px;flex-wrap:wrap}
+  .head h1{font:800 24px var(--display);letter-spacing:-.02em}
+  .head p{color:var(--muted)}
+
+  /* KPI */
+  .kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-bottom:20px}
+  .kpi{background:#fff;border:1px solid var(--border);border-radius:var(--r);padding:14px 16px}
+  .kpi b{display:block;font:800 24px var(--display);letter-spacing:-.02em;line-height:1.2}
+  .kpi span{font-size:12.5px;color:var(--muted)}
+  .kpi small{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+  .kpi.warn b{color:var(--red)}
+
+  /* Cards & tables */
+  .card{background:#fff;border:1px solid var(--border);border-radius:var(--r);overflow:hidden}
+  .card-h{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--border)}
+  .card-h h2{font:700 15px var(--display)}
+  .card-b{padding:16px}
+  .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .toolbar input[type=search]{height:36px;min-width:240px;padding:0 12px;border:1.5px solid var(--border);border-radius:9px}
+  .toolbar select{height:36px;padding:0 10px;border:1.5px solid var(--border);border-radius:9px;background:#fff}
+  table{width:100%;border-collapse:collapse}
+  th{position:sticky;top:0;background:var(--surface2);text-align:left;font-size:11.5px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:10px 12px;border-bottom:1px solid var(--border);white-space:nowrap}
+  th.r,td.r{text-align:right}
+  td{padding:12px;border-bottom:1px solid #f1f5f9;vertical-align:middle}
+  tbody tr.click{cursor:pointer}
+  tbody tr.click:hover{background:#f8faff}
+  td .t{font-weight:700}
+  td .s{font-size:12.5px;color:var(--muted)}
+  .table-wrap{overflow:auto}
+  .empty{padding:40px 16px;text-align:center;color:var(--muted)}
+
+  /* Badges & chips */
+  .badge{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}
+  .badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+  .b-ok{background:var(--green-l);color:#15803d}
+  .b-off{background:var(--red-l);color:#b91c1c}
+  .b-warn{background:var(--amber-l);color:var(--amber)}
+  .b-info{background:var(--primary-l);color:var(--primary-d)}
+  .b-mute{background:#f1f5f9;color:var(--slate)}
+  .chips{display:flex;flex-wrap:wrap;gap:4px}
+  .chip{padding:1px 7px;border-radius:6px;background:#f1f5f9;color:var(--slate);font-size:11.5px;font-weight:600;white-space:nowrap}
+  .bar{height:6px;border-radius:6px;background:#eef2f7;overflow:hidden;min-width:60px}
+  .bar i{display:block;height:100%;background:var(--primary)}
+
+  /* Detail */
+  .back{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-weight:600;margin-bottom:10px}
+  .back:hover{color:var(--text)}
+  .dgrid{display:grid;grid-template-columns:1.1fr .9fr;gap:16px;margin-bottom:16px}
+  .facts{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+  .fact b{display:block;font:800 20px var(--display)}
+  .fact span{font-size:12.5px;color:var(--muted)}
+  .lines .ln{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px dashed var(--border)}
+  .lines .ln:last-child{border:0}
+  .lines .tot{font-weight:800;font-size:16px;border-top:1px solid var(--border);border-bottom:0;padding-top:10px;margin-top:4px}
+  .ugrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .u{padding:10px 12px;border-radius:10px;background:var(--surface2)}
+  .u b{display:block;font:800 18px var(--display)}
+  .u span{font-size:12px;color:var(--muted)}
+  .hist{display:flex;align-items:flex-end;gap:10px;height:120px;padding-top:6px}
+  .hist .col{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0}
+  .hist .stk{width:100%;max-width:46px;display:flex;flex-direction:column-reverse;border-radius:6px 6px 2px 2px;overflow:hidden;background:#f1f5f9;height:90px}
+  .hist .stk i{display:block}
+  .hist small{font-size:11.5px;color:var(--muted)}
+  .legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-top:8px;flex-wrap:wrap}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+  .errs .e{padding:10px 0;border-bottom:1px solid #f1f5f9}
+  .errs .e:last-child{border:0}
+  .errs .e-h{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .errs .e-h code{font-size:12px;background:#f1f5f9;padding:1px 6px;border-radius:5px}
+  .errs .e-m{margin-top:4px}
+  .errs details{margin-top:4px}
+  .errs summary{cursor:pointer;color:var(--muted);font-size:12.5px}
+  .errs pre{white-space:pre-wrap;word-break:break-word;font-size:12px;background:#0f172a;color:#e2e8f0;border-radius:8px;padding:10px;margin-top:6px;max-height:220px;overflow:auto}
+  .tk{border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:10px}
+  .tk-h{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+  .tk-h b{font-weight:700}
+  .tk p.body{margin:6px 0;white-space:pre-wrap}
+  .tk .meta{font-size:12.5px;color:var(--muted)}
+  .rep{margin:8px 0 0 14px;padding:8px 12px;border-left:3px solid var(--border);background:var(--surface2);border-radius:0 8px 8px 0}
+  .rep.staff{border-left-color:var(--primary);background:var(--primary-l)}
+  .rep .meta{font-size:12px}
+  .tk form{display:flex;gap:8px;margin-top:10px}
+  .tk form input{flex:1;min-height:36px;padding:6px 10px;border:1.5px solid var(--border);border-radius:8px}
+  .notes{white-space:pre-wrap;color:var(--slate)}
+
+  /* Dialogs */
+  dialog{border:0;border-radius:16px;padding:0;width:min(720px,calc(100vw - 32px));max-height:calc(100vh - 48px);box-shadow:0 30px 80px rgba(15,23,42,.35)}
+  dialog::backdrop{background:rgba(15,23,42,.5)}
+  .dlg-h{display:flex;align-items:center;justify-content:space-between;padding:18px 22px;border-bottom:1px solid var(--border)}
+  .dlg-h h2{font:800 18px var(--display)}
+  .dlg-b{padding:20px 22px;max-height:calc(100vh - 210px);overflow:auto}
+  .dlg-f{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 22px;border-top:1px solid var(--border);background:var(--surface2)}
+  .dlg-f .price{font-size:13px;color:var(--muted)}
+  .dlg-f .price b{font:800 20px var(--display);color:var(--text)}
+  .x{width:36px;height:36px;border-radius:8px;font-size:22px;line-height:1;color:var(--muted)}
+  .x:hover{background:var(--surface2);color:var(--text)}
+  .mods{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .mod{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1.5px solid var(--border);border-radius:10px;cursor:pointer;min-height:44px}
+  .mod:has(input:checked){border-color:var(--primary);background:#f8f9ff}
+  .mod input{margin-top:3px;width:16px;height:16px;accent-color:var(--primary)}
+  .mod b{display:block;font-size:13.5px}
+  .mod small{color:var(--muted);font-size:12px}
+  .presets{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+  .sec-t{font:700 13px var(--display);margin:18px 0 10px;color:var(--slate)}
+  .sec-t:first-child{margin-top:0}
+  .form-err{color:var(--red);font-size:13px}
+  .steps{list-style:none;font-size:13.5px}
+  .steps li{padding:4px 0;color:var(--muted)}
+  .steps li.done{color:var(--green)}
+  .steps li.run{color:var(--text);font-weight:600}
+  .steps li.fail{color:var(--red)}
+
+  .toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);opacity:0;pointer-events:none;z-index:100;padding:11px 18px;border-radius:12px;background:#0f172a;color:#fff;font-weight:600;box-shadow:0 12px 30px rgba(0,0,0,.25);transition:opacity .2s,transform .25s}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .toast.err{background:var(--red)}
+  .loading{padding:60px;text-align:center;color:var(--muted)}
+
+  @media (max-width:1100px){.kpis{grid-template-columns:repeat(3,1fr)}.dgrid{grid-template-columns:1fr}.facts,.ugrid{grid-template-columns:repeat(2,1fr)}}
+  @media (max-width:760px){.top{flex-wrap:wrap;height:auto;padding:10px 16px;gap:8px}.tabs{order:3;width:100%;margin:0;overflow:auto}.tabs button{height:44px}main{padding:16px}.kpis{grid-template-columns:1fr 1fr}.grid2,.grid3,.mods{grid-template-columns:1fr}.toolbar input[type=search]{min-width:0;flex:1}}
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<!-- Login -->
+<section class="gate" id="login" hidden>
+  <form class="gate-card" id="loginForm">
+    <h1>Urbant<span>IA</span></h1>
+    <p class="sub">Consola de operación · solo equipo UrbantIA</p>
+    <div class="field"><label for="email">Correo</label><input id="email" type="email" autocomplete="username" required /></div>
+    <div class="field"><label for="password">Contraseña</label><input id="password" type="password" autocomplete="current-password" required /></div>
+    <button class="btn btn-primary btn-block" id="loginBtn">Entrar</button>
+    <p class="err" id="loginErr" role="alert"></p>
+  </form>
+</section>
+
+<!-- Not UrbantIA staff -->
+<section class="gate" id="denied" hidden>
+  <div class="gate-card" style="text-align:center">
+    <h1>Urbant<span>IA</span></h1>
+    <p class="sub" style="margin-bottom:18px">Esta consola es solo para el equipo de UrbantIA. Tu cuenta es de administración de condominio.</p>
+    <a class="btn btn-primary btn-block" href="index.html">Ir al panel del condominio</a>
+    <button class="btn btn-ghost btn-block" style="margin-top:8px" onclick="logout()">Cerrar sesión</button>
+  </div>
+</section>
+
+<!-- App -->
+<div id="app" hidden>
+  <header class="top">
+    <div class="brand">Urbant<span>IA</span><em>Consola</em></div>
+    <nav class="tabs" role="tablist" aria-label="Secciones">
+      <button role="tab" data-tab="tenants" aria-selected="true">Condominios</button>
+      <button role="tab" data-tab="tickets" aria-selected="false">Reportes de problemas<span class="pill" id="tkPill" hidden></span></button>
+      <button role="tab" data-tab="platform" aria-selected="false">Fallas sin condominio</button>
+      <button role="tab" data-tab="aws" aria-selected="false">Costo AWS</button>
+    </nav>
+    <div class="top-r">
+      <label class="sr" for="month" style="position:absolute;left:-9999px">Mes</label>
+      <select id="month" aria-label="Mes"></select>
+      <span class="who" id="who"></span>
+      <a href="index.html">Panel</a>
+      <button onclick="logout()">Salir</button>
+    </div>
+  </header>
+  <main id="main"><div class="loading">Cargando…</div></main>
+</div>
+
+<!-- New tenant / edit plan -->
+<dialog id="dlgTenant" aria-labelledby="dlgTenantH">
+  <form method="dialog" id="tenantForm" novalidate>
+    <div class="dlg-h"><h2 id="dlgTenantH">Nuevo condominio</h2><button type="button" class="x" data-close aria-label="Cerrar">×</button></div>
+    <div class="dlg-b">
+      <div id="tfData">
+        <p class="sec-t">Condominio</p>
+        <div class="grid2">
+          <div class="field"><label for="tName">Nombre</label><input id="tName" required maxlength="120" /></div>
+          <div class="field"><label for="tAddr">Dirección</label><input id="tAddr" required maxlength="200" /></div>
+        </div>
+      </div>
+      <div id="tfPlan">
+      <p class="sec-t">Lo que contrató</p>
+      <div class="grid3">
+        <div class="field"><label for="tUnits">Departamentos</label><input id="tUnits" type="number" min="1" max="20000" inputmode="numeric" /><small>Se cobran mínimo 40</small></div>
+        <div class="field"><label for="tCas">Casetas</label><input id="tCas" type="number" min="1" max="500" value="1" inputmode="numeric" /></div>
+        <div class="field"><label for="tSeats">Administradores</label><input id="tSeats" type="number" min="1" max="500" value="1" inputmode="numeric" /><small>Vacío = sin límite</small></div>
+      </div>
+      <span class="lbl">Funciones</span>
+      <div class="presets">
+        <button type="button" class="btn btn-ghost btn-sm" data-preset="PACKAGES,VISITS">Caseta</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-preset="PACKAGES,VISITS,AMENITIES,COMMUNITY,ASSEMBLIES">Caseta + Comunidad</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-preset="ALL">Todo</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-preset="">Ninguna</button>
+      </div>
+      <div class="mods" id="tMods"></div>
+      </div>
+      <div id="tfContact">
+        <p class="sec-t">Contacto para cobro y avisos</p>
+        <div class="grid3">
+          <div class="field"><label for="cName">Nombre</label><input id="cName" maxlength="120" /></div>
+          <div class="field"><label for="cEmail">Correo</label><input id="cEmail" type="email" maxlength="120" /></div>
+          <div class="field"><label for="cPhone">Teléfono</label><input id="cPhone" type="tel" maxlength="30" /></div>
+        </div>
+      </div>
+      <div id="tfAdmin">
+        <p class="sec-t">Primer administrador</p>
+        <div class="grid2">
+          <div class="field"><label for="aName">Nombre completo</label><input id="aName" maxlength="120" /></div>
+          <div class="field"><label for="aEmail">Correo</label><input id="aEmail" type="email" maxlength="120" /><small>Le llega una invitación con contraseña temporal</small></div>
+        </div>
+      </div>
+      <div id="tfNotes" class="field"><label for="tNotes">Notas internas</label><textarea id="tNotes" maxlength="2000" placeholder="Fecha de arranque, acuerdos de precio, contacto de la mesa directiva…"></textarea></div>
+      <ol class="steps" id="tSteps" hidden></ol>
+      <p class="form-err" id="tErr" role="alert"></p>
+    </div>
+    <div class="dlg-f">
+      <span class="price">Mensualidad <b class="num" id="tPrice">$0</b> + IVA</span>
+      <div style="display:flex;gap:8px"><button type="button" class="btn btn-ghost" data-close>Cancelar</button><button class="btn btn-primary" id="tSave">Dar de alta</button></div>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+/* ============================================================
+   CONFIG (valores públicos de cliente — no secretos; los mismos del panel)
+   ============================================================ */
+const CFG = {
+  clientId: "6l6cvoi2mcvsq448bsa3gps9j3",
+  cognito: "https://cognito-idp.us-east-2.amazonaws.com/",
+  graphql: "https://nzv7wdptsncrbanlu2gfpkkkum.appsync-api.us-east-2.amazonaws.com/graphql",
+};
+const MODULES = [
+  ["PACKAGES", "Paquetes", "Caseta registra, residente recibe aviso"],
+  ["VISITS", "Visitas", "Pases QR y control en caseta"],
+  ["AMENITIES", "Amenidades", "Reservas con horarios y aforo"],
+  ["COMMUNITY", "Comunidad", "Avisos y reportes de residentes"],
+  ["ASSEMBLIES", "Asambleas", "Convocatoria, quórum y votación"],
+  ["FINANCE", "Finanzas", "Cargos, pagos y estados de cuenta"],
+  ["ASSISTANT", "IA residentes", "Asistente para residentes"],
+  ["ADMIN_ASSISTANT", "IA administración", "Asistente para la administración"],
+];
+const MOD_LABEL = Object.fromEntries(MODULES.map(([k, n]) => [k, n]));
+
+/* Precios = calculadora pública (landing assets/site.js) = functions/shared/pricing.ts */
+const PRICES = {
+  res: { all: 14, min: 40, volFrom: 301, volDisc: 0.1, f: { paq: [3, "PACKAGES"], pases: [3, "VISITS"], amen: [2, "AMENITIES"], avisos: [2, "COMMUNITY"], asam: [2, "ASSEMBLIES"], cuenta: [3, "FINANCE"], ia: [3, "ASSISTANT"] } },
+  cas: { all: 299, f: { paq: [199, "PACKAGES"], vis: [149, "VISITS"] } },
+  adm: { all: 349, extra: 99, f: { base: [149, null], fin: [149, "FINANCE"], asam: [79, "ASSEMBLIES"], ia: [79, "ADMIN_ASSISTANT"] } },
+};
+function rateOf(a, mods) {
+  const F = PRICES[a].f, keys = Object.keys(F);
+  const on = keys.filter((k) => F[k][1] === null || mods.includes(F[k][1]));
+  const list = on.reduce((s, k) => s + F[k][0], 0);
+  const allOn = on.length === keys.length;
+  return { any: on.some((k) => F[k][1] !== null), allOn, rate: allOn || list >= PRICES[a].all ? PRICES[a].all : list };
+}
+function billFor(mods, units, cas, admins) {
+  let t = 0;
+  const r = rateOf("res", mods);
+  if (r.any) { const d = r.allOn && units >= PRICES.res.volFrom ? PRICES.res.volDisc : 0; t += Math.max(units, PRICES.res.min) * +(r.rate * (1 - d)).toFixed(2); }
+  const c = rateOf("cas", mods);
+  if (c.any) t += Math.max(1, cas) * c.rate;
+  t += rateOf("adm", mods).rate + Math.max(0, Math.max(1, admins) - 1) * PRICES.adm.extra;
+  return Math.round(t * 100) / 100;
+}
+
+/* ============================================================
+   HELPERS
+   ============================================================ */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const mxn = (n, d = 0) => "$" + Number(n || 0).toLocaleString("es-MX", { minimumFractionDigits: d, maximumFractionDigits: d });
+const usd = (n) => "US$" + Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: n && n < 1 ? 4 : 2 });
+const int = (n) => Number(n || 0).toLocaleString("es-MX");
+const tok = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + " M" : n >= 1e3 ? Math.round(n / 1e3) + " mil" : int(n));
+const when = (iso) => iso ? new Date(iso).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
+const ago = (iso) => {
+  if (!iso) return "—";
+  const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  if (m < 1) return "hace un momento"; if (m < 60) return `hace ${m} min`;
+  const h = Math.round(m / 60); if (h < 24) return `hace ${h} h`;
+  const d = Math.round(h / 24); return d === 1 ? "ayer" : `hace ${d} días`;
+};
+const monthName = (m) => { const [y, mo] = m.split("-").map(Number); return new Date(y, mo - 1, 1).toLocaleDateString("es-MX", { month: "long", year: "numeric" }); };
+const monthShort = (m) => { const [y, mo] = m.split("-").map(Number); return new Date(y, mo - 1, 1).toLocaleDateString("es-MX", { month: "short" }).replace(".", ""); };
+function toast(msg, kind) { const t = $("#toast"); t.textContent = msg; t.className = "toast show" + (kind === "err" ? " err" : ""); clearTimeout(toast.t); toast.t = setTimeout(() => (t.className = "toast"), 2800); }
+const SOURCE = { server: "Servidor", app: "App", panel: "Panel" };
+const ROLE = { resident: "Residente", guard: "Caseta", admin: "Administración", superadmin: "UrbantIA" };
+const TK_STATUS = { OPEN: ["Abierto", "b-off"], IN_REVIEW: ["En revisión", "b-warn"], RESOLVED: ["Resuelto", "b-ok"] };
+const TK_CAT = { FAILURE: "Falla", QUESTION: "Duda", PLAN_CHANGE: "Cambio de plan", OTHER: "Otro" };
+
+/* ============================================================
+   AUTH + API (same storage keys as the panel: one sign-in for both)
+   ============================================================ */
+const S = { idToken: localStorage.getItem("pt_idToken"), email: localStorage.getItem("pt_email"), tab: "tenants", month: null, overview: null, tenant: null, tickets: null };
+
+async function cognitoLogin(email, password) {
+  const res = await fetch(CFG.cognito, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-amz-json-1.1", "X-Amz-Target": "AWSCognitoIdentityProviderService.InitiateAuth" },
+    body: JSON.stringify({ AuthFlow: "USER_PASSWORD_AUTH", ClientId: CFG.clientId, AuthParameters: { USERNAME: email, PASSWORD: password } }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(/NotAuthorized/.test(data.__type || "") ? "Correo o contraseña incorrectos." : data.message || "No se pudo iniciar sesión.");
+  if (data.ChallengeName) throw new Error("Primero cambia tu contraseña temporal desde el panel.");
+  return data.AuthenticationResult.IdToken;
+}
+function claims() { try { return JSON.parse(atob(S.idToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))); } catch { return {}; } }
+function logout() { localStorage.removeItem("pt_idToken"); localStorage.removeItem("pt_email"); location.reload(); }
+
+async function gql(query, variables = {}) {
+  let res;
+  try {
+    res = await fetch(CFG.graphql, { method: "POST", headers: { "Content-Type": "application/json", Authorization: S.idToken }, body: JSON.stringify({ query, variables }) });
+  } catch (e) {
+    throw new Error("Sin conexión. Revisa tu internet e inténtalo de nuevo.");
+  }
+  if (res.status === 401) { toast("Tu sesión expiró. Vuelve a entrar.", "err"); setTimeout(logout, 1400); throw new Error("Sesión expirada"); }
+  const data = await res.json();
+  if (data.errors) {
+    const msg = data.errors.map((e) => e.message).join("; ");
+    if (/UnauthorizedException|expired/i.test(msg)) { toast("Tu sesión expiró. Vuelve a entrar.", "err"); setTimeout(logout, 1400); }
+    // Only faults the server could not log itself (timeouts, crashes before the handler).
+    const fault = data.errors.find((e) => /^Lambda:|Timeout|Internal|Unhandled|ServiceUnavailable/i.test(e.errorType || ""));
+    if (fault) reportError("api", fault.message || fault.errorType, `${fault.errorType} · ${query.slice(0, 120)}`);
+    throw new Error(msg);
+  }
+  return data.data;
+}
+
+/* Errors in this page go to the same log as the app's (source "panel"). */
+let reported = 0;
+function reportError(where, message, detail) {
+  if (!S.idToken || reported >= 10 || /sesión|Sin conexión|Unauthorized|expired/i.test(message)) return;
+  reported++;
+  fetch(CFG.graphql, {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: S.idToken },
+    body: JSON.stringify({ query: Q.reportError, variables: { i: { source: "panel", where: `consola.${where}`, message: String(message).slice(0, 500), detail: detail ? String(detail).slice(0, 2000) : null, platform: navigator.userAgent.slice(0, 30) } } }),
+  }).catch(() => {});
+}
+window.addEventListener("error", (e) => reportError("js", e.message, `${e.filename}:${e.lineno}`));
+window.addEventListener("unhandledrejection", (e) => reportError("promise", e.reason?.message || String(e.reason)));
+
+const USAGE = "packages ocrReads visits passes reservations reports announcements pushSent pushFailed aiQuestions aiCalls aiInputTokens aiOutputTokens aiCacheReadTokens errors clientErrors";
+const SUMMARY = `building{ id name address createdAt plan{ modules guardStations adminSeats } } status contractedUnits contactName contactEmail contactPhone notes units residents residentsWithApp admins usage{ ${USAGE} } bill{ monthly units billableUnits lines{ account label qty rate amount } } awsCost{ ai ocr activity total } openTickets lastErrorAt`;
+const ERR = "id buildingId source where code message role userId appVersion platform detail createdAt";
+const TICKET = "id buildingId buildingName subject body category status createdByName createdByEmail replies{ name staff text at } createdAt updatedAt";
+const Q = {
+  overview: `query($m:String){ consoleOverview(month:$m){ month totals{ tenants active units monthlyRevenue awsCostUsd errors openTickets } tenants{ ${SUMMARY} } } }`,
+  tenant: `query($b:ID!,$m:String){ consoleTenant(buildingId:$b,month:$m,months:6){ ${SUMMARY} month history{ month usage{ ${USAGE} } awsCost{ ai ocr activity total } } errors{ ${ERR} } tickets{ ${TICKET} } } }`,
+  errors: `query($b:ID!,$n:String,$s:String){ listTenantErrors(buildingId:$b,limit:50,nextToken:$n,source:$s){ items{ ${ERR} } nextToken } }`,
+  awsBill: `query($m:String){ consoleAwsBill(month:$m){ month totalUsd fetchedAt services{ service usd } } }`,
+  allTickets: `query($s:SupportTicketStatus){ listAllSupportTickets(status:$s){ ${TICKET} } }`,
+  createBuilding: `mutation($i:CreateBuildingInput!){ createBuilding(input:$i){ id name } }`,
+  setPlan: `mutation($i:SetBuildingPlanInput!){ setBuildingPlan(input:$i){ id plan{ modules guardStations adminSeats } } }`,
+  setInfo: `mutation($i:SetTenantInfoInput!){ setTenantInfo(input:$i){ status } }`,
+  updateBuilding: `mutation($i:UpdateBuildingInput!){ updateBuilding(input:$i){ id } }`,
+  addAdmin: `mutation($i:AddBuildingAdminInput!){ addBuildingAdmin(input:$i){ userId email } }`,
+  reply: `mutation($i:ReplySupportTicketInput!){ replySupportTicket(input:$i){ ${TICKET} } }`,
+  setTkStatus: `mutation($i:SetSupportTicketStatusInput!){ setSupportTicketStatus(input:$i){ ${TICKET} } }`,
+  reportError: `mutation($i:ClientErrorInput!){ reportClientError(input:$i) }`,
+};
+
+/* ============================================================
+   BOOT
+   ============================================================ */
+function monthKey(d = new Date()) { return new Date(d.getTime() - 6 * 3600e3).toISOString().slice(0, 7); }
+
+async function boot() {
+  if (!S.idToken) { $("#login").hidden = false; $("#email").focus(); return; }
+  const c = claims();
+  if (c.exp && c.exp * 1000 < Date.now()) { logout(); return; }
+  if (!(c["cognito:groups"] || []).includes("superadmins")) { $("#denied").hidden = false; return; }
+  $("#app").hidden = false;
+  $("#who").textContent = S.email || c.email || "";
+  const sel = $("#month"), now = new Date();
+  for (let i = 0; i < 12; i++) {
+    const m = monthKey(new Date(now.getFullYear(), now.getMonth() - i, 15));
+    sel.insertAdjacentHTML("beforeend", `<option value="${m}">${monthName(m)}</option>`);
+  }
+  S.month = sel.value;
+  sel.addEventListener("change", () => { S.month = sel.value; S.overview = null; route(); });
+  $$(".tabs button").forEach((b) => b.addEventListener("click", () => go(b.dataset.tab)));
+  window.addEventListener("hashchange", route);
+  route();
+  loadTicketCount();
+}
+
+$("#loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = $("#loginBtn"); btn.disabled = true; $("#loginErr").textContent = "";
+  try {
+    S.idToken = await cognitoLogin($("#email").value.trim(), $("#password").value);
+    S.email = $("#email").value.trim();
+    localStorage.setItem("pt_idToken", S.idToken); localStorage.setItem("pt_email", S.email);
+    $("#login").hidden = true; boot();
+  } catch (err) { $("#loginErr").textContent = err.message; }
+  finally { btn.disabled = false; }
+});
+
+/* Routes: #tenants · #tenant/<id> · #tickets · #platform · #aws */
+function go(tab) { location.hash = tab; }
+function route() {
+  const [tab, id] = (location.hash.slice(1) || "tenants").split("/");
+  S.tab = tab === "tenant" ? "tenants" : tab;
+  $$(".tabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === S.tab));
+  if (tab === "tenant" && id) return showTenant(id);
+  if (tab === "tickets") return showTickets();
+  if (tab === "platform") return showPlatform();
+  if (tab === "aws") return showAws();
+  return showTenants();
+}
+const main = () => $("#main");
+function fail(err, retry) {
+  main().innerHTML = `<div class="card"><div class="empty"><p style="margin-bottom:12px">${esc(err.message || err)}</p><button class="btn btn-ghost" id="retry">Reintentar</button></div></div>`;
+  $("#retry").onclick = retry;
+}
+
+/* ============================================================
+   CONDOMINIOS
+   ============================================================ */
+async function showTenants() {
+  if (!S.overview || S.overview.month !== S.month) {
+    main().innerHTML = `<div class="loading">Cargando condominios…</div>`;
+    try { S.overview = (await gql(Q.overview, { m: S.month })).consoleOverview; }
+    catch (e) { return fail(e, showTenants); }
+  }
+  const o = S.overview, T = o.totals;
+  const isNow = o.month === monthKey();
+  main().innerHTML = `
+    <div class="head">
+      <div><h1>Condominios</h1><p>Uso y cobro de ${esc(monthName(o.month))}${isNow ? " (en curso)" : ""}</p></div>
+      <button class="btn btn-primary" id="newTenant">+ Nuevo condominio</button>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><span>Condominios activos</span><b class="num">${T.active}<span style="font-size:15px;color:var(--muted)"> / ${T.tenants}</span></b></div>
+      <div class="kpi"><span>Departamentos registrados</span><b class="num">${int(T.units)}</b></div>
+      <div class="kpi"><span>Mensualidades (activos)</span><b class="num">${mxn(T.monthlyRevenue)}</b><small>MXN + IVA al mes</small></div>
+      <div class="kpi"><span>Costo AWS atribuible</span><b class="num">${usd(T.awsCostUsd)}</b><small id="awsReal">Factura real: …</small></div>
+      <div class="kpi${T.errors ? " warn" : ""}"><span>Fallas del mes</span><b class="num">${int(T.errors)}</b></div>
+      <div class="kpi${T.openTickets ? " warn" : ""}"><span>Reportes abiertos</span><b class="num">${T.openTickets}</b></div>
+    </div>
+    <div class="card">
+      <div class="card-h">
+        <div class="toolbar">
+          <input type="search" id="q" placeholder="Buscar por nombre o contacto" aria-label="Buscar condominio" />
+          <select id="fStatus" aria-label="Estado"><option value="">Todos</option><option value="ACTIVE">Activos</option><option value="SUSPENDED">Suspendidos</option><option value="ISSUES">Con fallas o reportes</option></select>
+        </div>
+        <span class="s" id="count" style="color:var(--muted);font-size:13px"></span>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Condominio</th><th>Estado</th><th>Funciones</th><th class="r">Deptos</th><th>Residentes con app</th><th class="r">Paquetes</th><th class="r">Visitas</th><th class="r">IA</th><th class="r">Mensualidad</th><th class="r">AWS</th><th class="r">Fallas</th><th class="r">Reportes</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div>
+    </div>`;
+  $("#newTenant").onclick = () => openTenantDialog();
+  const paint = () => {
+    const q = $("#q").value.trim().toLowerCase(), f = $("#fStatus").value;
+    const list = o.tenants.filter((t) => {
+      if (q && ![t.building.name, t.building.address, t.contactName, t.contactEmail].some((v) => (v || "").toLowerCase().includes(q))) return false;
+      if (f === "ISSUES") return t.usage.errors + t.usage.clientErrors > 0 || t.openTickets > 0;
+      return !f || t.status === f;
+    });
+    $("#count").textContent = `${list.length} de ${o.tenants.length}`;
+    $("#rows").innerHTML = list.length ? list.map(rowHtml).join("") : `<tr><td colspan="12" class="empty">${o.tenants.length ? "Ningún condominio coincide." : "Aún no hay condominios. Da de alta el primero."}</td></tr>`;
+    $$("#rows tr[data-id]").forEach((tr) => {
+      tr.onclick = () => go(`tenant/${tr.dataset.id}`);
+      tr.onkeydown = (e) => { if (e.key === "Enter") go(`tenant/${tr.dataset.id}`); };
+    });
+  };
+  $("#q").oninput = paint; $("#fStatus").onchange = paint;
+  paint();
+  gql(Q.awsBill, { m: o.month }).then((d) => {
+    const b = d.consoleAwsBill, el = $("#awsReal");
+    if (el) el.textContent = b ? `Factura real: ${usd(b.totalUsd)}` : "Factura real no disponible";
+  }).catch(() => { const el = $("#awsReal"); if (el) el.textContent = "Factura real no disponible"; });
+}
+
+function rowHtml(t) {
+  const u = t.usage, mods = t.building.plan.modules, faults = u.errors + u.clientErrors;
+  const pct = t.residents ? Math.round((t.residentsWithApp / t.residents) * 100) : 0;
+  const units = t.contractedUnits ? `${int(t.contractedUnits)}<div class="s">${int(t.units)} registrados</div>` : int(t.units);
+  return `<tr class="click" tabindex="0" data-id="${esc(t.building.id)}">
+    <td><div class="t">${esc(t.building.name)}</div><div class="s">${esc(t.contactName || t.building.address)}</div></td>
+    <td>${t.status === "SUSPENDED" ? '<span class="badge b-off">Suspendido</span>' : '<span class="badge b-ok">Activo</span>'}</td>
+    <td><div class="chips">${mods.length === 8 ? '<span class="chip">Todas</span>' : mods.map((m) => `<span class="chip">${esc(MOD_LABEL[m])}</span>`).join("") || '<span class="chip">Solo base</span>'}</div></td>
+    <td class="r num">${units}</td>
+    <td><div style="display:flex;align-items:center;gap:8px"><div class="bar" style="width:70px"><i style="width:${pct}%"></i></div><span class="num s">${t.residentsWithApp}/${t.residents}</span></div></td>
+    <td class="r num">${int(u.packages)}</td>
+    <td class="r num">${int(u.visits + u.passes)}</td>
+    <td class="r num">${int(u.aiQuestions)}</td>
+    <td class="r num"><b>${mxn(t.bill.monthly)}</b></td>
+    <td class="r num">${usd(t.awsCost.total)}</td>
+    <td class="r num">${faults ? `<span class="badge b-off">${faults}</span>` : '<span class="s">0</span>'}</td>
+    <td class="r num">${t.openTickets ? `<span class="badge b-warn">${t.openTickets}</span>` : '<span class="s">0</span>'}</td>
+  </tr>`;
+}
+
+/* ============================================================
+   DETALLE
+   ============================================================ */
+async function showTenant(id) {
+  main().innerHTML = `<div class="loading">Cargando…</div>`;
+  let t;
+  try { t = S.tenant = (await gql(Q.tenant, { b: id, m: S.month })).consoleTenant; }
+  catch (e) { return fail(e, () => showTenant(id)); }
+  const b = t.building, u = t.usage, plan = b.plan, susp = t.status === "SUSPENDED";
+  const pct = t.residents ? Math.round((t.residentsWithApp / t.residents) * 100) : 0;
+  main().innerHTML = `
+    <button class="back" onclick="go('tenants')">← Condominios</button>
+    <div class="head">
+      <div><h1>${esc(b.name)} ${susp ? '<span class="badge b-off" style="vertical-align:middle">Suspendido</span>' : '<span class="badge b-ok" style="vertical-align:middle">Activo</span>'}</h1>
+      <p>${esc(b.address)} · cliente desde ${new Date(b.createdAt).toLocaleDateString("es-MX", { day: "numeric", month: "long", year: "numeric" })}</p></div>
+      <div class="toolbar">
+        <button class="btn btn-ghost" id="editPlan">Cambiar funciones</button>
+        <button class="btn btn-ghost" id="editInfo">Editar datos</button>
+        ${susp ? '<button class="btn btn-ok" id="toggle">Reactivar servicio</button>' : '<button class="btn btn-danger" id="toggle">Suspender servicio</button>'}
+      </div>
+    </div>
+    ${susp ? `<div class="card" style="border-color:#fecaca;background:#fff5f5;margin-bottom:16px"><div class="card-b">Mientras esté suspendido, residentes, caseta y administración no pueden usar la app ni el panel. La administración sí puede escribirte desde "Reportar un problema".</div></div>` : ""}
+    <div class="card" style="margin-bottom:16px"><div class="card-b facts">
+      <div class="fact"><b class="num">${t.contractedUnits ? int(t.contractedUnits) : "—"}</b><span>Deptos contratados · ${int(t.units)} registrados</span></div>
+      <div class="fact"><b class="num">${t.residentsWithApp} / ${t.residents}</b><span>Residentes con avisos activos (${pct}%)</span></div>
+      <div class="fact"><b class="num">${t.admins}${plan.adminSeats ? ` / ${plan.adminSeats}` : ""}</b><span>Administradores${plan.adminSeats ? "" : " (sin límite)"}</span></div>
+      <div class="fact"><b class="num">${plan.guardStations}</b><span>Casetas contratadas</span></div>
+    </div></div>
+    <div class="dgrid">
+      <div class="card"><div class="card-h"><h2>Consumo de ${esc(monthName(t.month))}</h2></div><div class="card-b">
+        <div class="ugrid">
+          ${[["Paquetes", u.packages], ["Guías leídas con foto", u.ocrReads], ["Visitas registradas", u.visits], ["Pases creados", u.passes],
+             ["Reservas", u.reservations], ["Reportes de residentes", u.reports], ["Avisos publicados", u.announcements], ["Preguntas a la IA", u.aiQuestions],
+             ["Notificaciones enviadas", u.pushSent], ["Notificaciones fallidas", u.pushFailed], ["Fallas del servidor", u.errors], ["Errores en app y panel", u.clientErrors]]
+            .map(([l, v]) => `<div class="u"><b class="num">${int(v)}</b><span>${l}</span></div>`).join("")}
+        </div>
+        <p class="lbl" style="margin-top:18px">Últimos meses</p>
+        ${histHtml(t.history)}
+      </div></div>
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <div class="card"><div class="card-h"><h2>Mensualidad</h2><span class="s" style="color:var(--muted);font-size:12.5px">MXN + IVA</span></div><div class="card-b lines">
+          ${t.bill.lines.map((l) => `<div class="ln"><span>${esc(l.label)} <span style="color:var(--muted)">· ${int(l.qty)} × ${mxn(l.rate, l.rate % 1 ? 2 : 0)}</span></span><span class="num">${mxn(l.amount)}</span></div>`).join("")}
+          <div class="ln tot"><span>Total al mes</span><span class="num">${mxn(t.bill.monthly)}</span></div>
+          <div class="chips" style="margin-top:10px">${plan.modules.map((m) => `<span class="chip">${esc(MOD_LABEL[m])}</span>`).join("") || '<span class="chip">Solo funciones base</span>'}</div>
+        </div></div>
+        <div class="card"><div class="card-h"><h2>Costo AWS del mes</h2><span class="s" style="color:var(--muted);font-size:12.5px">estimado, USD</span></div><div class="card-b lines">
+          <div class="ln"><span>Asistente IA <span style="color:var(--muted)">· ${tok(u.aiInputTokens)} tokens de entrada, ${tok(u.aiOutputTokens)} de salida</span></span><span class="num">${usd(t.awsCost.ai)}</span></div>
+          <div class="ln"><span>Lectura de guías <span style="color:var(--muted)">· ${int(u.ocrReads)} fotos</span></span><span class="num">${usd(t.awsCost.ocr)}</span></div>
+          <div class="ln"><span>API, funciones y base de datos</span><span class="num">${usd(t.awsCost.activity)}</span></div>
+          <div class="ln tot"><span>Total</span><span class="num">${usd(t.awsCost.total)}</span></div>
+          <p style="font-size:12.5px;color:var(--muted);margin-top:6px">Margen aproximado: ${margin(t)}. No incluye la infraestructura compartida (ve "Costo AWS").</p>
+        </div></div>
+        <div class="card"><div class="card-h"><h2>Contacto</h2></div><div class="card-b">
+          ${t.contactName || t.contactEmail || t.contactPhone ? `<p><b>${esc(t.contactName || "—")}</b></p><p>${t.contactEmail ? `<a href="mailto:${esc(t.contactEmail)}">${esc(t.contactEmail)}</a>` : ""}${t.contactPhone ? ` · <a href="tel:${esc(t.contactPhone)}">${esc(t.contactPhone)}</a>` : ""}</p>` : '<p style="color:var(--muted)">Sin contacto registrado.</p>'}
+          ${t.notes ? `<p class="lbl" style="margin-top:12px">Notas</p><p class="notes">${esc(t.notes)}</p>` : ""}
+        </div></div>
+      </div>
+    </div>
+    <div class="dgrid">
+      <div class="card"><div class="card-h"><h2>Fallas</h2>
+        <div class="toolbar"><select id="errSrc" aria-label="Origen"><option value="">Todas</option><option value="server">Servidor</option><option value="app">App</option><option value="panel">Panel</option></select></div></div>
+        <div class="card-b errs" id="errList">${errsHtml(t.errors)}</div>
+        <div class="card-b" style="padding-top:0"><button class="btn btn-ghost btn-sm" id="errMore" hidden>Ver más</button></div>
+      </div>
+      <div class="card"><div class="card-h"><h2>Reportes de problemas</h2><span class="s" style="color:var(--muted);font-size:12.5px">${t.tickets.length} en total</span></div>
+        <div class="card-b" id="tkList">${t.tickets.length ? t.tickets.map(ticketHtml).join("") : '<p class="empty" style="padding:20px">La administración no ha reportado problemas.</p>'}</div>
+      </div>
+    </div>`;
+  $("#editPlan").onclick = () => openTenantDialog(t, "plan");
+  $("#editInfo").onclick = () => openTenantDialog(t, "info");
+  $("#toggle").onclick = () => toggleStatus(t);
+  bindTickets($("#tkList"), () => showTenant(id));
+  let next = t.errors.length >= 25 ? "first" : null;
+  const more = $("#errMore");
+  more.hidden = !next;
+  const loadErrs = async (reset) => {
+    const src = $("#errSrc").value || null;
+    try {
+      const d = (await gql(Q.errors, { b: id, s: src, n: reset || next === "first" ? null : next })).listTenantErrors;
+      const items = reset || next === "first" ? d.items : null;
+      if (items) $("#errList").innerHTML = errsHtml(items); else $("#errList").insertAdjacentHTML("beforeend", errsHtml(d.items, true));
+      next = d.nextToken; more.hidden = !next;
+    } catch (e) { toast(e.message, "err"); }
+  };
+  more.onclick = () => loadErrs(false);
+  $("#errSrc").onchange = () => { next = null; loadErrs(true); };
+}
+
+function margin(t) {
+  // Mensualidad en MXN vs costo en USD a un tipo de cambio de referencia
+  const fx = 18, cost = t.awsCost.total * fx;
+  if (!t.bill.monthly || t.status === "SUSPENDED") return "—";
+  return `${Math.round(((t.bill.monthly - cost) / t.bill.monthly) * 100)}% (tipo de cambio de referencia $${fx})`;
+}
+
+function histHtml(h) {
+  if (!h.length) return '<p style="color:var(--muted)">Sin uso registrado todavía.</p>';
+  const rows = [...h].reverse();
+  const keys = [["packages", "#4f46e5", "Paquetes"], ["visits", "#0ea5e9", "Visitas"], ["reservations", "#14b8a6", "Reservas"], ["aiQuestions", "#a855f7", "IA"]];
+  const max = Math.max(1, ...rows.map((r) => keys.reduce((s, [k]) => s + r.usage[k], 0)));
+  return `<div class="hist" role="img" aria-label="Uso de los últimos ${rows.length} meses">${rows.map((r) => {
+    const tot = keys.reduce((s, [k]) => s + r.usage[k], 0);
+    return `<div class="col" title="${esc(monthName(r.month))}: ${keys.map(([k, , l]) => `${l} ${r.usage[k]}`).join(", ")}"><div class="stk">${keys.map(([k, c]) => `<i style="height:${(r.usage[k] / max) * 100}%;background:${c}"></i>`).join("")}</div><small class="num">${int(tot)}</small><small>${esc(monthShort(r.month))}</small></div>`;
+  }).join("")}</div><div class="legend">${keys.map(([, c, l]) => `<span><i style="background:${c}"></i>${l}</span>`).join("")}</div>`;
+}
+
+function errsHtml(list, append) {
+  if (!list.length) return append ? "" : '<p class="empty" style="padding:20px">Sin fallas registradas en los últimos 90 días.</p>';
+  return list.map((e) => `<div class="e">
+    <div class="e-h"><span class="badge ${e.source === "server" ? "b-off" : "b-warn"}">${SOURCE[e.source] || esc(e.source)}</span><code>${esc(e.where)}</code>${e.code ? `<code>${esc(e.code)}</code>` : ""}<span class="s" style="color:var(--muted);font-size:12.5px">${esc(when(e.createdAt))}${e.role ? " · " + (ROLE[e.role] || esc(e.role)) : ""}${e.platform ? " · " + esc(e.platform) : ""}${e.appVersion ? " v" + esc(e.appVersion) : ""}</span></div>
+    <div class="e-m">${esc(e.message)}</div>
+    ${e.detail ? `<details><summary>Detalle técnico</summary><pre>${esc(e.detail)}</pre></details>` : ""}
+  </div>`).join("");
+}
+
+/* ============================================================
+   REPORTES DE PROBLEMAS
+   ============================================================ */
+function ticketHtml(k, withBuilding) {
+  const [label, cls] = TK_STATUS[k.status] || [k.status, "b-mute"];
+  return `<article class="tk" data-id="${esc(k.id)}" data-b="${esc(k.buildingId)}">
+    <div class="tk-h"><div><span class="badge ${cls}">${label}</span> <span class="chip">${TK_CAT[k.category] || esc(k.category)}</span> <b>${esc(k.subject)}</b></div>
+      <select data-status aria-label="Cambiar estado">${Object.entries(TK_STATUS).map(([v, [l]]) => `<option value="${v}"${v === k.status ? " selected" : ""}>${l}</option>`).join("")}</select></div>
+    <p class="meta">${withBuilding ? `<a href="#tenant/${esc(k.buildingId)}">${esc(k.buildingName || "Condominio")}</a> · ` : ""}${esc(k.createdByName || "Administración")}${k.createdByEmail ? ` (<a href="mailto:${esc(k.createdByEmail)}">${esc(k.createdByEmail)}</a>)` : ""} · ${esc(ago(k.createdAt))}</p>
+    <p class="body">${esc(k.body)}</p>
+    ${k.replies.map((r) => `<div class="rep${r.staff ? " staff" : ""}"><p class="meta"><b>${esc(r.staff ? "UrbantIA" : r.name || "Administración")}</b> · ${esc(ago(r.at))}</p><p style="white-space:pre-wrap">${esc(r.text)}</p></div>`).join("")}
+    <form data-reply><input name="t" placeholder="Responder a la administración…" maxlength="4000" aria-label="Respuesta" required /><button class="btn btn-primary btn-sm">Enviar</button></form>
+  </article>`;
+}
+
+function bindTickets(root, reload) {
+  $$("article.tk", root).forEach((el) => {
+    const ids = { buildingId: el.dataset.b, id: el.dataset.id };
+    $("[data-status]", el).onchange = async (e) => {
+      try { await gql(Q.setTkStatus, { i: { ...ids, status: e.target.value } }); toast("Estado actualizado"); loadTicketCount(); S.overview = null; reload(); }
+      catch (err) { toast(err.message, "err"); }
+    };
+    $("[data-reply]", el).onsubmit = async (e) => {
+      e.preventDefault();
+      const input = e.target.t, btn = $("button", e.target);
+      btn.disabled = true;
+      try { await gql(Q.reply, { i: { ...ids, text: input.value } }); toast("Respuesta enviada"); reload(); }
+      catch (err) { toast(err.message, "err"); btn.disabled = false; }
+    };
+  });
+}
+
+async function loadTicketCount() {
+  try {
+    const list = (await gql(Q.allTickets, {})).listAllSupportTickets;
+    const open = list.filter((k) => k.status === "OPEN").length;
+    const p = $("#tkPill"); p.hidden = !open; p.textContent = open;
+  } catch {}
+}
+
+async function showTickets() {
+  const status = S.tkStatus || "";
+  main().innerHTML = `<div class="loading">Cargando reportes…</div>`;
+  let list;
+  try { list = (await gql(Q.allTickets, status ? { s: status } : {})).listAllSupportTickets; }
+  catch (e) { return fail(e, showTickets); }
+  main().innerHTML = `
+    <div class="head"><div><h1>Reportes de problemas</h1><p>Lo que las administraciones te escriben desde su panel o su app</p></div>
+      <div class="toolbar"><select id="tkF" aria-label="Estado"><option value="">Pendientes (abiertos y en revisión)</option><option value="OPEN">Abiertos</option><option value="IN_REVIEW">En revisión</option><option value="RESOLVED">Resueltos</option></select></div></div>
+    <div id="tkAll">${list.length ? list.map((k) => ticketHtml(k, true)).join("") : `<div class="card"><p class="empty">${status === "RESOLVED" ? "Aún no hay reportes resueltos." : "No hay reportes pendientes. Todo en orden."}</p></div>`}</div>`;
+  $("#tkF").value = status;
+  $("#tkF").onchange = (e) => { S.tkStatus = e.target.value; showTickets(); };
+  bindTickets($("#tkAll"), showTickets);
+}
+
+/* ============================================================
+   FALLAS SIN CONDOMINIO + COSTO AWS
+   ============================================================ */
+async function showPlatform() {
+  main().innerHTML = `<div class="loading">Cargando…</div>`;
+  let d;
+  try { d = (await gql(Q.errors, { b: "PLATFORM" })).listTenantErrors; }
+  catch (e) { return fail(e, showPlatform); }
+  main().innerHTML = `<div class="head"><div><h1>Fallas sin condominio</h1><p>Errores donde no se pudo saber de qué edificio venían (por ejemplo, antes de iniciar sesión). Se guardan 90 días.</p></div></div>
+    <div class="card"><div class="card-b errs">${errsHtml(d.items)}</div></div>`;
+}
+
+async function showAws() {
+  main().innerHTML = `<div class="loading">Consultando la factura de AWS…</div>`;
+  let bill, o = S.overview;
+  try {
+    const [b, ov] = await Promise.all([gql(Q.awsBill, { m: S.month }), o && o.month === S.month ? { consoleOverview: o } : gql(Q.overview, { m: S.month })]);
+    bill = b.consoleAwsBill; o = S.overview = ov.consoleOverview;
+  } catch (e) { return fail(e, showAws); }
+  const attributed = o.totals.awsCostUsd;
+  const top = [...o.tenants].sort((a, b) => b.awsCost.total - a.awsCost.total).slice(0, 10);
+  main().innerHTML = `
+    <div class="head"><div><h1>Costo AWS</h1><p>${esc(monthName(S.month))} · lo que cobra AWS contra lo que se puede atribuir a cada condominio</p></div></div>
+    <div class="kpis" style="grid-template-columns:repeat(3,1fr)">
+      <div class="kpi"><span>Factura real de AWS</span><b class="num">${bill ? usd(bill.totalUsd) : "—"}</b><small>${bill ? "Actualizada " + esc(ago(bill.fetchedAt)) + " · se refresca cada 12 h" : "Cost Explorer no está disponible en esta cuenta"}</small></div>
+      <div class="kpi"><span>Atribuible a condominios</span><b class="num">${usd(attributed)}</b><small>IA, lectura de guías y actividad</small></div>
+      <div class="kpi"><span>Infraestructura compartida</span><b class="num">${bill ? usd(Math.max(0, bill.totalUsd - attributed)) : "—"}</b><small>Base de datos, API, almacenamiento, impuestos</small></div>
+    </div>
+    <div class="dgrid">
+      <div class="card"><div class="card-h"><h2>Por servicio</h2></div><div class="card-b lines">
+        ${bill && bill.services.length ? bill.services.map((s) => `<div class="ln"><span>${esc(s.service)}</span><span class="num">${usd(s.usd)}</span></div>`).join("") : '<p style="color:var(--muted)">Sin datos de la factura.</p>'}
+      </div></div>
+      <div class="card"><div class="card-h"><h2>Condominios que más cuestan</h2></div><div class="card-b lines">
+        ${top.length ? top.map((t) => `<div class="ln"><a href="#tenant/${esc(t.building.id)}">${esc(t.building.name)}</a><span class="num">${usd(t.awsCost.total)} <span style="color:var(--muted)">· cobra ${mxn(t.bill.monthly)}</span></span></div>`).join("") : '<p style="color:var(--muted)">Sin condominios.</p>'}
+      </div></div>
+    </div>
+    <p style="font-size:12.5px;color:var(--muted)">El costo por condominio es estimado: usa los tokens exactos de la IA y las fotos leídas, con tarifas públicas de AWS (Nova 2 Lite y Rekognition). La factura real incluye impuestos y servicios compartidos.</p>`;
+}
+
+/* ============================================================
+   ALTA / CAMBIO DE FUNCIONES / DATOS
+   ============================================================ */
+const dlg = $("#dlgTenant");
+$$("[data-close]", dlg).forEach((b) => (b.onclick = () => dlg.close()));
+$("#tMods").innerHTML = MODULES.map(([k, n, d]) => `<label class="mod"><input type="checkbox" value="${k}" /><span><b>${n}</b><small>${d}</small></span></label>`).join("");
+$$("[data-preset]", dlg).forEach((b) => (b.onclick = () => {
+  const set = b.dataset.preset === "ALL" ? MODULES.map(([k]) => k) : b.dataset.preset.split(",").filter(Boolean);
+  $$("#tMods input").forEach((i) => (i.checked = set.includes(i.value)));
+  paintPrice();
+}));
+function formMods() { return $$("#tMods input:checked").map((i) => i.value); }
+function paintPrice() {
+  const units = +$("#tUnits").value || (dlg.dataset.registered ? +dlg.dataset.registered : 0);
+  $("#tPrice").textContent = mxn(billFor(formMods(), units, +$("#tCas").value || 1, +$("#tSeats").value || +(dlg.dataset.admins || 1)));
+}
+["#tUnits", "#tCas", "#tSeats"].forEach((s) => $(s).addEventListener("input", paintPrice));
+$("#tMods").addEventListener("change", paintPrice);
+
+function openTenantDialog(t, mode = "new") {
+  dlg.dataset.mode = mode;
+  dlg.dataset.id = t ? t.building.id : "";
+  dlg.dataset.registered = t ? t.units : "";
+  dlg.dataset.admins = t ? t.admins : 1;
+  const show = { tfData: mode !== "plan", tfPlan: mode !== "info", tfContact: mode !== "plan", tfAdmin: mode === "new", tfNotes: mode !== "plan" };
+  Object.entries(show).forEach(([id, on]) => ($("#" + id).hidden = !on));
+  $("#dlgTenantH").textContent = mode === "new" ? "Nuevo condominio" : mode === "plan" ? `Funciones de ${t.building.name}` : `Datos de ${t.building.name}`;
+  $("#tSave").textContent = mode === "new" ? "Dar de alta" : "Guardar cambios";
+  $("#tErr").textContent = ""; $("#tSteps").hidden = true; $("#tSave").disabled = false;
+  $("#tName").value = t ? t.building.name : ""; $("#tAddr").value = t ? t.building.address : "";
+  $("#tUnits").value = t?.contractedUnits ?? ""; $("#tCas").value = t ? t.building.plan.guardStations : 1;
+  $("#tSeats").value = t ? t.building.plan.adminSeats ?? "" : 1;
+  $("#cName").value = t?.contactName || ""; $("#cEmail").value = t?.contactEmail || ""; $("#cPhone").value = t?.contactPhone || "";
+  $("#aName").value = ""; $("#aEmail").value = ""; $("#tNotes").value = t?.notes || "";
+  const mods = t ? t.building.plan.modules : ["PACKAGES", "VISITS"];
+  $$("#tMods input").forEach((i) => (i.checked = mods.includes(i.value)));
+  $(".dlg-f .price", dlg).hidden = mode === "info";
+  paintPrice();
+  dlg.showModal();
+  (mode === "plan" ? $("#tUnits") : $("#tName")).focus();
+}
+
+function validate(mode) {
+  const email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (mode !== "plan") {
+    if ($("#tName").value.trim().length < 3) return "Escribe el nombre del condominio.";
+    if ($("#tAddr").value.trim().length < 3) return "Escribe la dirección.";
+    if ($("#cEmail").value.trim() && !email.test($("#cEmail").value.trim())) return "El correo de contacto no es válido.";
+  }
+  if (mode !== "info") {
+    const u = $("#tUnits").value;
+    if (u && (!Number.isInteger(+u) || +u < 1)) return "Los departamentos deben ser un número entero.";
+    if (!Number.isInteger(+$("#tCas").value) || +$("#tCas").value < 1) return "Debe haber al menos una caseta.";
+    const s = $("#tSeats").value;
+    if (s && (!Number.isInteger(+s) || +s < 1)) return "Los administradores deben ser un número entero.";
+  }
+  if (mode === "new") {
+    if ($("#aName").value.trim().length < 3) return "Escribe el nombre del primer administrador.";
+    if (!email.test($("#aEmail").value.trim())) return "Escribe el correo del primer administrador.";
+  }
+  return null;
+}
+
+$("#tenantForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const mode = dlg.dataset.mode, err = validate(mode);
+  $("#tErr").textContent = err || "";
+  if (err) return;
+  const save = $("#tSave"); save.disabled = true;
+  const planInput = (id) => ({ buildingId: id, modules: formMods(), guardStations: +$("#tCas").value || 1, adminSeats: $("#tSeats").value ? +$("#tSeats").value : null });
+  const info = (id) => ({ buildingId: id, contactName: $("#cName").value.trim() || null, contactEmail: $("#cEmail").value.trim() || null, contactPhone: $("#cPhone").value.trim() || null, notes: $("#tNotes").value.trim() || null });
+  try {
+    if (mode === "new") {
+      // Four steps; if one fails the ones before stay done and the list says where it stopped.
+      const steps = [["Crear el condominio"], ["Guardar funciones y casetas"], ["Guardar contacto y departamentos"], ["Invitar al primer administrador"]];
+      const ol = $("#tSteps"); ol.hidden = false;
+      const paint = (i, state) => { ol.innerHTML = steps.map(([l], j) => `<li class="${j < i ? "done" : j === i ? state : ""}">${j < i ? "✓" : j === i && state === "fail" ? "✕" : "•"} ${l}</li>`).join(""); };
+      let id = null, i = 0;
+      try {
+        paint(0, "run");
+        id = (await gql(Q.createBuilding, { i: { name: $("#tName").value.trim(), address: $("#tAddr").value.trim() } })).createBuilding.id;
+        paint(++i, "run"); await gql(Q.setPlan, { i: planInput(id) });
+        paint(++i, "run"); await gql(Q.setInfo, { i: { ...info(id), contractedUnits: $("#tUnits").value ? +$("#tUnits").value : null } });
+        paint(++i, "run"); await gql(Q.addAdmin, { i: { buildingId: id, fullName: $("#aName").value.trim(), email: $("#aEmail").value.trim().toLowerCase() } });
+        paint(4);
+      } catch (stepErr) {
+        paint(i, "fail");
+        $("#tErr").textContent = `${stepErr.message}${id ? " El condominio ya se creó: termina desde su ficha." : ""}`;
+        S.overview = null;
+        if (id) { save.textContent = "Ir a la ficha"; save.disabled = false; save.onclick = (ev) => { ev.preventDefault(); save.onclick = null; dlg.close(); go(`tenant/${id}`); }; }
+        else save.disabled = false;
+        return;
+      }
+      toast("Condominio dado de alta. El administrador recibirá su invitación por correo.");
+      dlg.close(); S.overview = null; go(`tenant/${id}`);
+    } else {
+      const id = dlg.dataset.id;
+      if (mode === "plan") {
+        await gql(Q.setPlan, { i: planInput(id) });
+        await gql(Q.setInfo, { i: { buildingId: id, contractedUnits: $("#tUnits").value ? +$("#tUnits").value : null } });
+        toast("Funciones actualizadas. Se aplican en menos de un minuto.");
+      } else {
+        await gql(Q.updateBuilding, { i: { id, name: $("#tName").value.trim(), address: $("#tAddr").value.trim() } });
+        await gql(Q.setInfo, { i: info(id) });
+        toast("Datos guardados");
+      }
+      dlg.close(); S.overview = null; showTenant(id);
+    }
+  } catch (ex) { $("#tErr").textContent = ex.message; save.disabled = false; }
+});
+
+async function toggleStatus(t) {
+  const susp = t.status === "SUSPENDED", name = t.building.name;
+  const ok = confirm(susp
+    ? `¿Reactivar el servicio de ${name}? Residentes, caseta y administración vuelven a entrar en menos de un minuto.`
+    : `¿Suspender el servicio de ${name}?\n\nResidentes, caseta y administración dejarán de poder usar la app y el panel en menos de un minuto. Sus datos se conservan y puedes reactivarlo cuando quieras.`);
+  if (!ok) return;
+  try {
+    await gql(Q.setInfo, { i: { buildingId: t.building.id, status: susp ? "ACTIVE" : "SUSPENDED" } });
+    toast(susp ? "Servicio reactivado" : "Servicio suspendido");
+    S.overview = null; showTenant(t.building.id);
+  } catch (e) { toast(e.message, "err"); }
+}
+
+boot();
+</script>
+</body>
+</html>
