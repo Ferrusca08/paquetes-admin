@@ -25,6 +25,7 @@ import { NotFoundError, ValidationError } from "../shared/errors.js";
 import { generateId, now } from "../shared/utils.js";
 import { authorize, type Policy } from "../shared/authz.js";
 
+import { withErrorLog } from "../shared/errlog.js";
 const TZ = "America/Mexico_City";
 
 // Who may call each field (deny by default — see shared/authz.ts).
@@ -214,7 +215,7 @@ const byTime = (a: { startTime: string }, b: { startTime: string }) => a.startTi
 // ─── handler ───────────────────────────────────────────────────────────────
 type Args = Record<string, any>;
 
-export const handler = async (event: AppSyncResolverEvent<Args>) => {
+const run = async (event: AppSyncResolverEvent<Args>) => {
   const field = event.info.fieldName;
   const args = event.arguments;
   const buildingId: string | undefined = args.buildingId ?? args.input?.buildingId;
@@ -436,3 +437,5 @@ async function setMaintenanceStatus(buildingId: string, maintenanceId: string, s
     throw e;
   }
 }
+
+export const handler = withErrorLog("operations", run);

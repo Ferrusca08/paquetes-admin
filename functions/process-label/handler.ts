@@ -27,12 +27,13 @@ import type { AppSyncResolverEvent } from "../shared/types.js";
 import { ValidationError } from "../shared/errors.js";
 import { requireStaffOf, requireModuleOf } from "../shared/authz.js";
 
+import { withErrorLog, logError } from "../shared/errlog.js";
 const rekognition = new RekognitionClient({});
 const s3 = new S3Client({});
 
 // ─── Handler ─────────────────────────────────────────────────────────────────
 
-export const handler = async (
+const run = async (
   event: AppSyncResolverEvent<{ input: { s3Key: string; docType?: string } }>,
 ) => {
   const { s3Key, docType } = event.arguments.input;
@@ -66,6 +67,7 @@ export const handler = async (
     const code = e?.name || e?.Code;
     if (code === "InvalidImageFormatException" || code === "ImageTooLargeException" || code === "InvalidS3ObjectException") {
       // The photo didn't reach S3 intact (e.g. an empty/failed upload).
+      await logError({ buildingId: keyBuilding, source: "server", where: "process-label.processLabel", code, message: "La foto de la guía no llegó completa", detail: s3Key });
       throw new ValidationError("La foto no se subió completa. Tómala de nuevo.");
     }
     throw e;
@@ -136,3 +138,5 @@ export const handler = async (
     confidence: Math.round(avgConfidence * 100) / 100,
   };
 };
+
+export const handler = withErrorLog("process-label", run, { processLabel: "ocrReads" });

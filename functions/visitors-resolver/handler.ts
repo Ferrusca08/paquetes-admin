@@ -45,6 +45,7 @@ import { NotFoundError, ValidationError } from "../shared/errors.js";
 import { actorName, generateId, now } from "../shared/utils.js";
 import { authorize, inModule, requireStaffOf, type Policy } from "../shared/authz.js";
 
+import { withErrorLog } from "../shared/errlog.js";
 const TZ = "America/Mexico_City";
 /** Longest window a resident may open a pass for. */
 const MAX_PASS_DAYS = 31;
@@ -259,7 +260,7 @@ function badgeOut(v: VisitItem) {
   };
 }
 
-export const handler = async (event: AppSyncResolverEvent) => {
+const run = async (event: AppSyncResolverEvent) => {
   const field = event.info.fieldName;
 
   await authorize(event, POLICY);
@@ -990,3 +991,5 @@ async function listGroupPasses(event: AppSyncResolverEvent<{ buildingId: string 
   } while (lastKey);
   return out.sort((a, b) => b.validFrom.localeCompare(a.validFrom)).map(passOut);
 }
+
+export const handler = withErrorLog("visitors", run, { checkInVisit: "visits", createVisitPass: "passes" });

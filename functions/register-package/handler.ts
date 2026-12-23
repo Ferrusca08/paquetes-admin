@@ -33,6 +33,7 @@ import { actorName, generatePickupCode, generateId, now, ttlEpoch } from "../sha
 import { requireStaff } from "../shared/accounts.js";
 import { requireModuleOf } from "../shared/authz.js";
 
+import { withErrorLog } from "../shared/errlog.js";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_OFFLINE_AGE_MS = 7 * 24 * 3600 * 1000;
 
@@ -49,7 +50,7 @@ function arrivalTime(receivedAt?: string): string | null {
 // Package description picked by the guard on the register screen.
 const PACKAGE_TYPES = new Set(["CAJA", "SOBRE", "BOLSA", "OTRO"]);
 
-export const handler = async (
+const run = async (
   event: AppSyncResolverEvent<{ input: RegisterPackageInput }>,
 ) => {
   const { input } = event.arguments;
@@ -208,3 +209,5 @@ function toOutput(item: PackageItem) {
     expiresAt: item.ttl ? new Date(item.ttl * 1000).toISOString() : null,
   };
 }
+
+export const handler = withErrorLog("register-package", run, { registerPackage: "packages" });

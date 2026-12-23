@@ -27,6 +27,7 @@ import { generateId, now } from "../shared/utils.js";
 import { callerGroups, listBuildingResidents } from "../shared/accounts.js";
 import { authorize, inModule, type Policy } from "../shared/authz.js";
 
+import { withErrorLog } from "../shared/errlog.js";
 const sns = new SNSClient({});
 
 type AssemblyType = "ORDINARIA" | "EXTRAORDINARIA";
@@ -171,7 +172,7 @@ async function currentResident(event: AppSyncResolverEvent<any>): Promise<Reside
 
 // ─── Handler ────────────────────────────────────────────────
 
-export const handler = async (event: AppSyncResolverEvent<any>): Promise<unknown> => {
+const run = async (event: AppSyncResolverEvent<any>): Promise<unknown> => {
   const a = (event.arguments || {}) as Record<string, any>;
   await authorize(event, POLICY);
   switch (event.info.fieldName) {
@@ -684,3 +685,4 @@ async function setUnitOwnership(buildingId: string, items: { unitId: string; own
   return listUnitOwnership(buildingId);
 }
 
+export const handler = withErrorLog("assemblies", run);

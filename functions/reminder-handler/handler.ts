@@ -24,6 +24,8 @@ import type { PackageItem } from "../shared/types.js";
 import { PackageStatus } from "../shared/types.js";
 import { FIRST_REMINDER_DAYS, daysWaiting, forgottenStage, reminderDue, returnDate } from "../shared/forgotten.js";
 
+import { buildingStatus } from "../shared/modules.js";
+
 const sns = new SNSClient({});
 
 export const handler = async (): Promise<void> => {
@@ -56,6 +58,8 @@ export const handler = async (): Promise<void> => {
   let reminded = 0;
   let escalated = 0;
   for (const pkg of pending) {
+    // Suspended buildings get no reminders until UrbantIA reactivates them.
+    if ((await buildingStatus(pkg.buildingId)) === "SUSPENDED") continue;
     const days = daysWaiting(pkg.createdAt, now);
     const stage = forgottenStage(days);
     const due = reminderDue(days, pkg.lastReminderAt, now);

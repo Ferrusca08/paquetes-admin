@@ -70,22 +70,48 @@ export class ModuleDisabledError extends AppError {
 // ─── Cached lookup (plans change rarely; 60 s, like admin memberships) ──────
 
 const TTL_MS = 60_000;
-const cache = new Map<string, { plan: BuildingPlan; at: number }>();
+/** ACTIVE (default) or SUSPENDED by UrbantIA (e.g. unpaid): everyone but UrbantIA is refused. */
+export type TenantStatus = "ACTIVE" | "SUSPENDED";
+const cache = new Map<string, { plan: BuildingPlan; status: TenantStatus; at: number }>();
 
-export async function buildingPlan(buildingId: string): Promise<BuildingPlan> {
+async function lookup(buildingId: string) {
   const hit = cache.get(buildingId);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.plan;
+  if (hit && Date.now() - hit.at < TTL_MS) return hit;
   const r = await docClient.send(
     new GetCommand({
       TableName: TABLE_NAME,
       Key: { PK: PK.building(buildingId), SK: SK.meta },
-      ProjectionExpression: "#p",
-      ExpressionAttributeNames: { "#p": "plan" },
+      ProjectionExpression: "#p, #s",
+      ExpressionAttributeNames: { "#p": "plan", "#s": "status" },
     }),
   );
-  const plan = planOf(r.Item as { plan?: BuildingPlan } | undefined);
-  cache.set(buildingId, { plan, at: Date.now() });
-  return plan;
+  const v = {
+    plan: planOf(r.Item as { plan?: BuildingPlan } | undefined),
+    status: (r.Item?.status === "SUSPENDED" ? "SUSPENDED" : "ACTIVE") as TenantStatus,
+    at: Date.now(),
+  };
+  cache.set(buildingId, v);
+  return v;
+}
+
+export async function buildingPlan(buildingId: string): Promise<BuildingPlan> {
+  return (await lookup(buildingId)).plan;
+}
+
+export async function buildingStatus(buildingId: string): Promise<TenantStatus> {
+  return (await lookup(buildingId)).status;
+}
+
+export class TenantSuspendedError extends AppError {
+  constructor() {
+    super("El servicio de este condominio está suspendido. La administración puede escribir a UrbantIA para reactivarlo.", "TENANT_SUSPENDED", 403);
+    this.name = "TenantSuspendedError";
+  }
+}
+
+export async function requireActive(buildingId: string | undefined): Promise<void> {
+  if (!buildingId) return;
+  if ((await buildingStatus(buildingId)) === "SUSPENDED") throw new TenantSuspendedError();
 }
 
 export async function hasModule(buildingId: string, m: ModuleKey): Promise<boolean> {

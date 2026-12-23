@@ -51,6 +51,7 @@ import {
 } from "../shared/accounts.js";
 import { authorize, inModule, caller, canStaff, requireResidentCaller, type Policy } from "../shared/authz.js";
 
+import { withErrorLog } from "../shared/errlog.js";
 // Who may call each field (deny by default — see shared/authz.ts).
 export const POLICY: Policy = inModule("PACKAGES", {
   getPackage: "member", // residents: only their unit's packages (checked below)
@@ -181,7 +182,7 @@ const isGuardOnly = (event: AppSyncResolverEvent<any>) => {
   return g.includes("guardias") && !g.includes("admins");
 };
 
-export const handler = async (event: AppSyncResolverEvent<any>) => {
+const run = async (event: AppSyncResolverEvent<any>) => {
   const field = event.info.fieldName;
 
   await authorize(event, POLICY);
@@ -1074,3 +1075,5 @@ async function markPackageNoticed(
   }
   return true;
 }
+
+export const handler = withErrorLog("packages", run);

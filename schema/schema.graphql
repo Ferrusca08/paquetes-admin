@@ -1318,6 +1318,232 @@ input RecordVoteInput {
 
 input UnitOwnershipInput { unitId: ID! ownershipPct: Float }
 
+# ─── UrbantIA console (superadmins): tenants, usage, cost, failures, support ───
+
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum SupportTicketStatus {
+  OPEN
+  IN_REVIEW
+  RESOLVED
+}
+
+enum SupportTicketCategory {
+  FAILURE
+  QUESTION
+  PLAN_CHANGE
+  OTHER
+}
+
+# Counters of one building for one month (Mexico City).
+type Usage {
+  packages: Int!
+  ocrReads: Int!
+  visits: Int!
+  passes: Int!
+  reservations: Int!
+  reports: Int!
+  announcements: Int!
+  pushSent: Int!
+  pushFailed: Int!
+  aiQuestions: Int!
+  aiCalls: Int!
+  aiInputTokens: Float!
+  aiOutputTokens: Float!
+  aiCacheReadTokens: Float!
+  errors: Int!
+  clientErrors: Int!
+}
+
+type BillLine {
+  account: String!
+  label: String!
+  qty: Int!
+  rate: Float!
+  amount: Float!
+}
+
+# What the building pays per month (MXN, before IVA), from its plan and departments.
+type Bill {
+  monthly: Float!
+  lines: [BillLine!]!
+  units: Int!
+  billableUnits: Int!
+}
+
+# Estimated AWS cost of what the building used (USD).
+type AwsCost {
+  ai: Float!
+  ocr: Float!
+  activity: Float!
+  total: Float!
+}
+
+type TenantSummary {
+  building: Building!
+  status: TenantStatus!
+  contractedUnits: Int
+  contactName: String
+  contactEmail: String
+  contactPhone: String
+  notes: String
+  units: Int!
+  residents: Int!
+  residentsWithApp: Int!
+  admins: Int!
+  usage: Usage!
+  bill: Bill!
+  awsCost: AwsCost!
+  openTickets: Int!
+  lastErrorAt: AWSDateTime
+}
+
+type ConsoleTotals {
+  tenants: Int!
+  active: Int!
+  units: Int!
+  monthlyRevenue: Float!
+  awsCostUsd: Float!
+  errors: Int!
+  openTickets: Int!
+}
+
+type ConsoleOverview {
+  month: String!
+  tenants: [TenantSummary!]!
+  totals: ConsoleTotals!
+}
+
+type UsageMonth {
+  month: String!
+  usage: Usage!
+  awsCost: AwsCost!
+}
+
+type ErrorLog {
+  id: ID!
+  buildingId: ID
+  source: String!
+  where: String!
+  code: String
+  message: String!
+  role: String
+  userId: String
+  appVersion: String
+  platform: String
+  detail: String
+  createdAt: AWSDateTime!
+}
+
+type ErrorLogPage {
+  items: [ErrorLog!]!
+  nextToken: String
+}
+
+type SupportTicketReply {
+  name: String
+  staff: Boolean!
+  text: String!
+  at: AWSDateTime!
+}
+
+type SupportTicket {
+  id: ID!
+  buildingId: ID!
+  buildingName: String
+  subject: String!
+  body: String!
+  category: SupportTicketCategory!
+  status: SupportTicketStatus!
+  createdByName: String
+  createdByEmail: String
+  replies: [SupportTicketReply!]!
+  createdAt: AWSDateTime!
+  updatedAt: AWSDateTime!
+}
+
+type TenantDetail {
+  building: Building!
+  status: TenantStatus!
+  contractedUnits: Int
+  contactName: String
+  contactEmail: String
+  contactPhone: String
+  notes: String
+  units: Int!
+  residents: Int!
+  residentsWithApp: Int!
+  admins: Int!
+  usage: Usage!
+  bill: Bill!
+  awsCost: AwsCost!
+  openTickets: Int!
+  lastErrorAt: AWSDateTime
+  month: String!
+  history: [UsageMonth!]!
+  errors: [ErrorLog!]!
+  tickets: [SupportTicket!]!
+}
+
+type AwsServiceCost {
+  service: String!
+  usd: Float!
+}
+
+# Real AWS bill of the month from Cost Explorer (all buildings and shared infrastructure).
+type AwsBill {
+  month: String!
+  totalUsd: Float!
+  services: [AwsServiceCost!]!
+  fetchedAt: AWSDateTime!
+}
+
+input SetTenantInfoInput {
+  buildingId: ID!
+  status: TenantStatus
+  contractedUnits: Int
+  contactName: String
+  contactEmail: String
+  contactPhone: String
+  notes: String
+}
+
+input CreateSupportTicketInput {
+  buildingId: ID!
+  subject: String!
+  body: String!
+  category: SupportTicketCategory
+}
+
+input ReplySupportTicketInput {
+  buildingId: ID!
+  id: ID!
+  text: String!
+}
+
+input SetSupportTicketStatusInput {
+  buildingId: ID!
+  id: ID!
+  status: SupportTicketStatus!
+}
+
+# An error seen by the app or the panel. The building comes from the token
+# (residents, guards) or from buildingId when the caller administers it.
+input ClientErrorInput {
+  source: String!
+  where: String!
+  message: String!
+  code: String
+  detail: String
+  appVersion: String
+  platform: String
+  buildingId: ID
+}
+
+
 type Query {
   # --- Packages ---
   getPackage(buildingId: ID!, packageId: ID!): Package
@@ -1442,6 +1668,15 @@ type Query {
   listMyReports(residentId: ID!): ReportConnection!
   listDocuments(buildingId: ID!): DocumentConnection!
   getDocumentUrl(buildingId: ID!, documentId: ID!): String!
+
+  # UrbantIA console (superadmins)
+  consoleOverview(month: String): ConsoleOverview!
+  consoleTenant(buildingId: ID!, month: String, months: Int): TenantDetail!
+  listTenantErrors(buildingId: ID!, limit: Int, nextToken: String, source: String): ErrorLogPage!
+  consoleAwsBill(month: String): AwsBill
+  listAllSupportTickets(status: SupportTicketStatus): [SupportTicket!]!
+  # Support tickets of a building (its administrators and UrbantIA)
+  listSupportTickets(buildingId: ID!): [SupportTicket!]!
 }
 
 # ============================================================
@@ -1569,6 +1804,15 @@ type Mutation {
 
   # --- Notifications ---
   registerPushToken(residentId: ID!, buildingId: ID!, pushToken: String!): Boolean!
+
+  # UrbantIA console
+  setTenantInfo(input: SetTenantInfoInput!): TenantSummary!
+  setSupportTicketStatus(input: SetSupportTicketStatusInput!): SupportTicket!
+  # Support: administrators write to UrbantIA (allowed while suspended)
+  createSupportTicket(input: CreateSupportTicketInput!): SupportTicket!
+  replySupportTicket(input: ReplySupportTicketInput!): SupportTicket!
+  # Errors seen by the app or the panel
+  reportClientError(input: ClientErrorInput!): Boolean!
 }
 
 # ============================================================

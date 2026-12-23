@@ -36,6 +36,8 @@ import {
   ABUSE_REPLY, UNGROUNDED_REPLY, buildSources, checkGrounding, redactPII, screenInput,
 } from "./guardrails.js";
 
+import { withErrorLog } from "../shared/errlog.js";
+import { track } from "../shared/usage.js";
 const bedrock = new BedrockRuntimeClient({});
 const MODEL_ID = process.env.ASSISTANT_MODEL_ID || "us.amazon.nova-2-lite-v1:0";
 const DAILY_LIMIT = Number(process.env.ASSISTANT_DAILY_LIMIT || 10);
@@ -476,6 +478,9 @@ async function converse(p: Persona, rawQuestion: string, conversationId?: string
     metric: "assistant_usage", buildingId: p.buildingId, role: p.role, model: MODEL_ID, ms: Date.now() - started,
     knowledgeChars: k.text.length, proposed: proposed?.type ?? null, ...usage,
   }));
+  await track(p.buildingId, {
+    aiQuestions: 1, aiCalls: usage.calls, aiInputTokens: usage.input, aiOutputTokens: usage.output, aiCacheReadTokens: usage.cacheRead,
+  });
   conv.messages = trimMessages(conv.messages);
   conv.display = conv.display.slice(-60);
   conv.actions = conv.actions.slice(-20);
@@ -581,7 +586,7 @@ async function listAssistantGaps(event: AppSyncResolverEvent<{ buildingId: strin
 
 // ─── Handler ────────────────────────────────────────────────────────────────
 
-export const handler = async (event: AppSyncResolverEvent<any>) => {
+const run = async (event: AppSyncResolverEvent<any>) => {
   await authorize(event, POLICY);
   const a = event.arguments;
   switch (event.info.fieldName) {
@@ -611,3 +616,5 @@ export const handler = async (event: AppSyncResolverEvent<any>) => {
       throw new Error(`Unknown field: ${event.info.fieldName}`);
   }
 };
+
+export const handler = withErrorLog("assistant", run);

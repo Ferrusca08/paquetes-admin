@@ -15,6 +15,7 @@ import { ValidationError } from "../shared/errors.js";
 import { generateId } from "../shared/utils.js";
 import { authorize, requireModuleOf, type Policy } from "../shared/authz.js";
 
+import { withErrorLog } from "../shared/errlog.js";
 // Label, evidence and ID photos are taken at the guard booth.
 const POLICY: Policy = { getUploadUrl: "staff" };
 
@@ -24,7 +25,7 @@ const EXPIRATION_SECONDS = 300; // 5 minutes
 const ALLOWED_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp", "heic"]);
 const ALLOWED_PURPOSES = new Set(["label", "evidence", "id"]);
 
-export const handler = async (
+const run = async (
   event: AppSyncResolverEvent<{ input: GetUploadUrlInput }>,
 ) => {
   await authorize(event, POLICY);
@@ -66,3 +67,5 @@ export const handler = async (
     expiresIn: EXPIRATION_SECONDS,
   };
 };
+
+export const handler = withErrorLog("upload", run);

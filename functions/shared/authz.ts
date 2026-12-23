@@ -19,7 +19,7 @@ import { docClient } from "./dynamo-client.js";
 import { TABLE_NAME, PK, GSI_NAMES } from "./constants.js";
 import type { AppSyncResolverEvent } from "./types.js";
 import { UnauthorizedError } from "./errors.js";
-import { requireModule, type ModuleKey } from "./modules.js";
+import { requireModule, requireActive, type ModuleKey } from "./modules.js";
 
 export const GROUP = {
   superadmin: "superadmins",
@@ -187,6 +187,8 @@ export type FieldPolicy =
       building?: (args: any, c: Caller) => string | undefined;
       /** The contracted module this operation belongs to (see shared/modules.ts). */
       module?: ModuleKey;
+      /** Still allowed while UrbantIA has the building suspended (support, error reports). */
+      whenSuspended?: boolean;
     };
 export type Policy = Record<string, FieldPolicy>;
 
@@ -207,10 +209,12 @@ export async function authorize(event: AppSyncResolverEvent<any>, policy: Policy
   if (!p) throw new UnauthorizedError(`Operación sin política de acceso: ${field}`);
   const c = await checkAccess(event, p);
   const m = typeof p === "string" ? undefined : p.module;
-  // Contracted modules. UrbantIA staff skip it (support); public pages are token-scoped.
-  if (m && !c.isSuperAdmin && (typeof p === "string" ? p : p.rule) !== "public") {
+  const rule = typeof p === "string" ? p : p.rule;
+  // Suspension and contracted modules. UrbantIA staff skip both (support); public pages are token-scoped.
+  if (!c.isSuperAdmin && rule !== "public") {
     const b = (typeof p !== "string" && p.building ? p.building(event.arguments, c) : argBuilding(event.arguments)) || c.buildingId;
-    await requireModule(b, m);
+    if (!(typeof p !== "string" && p.whenSuspended)) await requireActive(b);
+    if (m) await requireModule(b, m);
   }
   return c;
 }
@@ -245,8 +249,9 @@ async function checkAccess(event: AppSyncResolverEvent<any>, p: FieldPolicy): Pr
   return c;
 }
 
-/** Module gate for handlers outside a Policy (UrbantIA staff skip it, like authorize). */
+/** Suspension + module gate for handlers outside a Policy (UrbantIA staff skip it, like authorize). */
 export async function requireModuleOf(event: AppSyncResolverEvent<any>, buildingId: string | undefined, m: ModuleKey) {
   if (caller(event).isSuperAdmin) return;
+  await requireActive(buildingId);
   await requireModule(buildingId, m);
 }

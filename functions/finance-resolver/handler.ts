@@ -42,6 +42,7 @@ import { NotFoundError, UnauthorizedError, ValidationError } from "../shared/err
 import { authorize, inModule, caller, canAdmin, requireResidentCaller, type Policy } from "../shared/authz.js";
 import { generateId, now, generateSpeiReference } from "../shared/utils.js";
 
+import { withErrorLog } from "../shared/errlog.js";
 // ─── Auth helpers ───────────────────────────────────────────
 
 // Who may call each field (deny by default — see shared/authz.ts).
@@ -102,7 +103,7 @@ function callerSub(event: AppSyncResolverEvent): string {
 
 // ─── Handler ────────────────────────────────────────────────
 
-export const handler = async (event: AppSyncResolverEvent): Promise<unknown> => {
+const run = async (event: AppSyncResolverEvent): Promise<unknown> => {
   const field = event.info.fieldName;
   const args = event.arguments as Record<string, unknown>;
 
@@ -1164,3 +1165,5 @@ async function getAllOpenCharges(buildingId: string): Promise<ChargeItem[]> {
   } while (lastKey);
   return items;
 }
+
+export const handler = withErrorLog("finance", run);

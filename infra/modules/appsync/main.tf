@@ -395,6 +395,31 @@ resource "aws_appsync_resolver" "assistant" {
   data_source = aws_appsync_datasource.lambda["assistant-resolver"].name
 }
 
+locals {
+  console_resolver_fields = {
+    "Query-consoleOverview"           = { type = "Query", field = "consoleOverview" }
+    "Query-consoleTenant"             = { type = "Query", field = "consoleTenant" }
+    "Query-listTenantErrors"          = { type = "Query", field = "listTenantErrors" }
+    "Query-consoleAwsBill"            = { type = "Query", field = "consoleAwsBill" }
+    "Query-listAllSupportTickets"     = { type = "Query", field = "listAllSupportTickets" }
+    "Query-listSupportTickets"        = { type = "Query", field = "listSupportTickets" }
+    "Mutation-setTenantInfo"          = { type = "Mutation", field = "setTenantInfo" }
+    "Mutation-setSupportTicketStatus" = { type = "Mutation", field = "setSupportTicketStatus" }
+    "Mutation-createSupportTicket"    = { type = "Mutation", field = "createSupportTicket" }
+    "Mutation-replySupportTicket"     = { type = "Mutation", field = "replySupportTicket" }
+    "Mutation-reportClientError"      = { type = "Mutation", field = "reportClientError" }
+  }
+}
+
+resource "aws_appsync_resolver" "console" {
+  for_each = contains(keys(var.lambda_function_arns), "console-resolver") ? local.console_resolver_fields : {}
+
+  api_id      = aws_appsync_graphql_api.main.id
+  type        = each.value.type
+  field       = each.value.field
+  data_source = aws_appsync_datasource.lambda["console-resolver"].name
+}
+
 # -----------------------------------------------------------------------------
 # Resolvers — Subscriptions (NONE data source, local resolvers)
 # -----------------------------------------------------------------------------

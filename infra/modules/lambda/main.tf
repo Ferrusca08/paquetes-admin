@@ -61,6 +61,11 @@ locals {
     operations-resolver = {
       description = "Multi-resolver for operations: service schedules, staff shifts, maintenance"
     }
+    console-resolver = {
+      description = "UrbantIA console: tenants, monthly usage, AWS cost, failures and support tickets"
+      timeout     = 25
+      memory      = 512
+    }
     assistant-resolver = {
       description = "Resident assistant (Amazon Nova on Bedrock): building Q&A, live data tools, confirmed actions"
       # AppSync gives a Lambda resolver 30 s; a question can take several model
@@ -211,6 +216,23 @@ resource "aws_iam_role_policy" "bedrock" {
           "arn:aws:bedrock:*:*:inference-profile/us.amazon.nova-2-lite-v1:0",
           "arn:aws:bedrock:*::foundation-model/amazon.nova-2-lite-v1:0",
         ]
+      }
+    ]
+  })
+}
+
+# The UrbantIA console reads the month's AWS bill (consoleAwsBill, cached 12 h).
+resource "aws_iam_role_policy" "cost_explorer" {
+  name = "${var.project}-${var.environment}-lambda-cost-explorer"
+  role = aws_iam_role.lambda.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["ce:GetCostAndUsage"]
+        Resource = "*"
       }
     ]
   })

@@ -35,6 +35,7 @@ import { NotFoundError, ValidationError, ConflictError } from "../shared/errors.
 import { generateId, now } from "../shared/utils.js";
 import { authorize, inModule, caller, canStaff, requireStaffOf, type Policy } from "../shared/authz.js";
 
+import { withErrorLog } from "../shared/errlog.js";
 const TZ = "America/Mexico_City";
 
 // Who may call each field (deny by default — see shared/authz.ts).
@@ -154,7 +155,7 @@ function reservationOut(r: ReservationItem) {
   };
 }
 
-export const handler = async (event: AppSyncResolverEvent) => {
+const run = async (event: AppSyncResolverEvent) => {
   const field = event.info.fieldName;
   await authorize(event, POLICY);
 
@@ -522,3 +523,5 @@ async function listReservations(
   );
   return { items: (r.Items as ReservationItem[]).map(reservationOut), nextToken: null };
 }
+
+export const handler = withErrorLog("amenities", run, { createReservation: "reservations" });

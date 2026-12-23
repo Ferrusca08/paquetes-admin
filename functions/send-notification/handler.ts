@@ -8,6 +8,8 @@
  */
 import { GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { SNSClient, PublishCommand } from "@aws-sdk/client-sns";
+import { track } from "../shared/usage.js";
+import { logError } from "../shared/errlog.js";
 import { docClient } from "../shared/dynamo-client.js";
 import { TABLE_NAME, PK, SK } from "../shared/constants.js";
 import type { ResidentItem } from "../shared/types.js";
@@ -394,13 +396,25 @@ async function sendExpoPush({
       await clearPushToken(buildingId, residentId, token);
     }
 
-    if (!response.ok || json.errors?.length) {
+    if (!response.ok || json.errors?.length || json.data?.status === "error") {
       console.error("[notify] Expo push error:", JSON.stringify(json));
+      await track(buildingId, { pushFailed: 1 });
+      // An uninstalled app is normal; anything else is a fault worth seeing in the console.
+      if (json.data?.details?.error !== "DeviceNotRegistered") {
+        await logError({
+          buildingId, source: "server", where: "notify.expoPush",
+          code: json.data?.details?.error || `HTTP_${response.status}`,
+          message: `No se pudo enviar el aviso "${title}"`, detail: JSON.stringify(json).slice(0, 1500),
+        });
+      }
     } else {
       console.log("[notify] Expo push sent:", json.data?.status, json.data?.id);
+      await track(buildingId, { pushSent: 1 });
     }
-  } catch (err) {
+  } catch (err: any) {
     console.error("[notify] Expo push request failed:", err);
+    await track(buildingId, { pushFailed: 1 });
+    await logError({ buildingId, source: "server", where: "notify.expoPush", code: err?.name || "FetchError", message: `No se pudo contactar el servicio de avisos: ${err?.message || err}` });
   }
 }
 

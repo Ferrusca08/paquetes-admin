@@ -68,6 +68,7 @@ import { NotFoundError, ValidationError } from "../shared/errors.js";
 import { generateId, now, normalizeName } from "../shared/utils.js";
 import { MODULES, planOf, isModule, forgetPlan, type BuildingPlan } from "../shared/modules.js";
 
+import { withErrorLog } from "../shared/errlog.js";
 const s3 = new S3Client({});
 const sns = new SNSClient({});
 
@@ -179,7 +180,7 @@ async function provisionUser(opts: {
   return sub || opts.email;
 }
 
-export const handler = async (event: AppSyncResolverEvent<any>) => {
+const run = async (event: AppSyncResolverEvent<any>) => {
   const field = event.info.fieldName;
 
   await authorize(event, POLICY);
@@ -1825,3 +1826,5 @@ async function deleteDocument(
   );
   return documentId;
 }
+
+export const handler = withErrorLog("admin", run, { createAnnouncement: "announcements", createReport: "reports" });

@@ -33,6 +33,7 @@ import { PackageStatus } from "../shared/types.js";
 import { NotFoundError, ValidationError } from "../shared/errors.js";
 import { actorName, now } from "../shared/utils.js";
 
+import { withErrorLog } from "../shared/errlog.js";
 const s3 = new S3Client({});
 const sns = new SNSClient({});
 
@@ -59,7 +60,7 @@ function signatureDocument(pathData: string): string {
   );
 }
 
-export const handler = async (
+const run = async (
   event: AppSyncResolverEvent<{ input: ConfirmPickupInput }>,
 ) => {
   const { input } = event.arguments;
@@ -292,3 +293,5 @@ function output(updated: Record<string, any>, evidencePhotoKey?: string) {
     expiresAt: updated.expiresAt,
   }
 };
+
+export const handler = withErrorLog("confirm-pickup", run);
