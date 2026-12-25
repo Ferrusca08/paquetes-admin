@@ -13,7 +13,7 @@ export default function AdminTabs() {
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="reports" hidden={!has('COMMUNITY')}>
         <NativeTabs.Trigger.Icon sf={{ default: 'exclamationmark.bubble', selected: 'exclamationmark.bubble.fill' }} md="report" />
-        <NativeTabs.Trigger.Label>Incidencias</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>Reportes</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="finance" hidden={!has('FINANCE')}>
         <NativeTabs.Trigger.Icon sf={{ default: 'dollarsign.circle', selected: 'dollarsign.circle.fill' }} md="payments" />

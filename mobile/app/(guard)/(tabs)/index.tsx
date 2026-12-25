@@ -7,25 +7,23 @@
  */
 import { useCallback, useState } from 'react';
 import { Feather } from '@expo/vector-icons';
-import { ActivityIndicator, Alert, Linking, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { generateClient } from 'aws-amplify/api';
 import { useAuth } from '../../../lib/hooks/useAuth';
-import { useModules, type ModuleKey } from '../../../lib/hooks/useModules';
+import { useModules } from '../../../lib/hooks/useModules';
 import { clearOnDuty, requestOnDutyPicker, shortName, useOnDuty } from '../../../lib/onDuty';
 import { getBuilding, listActiveVisits, listForgottenPackages, listPackagesByStatus, listPackagesToNotice, markPackageNoticed, markPackageReturned } from '../../../lib/graphql/operations';
 import { colors, fonts, fontSize, radius, spacing, statusConfig } from '../../../lib/theme';
+import { BigAction } from '../../../components/flow';
 import { hasWhatsApp, openWhatsApp, packageMessage } from '../../../lib/whatsapp';
 import {
   Badge,
   EmptyState,
-  FadeIn,
   GlassStat,
   HeroHeader,
-  IconBubble,
   IconButton,
-  IconName,
   PressableScale,
   SectionHeader,
   useTabBarSpace, KeyboardAwareScrollView } from '../../../components/ui';
@@ -65,13 +63,6 @@ type NoticeGroup = { unitId: string; label: string; name: string; phone?: string
 
 const client = generateClient();
 const isToday = (iso?: string) => !!iso && new Date(iso).toDateString() === new Date().toDateString();
-const ACTIONS: { icon: IconName; label: string; sub: string; to: string; color: string; bg: string; module: ModuleKey }[] = [
-  { icon: 'plus-square', label: 'Registrar paquete', sub: 'Foto de la etiqueta', to: '/(guard)/(tabs)/register', color: colors.primary, bg: colors.primaryLight, module: 'PACKAGES' },
-  { icon: 'check-square', label: 'Entregar paquete', sub: 'Con código del residente', to: '/(guard)/(tabs)/pickup', color: colors.success, bg: colors.successLight, module: 'PACKAGES' },
-  { icon: 'user-plus', label: 'Registrar visita', sub: 'Con identificación', to: '/(guard)/(tabs)/visits', color: '#7C3AED', bg: '#F1EBFE', module: 'VISITS' },
-  { icon: 'maximize', label: 'Escanear QR', sub: 'Pase o gafete de salida', to: '/(guard)/(tabs)/visits?scan=1', color: colors.accentText, bg: '#E3F6F8', module: 'VISITS' },
-];
-
 export default function GuardHome() {
   const { user, signOut } = useAuth();
   const { onDuty } = useOnDuty();
@@ -203,15 +194,15 @@ export default function GuardHome() {
 
   return (
     <View style={styles.flex}>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
       <KeyboardAwareScrollView
         contentContainerStyle={{ paddingBottom: bottom }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.white} progressViewOffset={40} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} progressViewOffset={40} />}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         <HeroHeader
-          eyebrow={user.role === 'ADMIN' ? 'Administración' : 'Caseta de vigilancia'}
+          eyebrow="Caseta"
           title={buildingName ?? 'Tu edificio'}
           subtitle={new Date().toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })}
           right={
@@ -229,7 +220,7 @@ export default function GuardHome() {
               accessibilityRole="button"
               accessibilityLabel={onDuty ? `De turno: ${onDuty.name}. Cambiar de guardia` : 'Elegir guardia de turno'}
             >
-              <Feather name="shield" size={14} color={colors.white} />
+              <Feather name="shield" size={14} color={colors.primary} />
               <Text style={styles.dutyText} numberOfLines={1}>
                 {onDuty ? `De turno: ${shortName(onDuty.name)}` : 'Elegir guardia de turno'}
               </Text>
@@ -239,33 +230,31 @@ export default function GuardHome() {
           <View style={styles.stats}>
             {pk ? <GlassStat icon="package" value={pending ? pending.length : '–'} label="Por entregar" /> : null}
             {vis ? <GlassStat icon="user-check" value={visitsInside ?? '–'} label="Visitas dentro" onPress={() => router.navigate('/(guard)/(tabs)/visits')} /> : null}
-            {pk ? <GlassStat icon="check-circle" value={pending ? deliveredToday : '–'} label="Entregados hoy" onPress={() => router.push('/(guard)/history')} /> : null}
+            {pk ? <GlassStat icon="check-circle" value={pending ? deliveredToday : '–'} label="Entregados" onPress={() => router.push('/(guard)/history')} /> : null}
           </View>
         </HeroHeader>
 
         <View style={styles.body}>
-          <View style={styles.grid}>
-            {ACTIONS.filter((a) => has(a.module)).map((a, i) => (
-              <FadeIn key={a.label} index={i} style={styles.gridCell}>
-                <PressableScale
-                  style={styles.action}
-                  onPress={() => router.navigate(a.to as any)}
-                  hapticKind="medium"
-                  accessibilityRole="button"
-                  accessibilityLabel={`${a.label}. ${a.sub}`}
-                >
-                  <IconBubble icon={a.icon} color={a.color} bg={a.bg} size={46} />
-                  <Text style={styles.actionTitle}>{a.label}</Text>
-                  <Text style={styles.actionSub} numberOfLines={1}>{a.sub}</Text>
-                </PressableScale>
-              </FadeIn>
-            ))}
+          {/* Named after what is happening at the window, most frequent first */}
+          <View style={{ gap: 10, marginTop: spacing.md }}>
+            {pk ? (
+              <>
+                <BigAction primary icon="camera" title="Llegó un paquete" sub="Toma foto de la etiqueta" onPress={() => router.navigate('/(guard)/(tabs)/register?camera=1')} />
+                <BigAction icon="package" title="Vienen por un paquete" sub="Con código, QR o firma" onPress={() => router.navigate('/(guard)/(tabs)/pickup')} />
+              </>
+            ) : null}
+            {vis ? (
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <View style={{ flex: 1 }}><BigAction compact primary={!pk} icon="maximize" title="Escanear QR" sub="Visita que entra o sale" onPress={() => router.navigate('/(guard)/(tabs)/visits?scan=1')} /></View>
+                <View style={{ flex: 1 }}><BigAction compact icon="user-plus" title="Visita sin QR" sub="Con identificación" onPress={() => router.navigate('/(guard)/(tabs)/visits?manual=1')} /></View>
+              </View>
+            ) : null}
           </View>
 
           {notices.length > 0 && (
             <>
-              <SectionHeader title={`Por avisar · sin app (${notices.length})`} />
-              <Text style={styles.noticeHint}>Estos residentes no usan la app: avísales por WhatsApp, interfón o en persona y marca cómo les avisaste.</Text>
+              <SectionHeader title={`Falta avisarles (${notices.length})`} />
+              <Text style={styles.noticeHint}>No usan la app. Avísales y toca cómo lo hiciste.</Text>
               <View style={{ gap: spacing.sm }}>
                 {notices.map((g) => (
                   <View key={g.unitId} style={styles.noticeCard}>
@@ -335,7 +324,7 @@ export default function GuardHome() {
             <>
               <SectionHeader title={`Paquetes olvidados (${forgotten.length})`} />
               <Text style={styles.noticeHint}>
-                Más de 15 días sin recoger. A los 30 días se devuelven a la paquetería: márcalos aquí cuando los entregues.
+                Llevan más de 15 días aquí. A los 30 se regresan a la paquetería.
               </Text>
               <View style={{ gap: spacing.sm }}>
                 {forgotten.map((f) => {
@@ -450,7 +439,7 @@ const styles = StyleSheet.create({
   meta: { fontSize: fontSize.sm, color: colors.textMuted, marginTop: 2 },
   rowBottom: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
   ago: { fontSize: fontSize.xs, color: colors.textMuted },
-  noticeHint: { fontSize: fontSize.sm, color: colors.textMuted, marginBottom: spacing.sm, lineHeight: 19 },
+  noticeHint: { fontSize: fontSize.sm + 1, color: colors.textMuted, marginBottom: spacing.sm, lineHeight: 19 },
   noticeCard: { backgroundColor: colors.white, borderRadius: radius.lg, padding: 12, borderWidth: 1.5, borderColor: colors.warningLight, gap: 10 },
   noticeHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   noticeActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -469,8 +458,8 @@ const styles = StyleSheet.create({
   dutyPill: {
     flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start', minHeight: 36,
     paddingHorizontal: 14, paddingVertical: 8, borderRadius: radius.full, marginBottom: spacing.md,
-    backgroundColor: 'rgba(255,255,255,0.16)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.28)',
+    backgroundColor: 'rgba(255,255,255,0.88)',
   },
-  dutyText: { color: colors.white, fontWeight: '600', fontSize: fontSize.sm, flexShrink: 1 },
-  dutyChange: { color: 'rgba(255,255,255,0.75)', fontSize: fontSize.xs, fontWeight: '700', textDecorationLine: 'underline' },
+  dutyText: { color: colors.ink, fontWeight: '600', fontSize: fontSize.sm, flexShrink: 1 },
+  dutyChange: { color: colors.primary, fontSize: fontSize.xs, fontWeight: '700', textDecorationLine: 'underline' },
 });

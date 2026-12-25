@@ -31,7 +31,8 @@ import {
   listExpectedVisits,
   createVisitPass,
 } from '../../../lib/graphql/operations';
-import { PageHeader, KeyboardAwareScrollView, Button, Chip, Field, useSheetKeyboard } from '../../../components/ui';
+import { PageHeader, KeyboardAwareScrollView, Button, Chip, Field, PressableScale, useSheetKeyboard } from '../../../components/ui';
+import { BigAction } from '../../../components/flow';
 import { useFocusEffect } from 'expo-router';
 import { uploadToS3 } from '../../../lib/upload';
 import { SelectField } from '../../../components/SelectField';
@@ -45,10 +46,9 @@ import {
   refreshPassCache,
   cachedExpected,
   scheduleLabel,
-  KIND_LABEL,
 } from '../../../lib/passes';
 import { hasWhatsApp, openWhatsApp, visitMessage } from '../../../lib/whatsapp';
-import { colors, spacing, fontSize, radius } from '../../../lib/theme';
+import { colors, fonts, spacing, fontSize, radius } from '../../../lib/theme';
 
 const BADGE_BASE_URL =
   process.env.EXPO_PUBLIC_BADGE_BASE_URL ??
@@ -127,6 +127,8 @@ export default function VisitsScreen() {
   const { online } = useOffline();
 
   // Step 1 — ID photo + OCR
+  // The ID form stays out of the way until someone arrives without a QR.
+  const [manual, setManual] = useState(false);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [ocrLoading, setOcrLoading] = useState(false);
   const [visitorName, setVisitorName] = useState('');
@@ -441,6 +443,7 @@ export default function VisitsScreen() {
   };
 
   const resetForm = () => {
+    setManual(false);
     setPhotoUri(null);
     setVisitorName('');
     setNameCandidates([]);
@@ -504,7 +507,7 @@ export default function VisitsScreen() {
 
     // A package pickup slip scanned here by mistake.
     if (data.trim().startsWith('PKGPICKUP:') || /retiro\.html#/.test(data)) {
-      Alert.alert('Es una ficha de paquete', 'Escanéala en la pestaña Entregar → "Escanear ficha de retiro".');
+      Alert.alert('Es una ficha de paquete', 'Escanéala en Entregar, en "Trae un QR".');
       return;
     }
 
@@ -647,7 +650,12 @@ export default function VisitsScreen() {
   };
 
   // Deep link from the home shortcut: /(guard)/visits?scan=1 opens the scanner.
-  const params = useLocalSearchParams<{ scan?: string }>();
+  const params = useLocalSearchParams<{ scan?: string; manual?: string }>();
+  useEffect(() => {
+    if (params.manual !== '1') return;
+    router.setParams({ manual: undefined as any });
+    setManual(true);
+  }, [params.manual]);
   useEffect(() => {
     if (params.scan === '1') {
       router.setParams({ scan: undefined as any });
@@ -730,53 +738,68 @@ export default function VisitsScreen() {
   return (
     <KeyboardAwareScrollView
       style={styles.container}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, !online && { paddingTop: 56 }]}
       keyboardShouldPersistTaps="handled"
     >
-      <PageHeader flush title="Visitas" subtitle="Registra visitantes o escanea su código QR" />
-      <TouchableOpacity style={styles.scanOutButton} onPress={openScanner} activeOpacity={0.8}>
-        <Feather name="maximize" size={18} color={colors.primary} />
-        <Text style={styles.scanOutText}>Escanear QR · pase de entrada o salida</Text>
-      </TouchableOpacity>
+      <PageHeader
+        flush
+        title={manual ? 'Visita sin QR' : 'Llegó una visita'}
+        subtitle={manual ? 'Toma foto de su identificación y di a dónde va.' : undefined}
+        right={manual ? (
+          <PressableScale onPress={() => setManual(false)} style={styles.backBtn} accessibilityRole="button">
+            <Text style={styles.backText}>Sí trae QR</Text>
+          </PressableScale>
+        ) : undefined}
+      />
 
-      {/* Expected visits: passes valid today (created in the app or by phone) */}
-      <View style={styles.expectedHead}>
-        <Text style={styles.expectedTitle}>
-          Visitas esperadas hoy{expected.length ? ` (${expected.length})` : ''}
-          {!online ? <Text style={styles.offlineTag}> · sin conexión</Text> : null}
-        </Text>
-        <TouchableOpacity onPress={() => setPhoneOpen(true)} style={styles.phoneBtn} accessibilityRole="button" accessibilityLabel="Crear pase por teléfono para un residente">
-          <Feather name="phone-incoming" size={15} color={colors.primary} />
-          <Text style={styles.phoneBtnText}>Pase por teléfono</Text>
-        </TouchableOpacity>
-      </View>
-      {expected.length === 0 ? (
-        <Text style={styles.expectedEmpty}>Sin pases para hoy. Si un residente sin app te avisa por teléfono, crea el pase aquí.</Text>
-      ) : (
-        <View style={styles.dropdown}>
-          {expected.map((x) => (
-            <TouchableOpacity key={x.passToken} style={styles.dropdownItem} onPress={() => openPass(x)} accessibilityRole="button">
-              <Text style={styles.dropdownName}>
-                {x.kind === 'GROUP' ? `Evento · ${x.visitorName}` : x.visitorName}
-              </Text>
-              <Text style={styles.dropdownUnit}>
-                {[x.towerName, x.unitNumber ? `Depto ${x.unitNumber}` : '', x.residentName].filter(Boolean).join(' · ')}
-                {x.createdByStaff ? ' · por teléfono' : ''}
-                {x.kind === 'GROUP' ? ` · Evento: ${x.uses}${x.maxUses != null ? `/${x.maxUses}` : ''} personas` : ''}
-                {x.kind === 'GUEST' ? ' · Huésped' : ''}
-              </Text>
-              {x.kind === 'STAFF' && (
-                <Text style={[styles.dropdownUnit, { color: x.state === 'VALID' ? colors.success : colors.warning, fontWeight: '600' }]}>
-                  {KIND_LABEL.STAFF} · {scheduleLabel(x)}{x.state === 'VALID' ? ' · en horario' : ' · más tarde'}
-                </Text>
-              )}
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
+      {!manual ? (
+        <>
+          <PressableScale onPress={openScanner} hapticKind="medium" scaleTo={0.985} style={styles.scanHero} accessibilityRole="button" accessibilityLabel="Escanear código QR">
+            <View style={styles.scanHeroIcon}><Feather name="maximize" size={40} color={colors.white} /></View>
+            <Text style={styles.scanHeroTitle}>Escanear su QR</Text>
+            <Text style={styles.scanHeroSub}>Sirve para entrar y para salir</Text>
+          </PressableScale>
 
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+            <View style={{ flex: 1 }}><BigAction compact icon="credit-card" title="No trae QR" sub="Con identificación" onPress={() => setManual(true)} /></View>
+            <View style={{ flex: 1 }}><BigAction compact icon="phone-incoming" title="Llamó un vecino" sub="Para autorizar a alguien" onPress={() => setPhoneOpen(true)} /></View>
+          </View>
+
+          {/* Passes valid today: a tap is enough if the visitor has no QR at hand */}
+          {expected.length ? (
+            <>
+              <Text style={styles.expectedTitle}>
+                Se esperan hoy ({expected.length}){!online ? <Text style={styles.offlineTag}> · sin conexión</Text> : null}
+              </Text>
+              <View style={{ gap: 8 }}>
+                {expected.map((x) => (
+                  <TouchableOpacity key={x.passToken} style={styles.expectedRow} onPress={() => openPass(x)} accessibilityRole="button">
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={styles.dropdownName}>{x.visitorName}</Text>
+                      <Text style={styles.dropdownUnit}>
+                        {[x.towerName, x.unitNumber ? `Depto ${x.unitNumber}` : ''].filter(Boolean).join(' · ')}
+                        {x.kind === 'GROUP' ? ` · Evento, han entrado ${x.uses}${x.maxUses != null ? ` de ${x.maxUses}` : ''}` : ''}
+                        {x.kind === 'GUEST' ? ' · Huésped' : ''}
+                        {x.createdByStaff ? ' · Por teléfono' : ''}
+                      </Text>
+                      {x.kind === 'STAFF' && (
+                        <Text style={[styles.dropdownUnit, { color: x.state === 'VALID' ? '#0B6B36' : colors.warning, fontWeight: '600' }]}>
+                          {scheduleLabel(x)}{x.state === 'VALID' ? '' : ' · más tarde'}
+                        </Text>
+                      )}
+                    </View>
+                    <Feather name="chevron-right" size={20} color={colors.gray400} />
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </>
+          ) : null}
+        </>
+      ) : null}
+
+      {manual ? <>
       {/* STEP 1 — ID photo */}
-      <SectionHeader number="1" title="Identificación" />
+      <SectionHeader number="1" title="¿Quién es?" />
 
       {photoUri ? (
         <View style={styles.photoContainer}>
@@ -784,7 +807,7 @@ export default function VisitsScreen() {
           {ocrLoading && (
             <View style={styles.ocrOverlay}>
               <ActivityIndicator color={colors.white} />
-              <Text style={styles.ocrOverlayText}>La IA está leyendo la identificación…</Text>
+              <Text style={styles.ocrOverlayText}>Leyendo el nombre…</Text>
             </View>
           )}
           <TouchableOpacity style={styles.retakeButton} onPress={pickPhoto}>
@@ -795,7 +818,7 @@ export default function VisitsScreen() {
         <TouchableOpacity style={styles.photoPlaceholder} onPress={pickPhoto} activeOpacity={0.7}>
           <Feather name="credit-card" size={36} color={colors.gray400} style={styles.photoIcon} />
           <Text style={styles.photoText}>Tomar foto de la identificación</Text>
-          <Text style={styles.photoSubtext}>La IA lee el nombre. La foto no se guarda.</Text>
+          <Text style={styles.photoSubtext}>Solo se lee el nombre. La foto no se guarda.</Text>
         </TouchableOpacity>
       )}
 
@@ -807,7 +830,7 @@ export default function VisitsScreen() {
           setVisitorName(t);
           autoFilledRef.current = false; // manual edit → no longer the OCR guess
         }}
-        placeholder="Lo lee la IA o escríbelo..."
+        placeholder="Nombre y apellido"
         placeholderTextColor={colors.gray400}
         autoCapitalize="words"
       />
@@ -833,7 +856,7 @@ export default function VisitsScreen() {
       )}
 
       {/* STEP 2 — Destination department */}
-      <SectionHeader number="2" title="Departamento a visitar" />
+      <SectionHeader number="2" title="¿A dónde va?" />
 
       <Text style={styles.label}>Torre</Text>
       <SelectField
@@ -841,7 +864,7 @@ export default function VisitsScreen() {
         options={towers}
         onChange={setTower}
         title="Elige la torre"
-        placeholder="Selecciona la torre"
+        placeholder="Elegir"
         accessibilityLabel="Torre"
       />
 
@@ -895,9 +918,10 @@ export default function VisitsScreen() {
         {submitting ? (
           <ActivityIndicator color={colors.white} />
         ) : (
-          <Text style={styles.primaryButtonText}>Generar gafete</Text>
+          <Text style={styles.primaryButtonText}>{selected ? `Registrar y avisar a ${selected.fullName.split(' ')[0]}` : 'Registrar entrada'}</Text>
         )}
       </TouchableOpacity>
+      </> : null}
 
       {/* Check-out scanner */}
       <Modal visible={scannerOpen} animationType="slide" onRequestClose={() => setScannerOpen(false)}>
@@ -908,7 +932,7 @@ export default function VisitsScreen() {
             onBarcodeScanned={({ data }) => onScan(data)}
           />
           <View style={styles.scannerOverlay}>
-            <Text style={styles.scannerText}>Escanea el pase del residente o el gafete de salida</Text>
+            <Text style={styles.scannerText}>Apunta al QR de la visita</Text>
             {checkingOut && <ActivityIndicator color={colors.white} style={{ marginTop: spacing.md }} />}
           </View>
           <TouchableOpacity style={styles.scannerClose} onPress={() => setScannerOpen(false)}>
@@ -1111,7 +1135,7 @@ export default function VisitsScreen() {
                     {admitting ? (
                       <ActivityIndicator color={colors.white} />
                     ) : (
-                      <Text style={styles.primaryButtonText}>Permitir entrada</Text>
+                      <Text style={styles.primaryButtonText}>Dejar entrar</Text>
                     )}
                   </TouchableOpacity>
                 ) : null}
@@ -1148,11 +1172,18 @@ function SectionHeader({ number, title }: { number: string; title: string }) {
 }
 
 const styles = StyleSheet.create({
+  backBtn: { minHeight: 44, justifyContent: 'center', paddingLeft: 8 },
+  backText: { fontSize: fontSize.base, fontWeight: '700', color: colors.primary },
+  scanHero: { marginTop: spacing.md, minHeight: 236, borderRadius: 28, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  scanHeroIcon: { width: 92, height: 92, borderRadius: 30, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
+  scanHeroTitle: { fontFamily: fonts.displayBold, fontSize: 21, color: colors.white },
+  scanHeroSub: { fontSize: fontSize.base, color: 'rgba(255,255,255,0.8)', marginTop: 4 },
+  expectedRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 68, paddingHorizontal: 16, paddingVertical: 12, borderRadius: radius.lg, backgroundColor: colors.white },
   errorText: { fontSize: fontSize.sm, color: colors.error, marginTop: 6 },
   notifyBanner: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start', backgroundColor: colors.warningLight, borderRadius: radius.md, padding: spacing.md, marginTop: spacing.md, alignSelf: 'stretch' },
   notifyText: { flex: 1, fontSize: fontSize.sm, color: colors.gray800, lineHeight: 20, fontWeight: '600' },
   expectedHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.lg, gap: spacing.sm },
-  expectedTitle: { fontSize: fontSize.base, fontWeight: '700', color: colors.gray900, flexShrink: 1 },
+  expectedTitle: { fontFamily: fonts.displayBold, fontSize: fontSize.md, color: colors.text, marginTop: spacing.lg, marginBottom: spacing.sm },
   expectedEmpty: { fontSize: fontSize.sm, color: colors.gray500, marginTop: spacing.xs, lineHeight: 19 },
   phoneBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 4 },
   phoneBtnText: { fontSize: fontSize.sm, fontWeight: '700', color: colors.primary },

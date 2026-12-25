@@ -23,15 +23,13 @@ import {
   listAssemblies,
   deleteMyAccount,
 } from '../../../lib/graphql/operations';
-import { colors, fonts, fontSize, radius, spacing, statusConfig } from '../../../lib/theme';
+import { colors, fonts, fontSize, spacing, statusConfig } from '../../../lib/theme';
 import {
   Card,
   EmptyState,
   FadeIn,
-  GlassStat,
   HeroHeader,
   IconBubble,
-  IconButton,
   IconName,
   ListItem,
   PressableScale,
@@ -39,6 +37,7 @@ import {
   Skeleton,
   useTabBarSpace,
 } from '../../../components/ui';
+import { BigAction, More } from '../../../components/flow';
 import BuildingOps from '../../../components/BuildingOps';
 
 type Pkg = {
@@ -63,11 +62,12 @@ function ago(iso: string) {
   return d <= 0 ? 'Llegó hoy' : d === 1 ? 'Llegó ayer' : `Hace ${d} días`;
 }
 
-const ACTIONS: { icon: IconName; label: string; to: string; color: string; bg: string; module: ModuleKey }[] = [
-  { icon: 'user-plus', label: 'Pase de\nvisita', to: '/(resident)/(tabs)/visit-passes', color: colors.primary, bg: colors.primaryLight, module: 'VISITS' },
-  { icon: 'calendar', label: 'Reservar\namenidad', to: '/(resident)/(tabs)/amenities', color: '#7C3AED', bg: '#F1EBFE', module: 'AMENITIES' },
-  { icon: 'alert-triangle', label: 'Reportar\nincidencia', to: '/(resident)/(tabs)/community', color: colors.warning, bg: colors.warningLight, module: 'COMMUNITY' },
-  { icon: 'credit-card', label: 'Pagar\ncuota', to: '/(resident)/finance', color: colors.success, bg: colors.successLight, module: 'FINANCE' },
+// Named after what the person wants to do; each opens the task itself, not the section.
+const ACTIONS: { icon: IconName; label: string; sub: string; to: string; module: ModuleKey }[] = [
+  { icon: 'user-plus', label: 'Viene una visita', sub: 'Mándale su pase', to: '/(resident)/(tabs)/visit-passes?new=1', module: 'VISITS' },
+  { icon: 'calendar', label: 'Reservar', sub: 'Alberca, asador, salón', to: '/(resident)/(tabs)/amenities', module: 'AMENITIES' },
+  { icon: 'tool', label: 'Reportar algo', sub: 'Fugas, luz, ruido', to: '/(resident)/(tabs)/community?tab=reports', module: 'COMMUNITY' },
+  { icon: 'credit-card', label: 'Pagar cuota', sub: 'Datos y comprobante', to: '/(resident)/finance', module: 'FINANCE' },
 ];
 
 export default function ResidentHome() {
@@ -185,43 +185,31 @@ export default function ResidentHome() {
     );
   }
 
-  const unitLine = [profile?.towerName, profile?.unitNumber ? `Depto ${profile.unitNumber}` : null, profile?.buildingName]
-    .filter(Boolean)
-    .join(' · ');
-  const owes = balance != null && balance > 0;
+  const unitLine = [[profile?.towerName, profile?.unitNumber].filter(Boolean).join(' '), profile?.buildingName].filter(Boolean).join('\n');
+  // Each button also carries its own status, so there is no separate row of numbers to interpret.
+  const subOf = (a: (typeof ACTIONS)[number]) => {
+    if (a.module === 'VISITS' && activePasses > 0) return activePasses === 1 ? 'Tienes 1 pase activo' : `Tienes ${activePasses} pases activos`;
+    if (a.module === 'FINANCE' && balance != null) return balance > 0 ? `Debes ${money(balance)}` : 'Estás al día';
+    return a.sub;
+  };
 
   return (
     <View style={styles.flex}>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
       <ScrollView
         contentContainerStyle={{ paddingBottom: bottom }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.white} progressViewOffset={40} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} progressViewOffset={40} />}
         showsVerticalScrollIndicator={false}
       >
         <HeroHeader
           eyebrow={greeting()}
           title={profile?.fullName ? firstName(profile.fullName) : 'Bienvenido'}
           subtitle={unitLine || undefined}
-          right={<IconButton icon="log-out" label="Cerrar sesión" tone="glass" onPress={confirmSignOut} />}
         >
-          {has('PACKAGES') || has('VISITS') || has('FINANCE') ? (
-            <View style={styles.stats}>
-              {has('PACKAGES') ? <GlassStat icon="package" value={loading ? '–' : pending.length} label="Por recoger" onPress={() => router.navigate('/(resident)/(tabs)/packages')} /> : null}
-              {has('VISITS') ? <GlassStat icon="user-check" value={loading ? '–' : activePasses} label="Pases activos" onPress={() => router.navigate('/(resident)/(tabs)/visit-passes')} /> : null}
-              {has('FINANCE') ? (
-                <GlassStat
-                  icon="credit-card"
-                  value={balance == null ? '–' : owes ? money(balance) : 'Al día'}
-                  label={owes ? 'Por pagar' : 'Mantenimiento'}
-                  onPress={() => router.navigate('/(resident)/finance')}
-                />
-              ) : null}
-            </View>
-          ) : null}
         </HeroHeader>
 
         <View style={styles.body}>
-          {/* Packages to pick up */}
+          {/* Packages to pick up: the code is what they came for */}
           {loading ? (
             <Card style={{ marginTop: spacing.md, gap: 10 }}>
               <Skeleton width="50%" height={16} />
@@ -233,61 +221,52 @@ export default function ResidentHome() {
                 style={styles.pickup}
                 onPress={() => router.push(`/(resident)/${pending[0].id}?buildingId=${pending[0].buildingId}`)}
                 accessibilityRole="button"
-                accessibilityLabel={`Código de retiro ${pending[0].pickupCode.split('').join(' ')}`}
+                accessibilityLabel={`Tienes un paquete en caseta. Código ${pending[0].pickupCode.split('').join(' ')}`}
               >
-                <View style={{ flex: 1 }}>
+                <View style={styles.pickupHead}>
+                  <Feather name="package" size={22} color={colors.white} />
                   <Text style={styles.pickupKicker}>
-                    {pending.length === 1 ? 'Tienes un paquete esperando' : `Tienes ${pending.length} paquetes esperando`}
+                    {pending.length === 1 ? 'Tienes un paquete en caseta' : `Tienes ${pending.length} paquetes en caseta`}
                   </Text>
-                  <Text style={styles.pickupMeta}>
-                    {pending[0].carrier ?? 'Paquete'} · {ago(pending[0].createdAt)}
-                  </Text>
-                  <Text style={styles.pickupHint}>Muestra este código en recepción</Text>
                 </View>
-                <View style={styles.codeBox}>
-                  <Text style={styles.codeLabel}>CÓDIGO</Text>
-                  <Text style={styles.code}>{pending[0].pickupCode}</Text>
-                </View>
+                <Text style={styles.code} adjustsFontSizeToFit numberOfLines={1}>{pending[0].pickupCode}</Text>
+                <Text style={styles.pickupMeta}>
+                  Di este código para recogerlo{'\n'}{pending[0].carrier ?? 'Paquete'} · {ago(pending[0].createdAt)}
+                </Text>
               </PressableScale>
+              {pending.length > 1 ? (
+                <View style={{ gap: spacing.sm, marginTop: spacing.sm }}>
+                  {pending.slice(1, 4).map((p) => (
+                    <ListItem
+                      key={p.id}
+                      icon="package"
+                      title={`Código ${p.pickupCode}`}
+                      subtitle={`${p.carrier ?? 'Paquete'} · ${ago(p.createdAt)}`}
+                      onPress={() => router.push(`/(resident)/${p.id}?buildingId=${p.buildingId}`)}
+                    />
+                  ))}
+                </View>
+              ) : null}
             </FadeIn>
           ) : null}
 
-          {/* Assistant */}
-          {has('ASSISTANT') ? <FadeIn>
-            <PressableScale
-              style={styles.assistant}
-              onPress={() => router.push('/(resident)/assistant')}
-              accessibilityRole="button"
-              accessibilityLabel="Pregúntale al asistente"
-            >
-              <View style={styles.assistantIcon}>
-                <Feather name="message-circle" size={22} color={colors.white} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.assistantTitle}>Pregúntale al asistente</Text>
-                <Text style={styles.assistantText}>Reglamento, saldo, paquetes, reservas y pases</Text>
-              </View>
-              <Feather name="chevron-right" size={20} color={colors.accent} />
-            </PressableScale>
-          </FadeIn> : null}
+          {/* What do you need? */}
+          {actions.length ? (
+            <View style={styles.actions}>
+              {actions.map((a) => (
+                <View key={a.label} style={styles.actionCell}>
+                  <BigAction compact icon={a.icon} title={a.label} sub={subOf(a)} onPress={() => router.navigate(a.to as any)} />
+                </View>
+              ))}
+            </View>
+          ) : null}
 
-          {/* Quick actions */}
-          {actions.length ? <SectionHeader title="Accesos rápidos" /> : null}
-          {actions.length ? <View style={styles.actions}>
-            {actions.map((a, i) => (
-              <FadeIn key={a.label} index={i} style={{ flex: 1 }}>
-                <PressableScale
-                  style={styles.action}
-                  onPress={() => router.navigate(a.to as any)}
-                  accessibilityRole="button"
-                  accessibilityLabel={a.label.replace('\n', ' ')}
-                >
-                  <IconBubble icon={a.icon} color={a.color} bg={a.bg} size={44} />
-                  <Text style={styles.actionText}>{a.label}</Text>
-                </PressableScale>
-              </FadeIn>
-            ))}
-          </View> : null}
+          {/* Assistant */}
+          {has('ASSISTANT') ? (
+            <View style={{ marginTop: 10 }}>
+              <BigAction icon="message-circle" title="¿Tienes una duda?" sub="Pregúntale al asistente del edificio" onPress={() => router.push('/(resident)/assistant')} />
+            </View>
+          ) : null}
 
           {/* Assembly — open vote or upcoming convocation */}
           {assembly ? (
@@ -350,47 +329,24 @@ export default function ResidentHome() {
             </>
           ) : null}
 
-          {/* More packages */}
-          {pending.length > 1 ? (
-            <>
-              <SectionHeader title="Paquetes por recoger" action="Ver todos" onAction={() => router.navigate('/(resident)/(tabs)/packages')} />
-              <View style={{ gap: spacing.sm }}>
-                {pending.slice(1, 4).map((p, i) => (
-                  <FadeIn key={p.id} index={i}>
-                    <ListItem
-                      icon="package"
-                      title={p.carrier ?? 'Paquete'}
-                      subtitle={`${ago(p.createdAt)} · Código ${p.pickupCode}`}
-                      onPress={() => router.push(`/(resident)/${p.id}?buildingId=${p.buildingId}`)}
-                    />
-                  </FadeIn>
-                ))}
-              </View>
-            </>
-          ) : null}
-
           {/* Building today */}
           {user.buildingId ? <BuildingOps buildingId={user.buildingId} /> : null}
 
-          {/* Account */}
-          <SectionHeader title="Mi cuenta" />
-          <Card padded={false}>
-            <ListItem
-              icon="log-out"
-              title="Cerrar sesión"
-              onPress={confirmSignOut}
-              accessibilityLabel="Cerrar sesión"
-            />
-            <ListItem
-              icon="trash-2"
-              iconColor={colors.error}
-              iconBg={colors.errorLight}
-              title={deleting ? 'Eliminando…' : 'Eliminar mi cuenta'}
-              subtitle="Borra tu acceso y tus datos de la app"
-              onPress={deleting ? undefined : confirmDelete}
-              accessibilityLabel="Eliminar mi cuenta"
-            />
-          </Card>
+          {/* Account: rarely needed, out of the way */}
+          <View style={{ marginTop: spacing.lg }}>
+            <More title="Mi cuenta">
+              <ListItem icon="log-out" title="Cerrar sesión" onPress={confirmSignOut} accessibilityLabel="Cerrar sesión" />
+              <ListItem
+                icon="trash-2"
+                iconColor={colors.error}
+                iconBg={colors.errorLight}
+                title={deleting ? 'Eliminando…' : 'Eliminar mi cuenta'}
+                subtitle="Borra tu acceso y tus datos de la app"
+                onPress={deleting ? undefined : confirmDelete}
+                accessibilityLabel="Eliminar mi cuenta"
+              />
+            </More>
+          </View>
         </View>
       </ScrollView>
     </View>
@@ -400,51 +356,15 @@ export default function ResidentHome() {
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.background },
   body: { paddingHorizontal: spacing.md },
-  stats: { flexDirection: 'row', gap: 10, marginTop: spacing.lg },
 
-  pickup: {
-    marginTop: spacing.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    backgroundColor: colors.white,
-    borderRadius: radius.lg,
-    padding: spacing.md,
-    borderWidth: 1.5,
-    borderColor: colors.primaryLight,
-  },
-  pickupKicker: { fontFamily: fonts.displayBold, fontSize: fontSize.base, color: colors.text },
-  pickupMeta: { fontSize: fontSize.sm, color: colors.textMuted, marginTop: 4 },
-  pickupHint: { fontSize: fontSize.xs, color: colors.primary, fontWeight: '600', marginTop: 8 },
-  codeBox: { backgroundColor: colors.ink, borderRadius: 16, paddingVertical: 10, paddingHorizontal: 14, alignItems: 'center' },
-  codeLabel: { fontSize: 10, fontWeight: '800', color: colors.accent, letterSpacing: 1.5 },
-  code: { fontFamily: fonts.display, fontSize: 24, color: colors.white, letterSpacing: 3, marginTop: 2 },
+  pickup: { marginTop: spacing.md, borderRadius: 28, padding: 20, backgroundColor: colors.primary, alignItems: 'center' },
+  pickupHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  pickupKicker: { fontFamily: fonts.displayBold, fontSize: 17, color: colors.white },
+  pickupMeta: { fontSize: fontSize.base, lineHeight: 21, color: 'rgba(255,255,255,0.92)', textAlign: 'center' },
+  code: { fontFamily: fonts.display, fontSize: 58, lineHeight: 72, color: colors.white, letterSpacing: 6, marginVertical: 4 },
 
-  assistant: {
-    marginTop: spacing.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: colors.ink,
-    borderRadius: radius.lg,
-    padding: spacing.md,
-  },
-  assistantIcon: { width: 44, height: 44, borderRadius: 14, backgroundColor: colors.inkSoft, alignItems: 'center', justifyContent: 'center' },
-  assistantTitle: { fontFamily: fonts.displayBold, fontSize: fontSize.base, color: colors.white },
-  assistantText: { fontSize: fontSize.sm, color: 'rgba(255,255,255,0.72)', marginTop: 2 },
-
-  actions: { flexDirection: 'row', gap: 10 },
-  action: {
-    backgroundColor: colors.white,
-    borderRadius: radius.lg,
-    paddingVertical: 14,
-    alignItems: 'center',
-    gap: 8,
-    borderWidth: 1,
-    borderColor: colors.gray100,
-    minHeight: 104,
-  },
-  actionText: { fontSize: 12, fontWeight: '600', color: colors.gray700, textAlign: 'center', lineHeight: 15 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: spacing.md },
+  actionCell: { width: '48%', flexGrow: 1 },
 
   newsHead: { flexDirection: 'row', gap: 12, alignItems: 'center' },
   newsTitle: { fontSize: fontSize.base, fontWeight: '700', color: colors.text },

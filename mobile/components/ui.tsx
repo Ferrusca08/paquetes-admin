@@ -16,6 +16,7 @@ import {
   NativeSyntheticEvent,
   Animated,
   Easing,
+  Image,
   Keyboard,
   Platform,
   Pressable,
@@ -31,7 +32,7 @@ import {
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import type { BottomTabBarProps } from 'expo-router/tabs';
 import { colors, fonts, fontSize, motion, radius, shadow, spacing } from '../lib/theme';
 import { GlassView, isLiquidGlassAvailable, isGlassEffectAPIAvailable } from 'expo-glass-effect';
@@ -215,7 +216,7 @@ export function IconButton({
       hitSlop={6}
       style={[styles.iconBtn, tone === 'glass' ? styles.iconBtnGlass : styles.iconBtnLight]}
     >
-      <Feather name={icon} size={20} color={tone === 'glass' ? colors.white : colors.gray800} />
+      <Feather name={icon} size={20} color={tone === 'glass' ? colors.ink : colors.gray800} />
       {badge ? <View style={styles.iconBtnDot} /> : null}
     </PressableScale>
   );
@@ -430,7 +431,18 @@ export function Chip({ label, selected, onPress, icon }: { label: string; select
   );
 }
 
-// ─── Hero header (navy gradient) ───────────────────────────────────────────
+// ─── Hero header (sky) ─────────────────────────────────────────────────────
+
+/** The building of the website, at the visitor's time of day. Ink text reads on all three skies. */
+const SKIES = {
+  day: { from: '#C6DEF8', img: require('../assets/edificio-dia.webp') },
+  dusk: { from: '#F9D3B4', img: require('../assets/edificio-tarde.webp') },
+  night: { from: '#9DB1E6', img: require('../assets/edificio-noche.webp') },
+} as const;
+const skyNow = () => {
+  const h = new Date().getHours();
+  return h >= 6 && h < 17 ? SKIES.day : h >= 17 && h < 20 ? SKIES.dusk : SKIES.night;
+};
 
 export function HeroHeader({
   eyebrow,
@@ -447,9 +459,9 @@ export function HeroHeader({
 }) {
   const insets = useSafeAreaInsets();
   // Android doesn't re-size a percentage-sized Svg when the hero grows after
-  // its content loads, so draw it at the measured pixel size instead. The
-  // solid ink background covers the first frame before measurement.
+  // its content loads, so draw it at the measured pixel size instead.
   const [size, setSize] = useState({ w: 0, h: 0 });
+  const sky = skyNow();
   return (
     <View
       style={[styles.hero, { paddingTop: insets.top + spacing.md }]}
@@ -459,23 +471,22 @@ export function HeroHeader({
       }}
     >
       {size.w > 0 ? (
-      <Svg style={StyleSheet.absoluteFill} width={size.w} height={size.h} pointerEvents="none">
-        <Defs>
-          <LinearGradient id="hero" x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0" stopColor={colors.ink} />
-            <Stop offset="1" stopColor="#164A86" />
-          </LinearGradient>
-        </Defs>
-        <Rect width="100%" height="100%" fill="url(#hero)" />
-        <Circle cx="92%" cy="8%" r="110" fill={colors.accent} opacity={0.16} />
-        <Circle cx="6%" cy="100%" r="80" fill={colors.primary} opacity={0.22} />
-      </Svg>
+        <Svg style={StyleSheet.absoluteFill} width={size.w} height={size.h} pointerEvents="none">
+          <Defs>
+            <LinearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0" stopColor={sky.from} />
+              <Stop offset="1" stopColor={colors.background} />
+            </LinearGradient>
+          </Defs>
+          <Rect width="100%" height="100%" fill="url(#sky)" />
+        </Svg>
       ) : null}
+      <Image source={sky.img} style={[styles.heroImg, { top: insets.top + 10 }]} resizeMode="contain" accessibilityElementsHidden importantForAccessibility="no" />
       <View style={styles.heroTop}>
         <View style={{ flex: 1, minWidth: 0 }}>
           {eyebrow ? <Text style={styles.heroEyebrow} numberOfLines={1}>{eyebrow}</Text> : null}
-          <Title color={colors.white} size="xl" style={{ fontSize: 26 }}>{title}</Title>
-          {subtitle ? <Text style={styles.heroSub} numberOfLines={2}>{subtitle}</Text> : null}
+          <Title color={colors.ink} size="xl" style={styles.heroTitle}>{title}</Title>
+          {subtitle ? <Text style={styles.heroSub} numberOfLines={3}>{subtitle}</Text> : null}
         </View>
         {right}
       </View>
@@ -499,17 +510,16 @@ export function PageHeader({ title, subtitle, right, flush }: { title: string; s
   );
 }
 
-/** Translucent stat tile for use on the hero. */
+/** Stat tile for use on the hero. */
 export function GlassStat({ icon, value, label, onPress }: { icon: IconName; value: string | number; label: string; onPress?: () => void }) {
   return (
-    <PressableScale onPress={onPress} disabled={!onPress} style={[styles.glass, LIQUID_GLASS && styles.glassLiquid]} accessibilityRole={onPress ? 'button' : undefined} accessibilityLabel={`${label}: ${value}`}>
-      {LIQUID_GLASS && (
-        <GlassView glassEffectStyle="clear" isInteractive={!!onPress} style={[StyleSheet.absoluteFill, { borderRadius: radius.lg }]} />
-      )}
-      <Feather name={icon} size={16} color={colors.accent} />
-      <Text style={styles.glassValue}>{value}</Text>
+    <View style={{ flex: 1 }}>
+    <PressableScale onPress={onPress} disabled={!onPress} style={styles.glass} accessibilityRole={onPress ? 'button' : undefined} accessibilityLabel={`${label}: ${value}`}>
+      <Feather name={icon} size={17} color={colors.primary} />
+      <Text style={styles.glassValue} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
       <Text style={styles.glassLabel} numberOfLines={1}>{label}</Text>
     </PressableScale>
+    </View>
   );
 }
 
@@ -714,7 +724,7 @@ const styles = StyleSheet.create({
 
   iconBtn: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   iconBtnLight: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.gray200 },
-  iconBtnGlass: { backgroundColor: 'rgba(255,255,255,0.12)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)' },
+  iconBtnGlass: { backgroundColor: 'rgba(255,255,255,0.85)' },
   iconBtnDot: { position: 'absolute', top: 10, right: 11, width: 8, height: 8, borderRadius: 4, backgroundColor: colors.accent, borderWidth: 1.5, borderColor: colors.ink },
 
   card: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.gray100, ...shadow.card },
@@ -746,9 +756,9 @@ const styles = StyleSheet.create({
   empty: { alignItems: 'center', paddingVertical: spacing.xl, paddingHorizontal: spacing.lg },
   emptyIcon: { width: 64, height: 64, borderRadius: 22, backgroundColor: colors.primaryLight, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.md },
   emptyTitle: { fontFamily: fonts.displayBold, fontSize: fontSize.md, color: colors.text, textAlign: 'center' },
-  emptyText: { fontSize: fontSize.sm, color: colors.textMuted, textAlign: 'center', marginTop: 6, lineHeight: 19, maxWidth: 300 },
+  emptyText: { fontSize: fontSize.base, color: colors.textMuted, textAlign: 'center', marginTop: 6, lineHeight: 21, maxWidth: 300 },
 
-  fieldLabel: { fontSize: fontSize.sm, fontWeight: '600', color: colors.gray700, marginBottom: 6 },
+  fieldLabel: { fontSize: fontSize.base, fontWeight: '600', color: colors.gray700, marginBottom: 6 },
   fieldBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -763,13 +773,13 @@ const styles = StyleSheet.create({
   fieldFocused: { borderColor: colors.primary, backgroundColor: '#FBFCFF' },
   fieldError: { borderColor: colors.error },
   fieldInput: { flex: 1, fontSize: 16, color: colors.text, paddingVertical: 12 },
-  fieldHelper: { fontSize: fontSize.xs, color: colors.textMuted, marginTop: 6 },
-  fieldErrorText: { fontSize: fontSize.xs, color: '#C4262B', marginTop: 6, fontWeight: '600' },
+  fieldHelper: { fontSize: fontSize.sm, color: colors.textMuted, marginTop: 6 },
+  fieldErrorText: { fontSize: fontSize.sm, color: '#C4262B', marginTop: 6, fontWeight: '600' },
 
   seg: { flexDirection: 'row', backgroundColor: colors.gray100, borderRadius: radius.md, padding: 4, gap: 4 },
-  segBtn: { flex: 1, minHeight: 40, borderRadius: 9, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, paddingHorizontal: 8 },
+  segBtn: { flex: 1, minHeight: 44, borderRadius: 9, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, paddingHorizontal: 8 },
   segOn: { backgroundColor: colors.white, ...shadow.card },
-  segText: { fontSize: fontSize.sm, fontWeight: '600', color: colors.gray500 },
+  segText: { fontSize: fontSize.sm + 1, fontWeight: '600', color: colors.gray500 },
   segTextOn: { color: colors.text },
   segCount: { minWidth: 20, height: 20, paddingHorizontal: 6, borderRadius: 10, backgroundColor: colors.gray200, alignItems: 'center', justifyContent: 'center' },
   segCountText: { fontSize: 11, fontWeight: '800', color: colors.gray600 },
@@ -778,7 +788,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: 14,
     borderRadius: radius.full,
     borderWidth: 1,
@@ -786,27 +796,19 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
   },
   chipOn: { backgroundColor: colors.primaryLight, borderColor: colors.primary },
-  chipText: { fontSize: fontSize.sm, color: colors.gray700, fontWeight: '500' },
+  chipText: { fontSize: fontSize.sm + 1, color: colors.gray700, fontWeight: '500' },
   chipTextOn: { color: colors.primaryDark, fontWeight: '700' },
 
-  hero: { backgroundColor: colors.ink, paddingHorizontal: spacing.md, paddingBottom: spacing.lg, borderBottomLeftRadius: radius.xl, borderBottomRightRadius: radius.xl, overflow: 'hidden' },
-  heroTop: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
-  heroEyebrow: { fontSize: fontSize.sm, color: 'rgba(255,255,255,0.75)', fontWeight: '600', marginBottom: 2 },
-  heroSub: { fontSize: fontSize.sm, color: 'rgba(255,255,255,0.8)', marginTop: 4 },
+  hero: { backgroundColor: colors.background, paddingHorizontal: spacing.md, paddingBottom: spacing.sm, overflow: 'hidden' },
+  heroImg: { position: 'absolute', right: -46, width: 262, height: 194 },
+  heroTop: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, minHeight: 158, paddingRight: 0 },
+  heroEyebrow: { fontSize: fontSize.base, color: '#34496A', fontWeight: '600', marginBottom: 2 },
+  heroTitle: { fontSize: 32, lineHeight: 36, letterSpacing: -0.8, maxWidth: 190 },
+  heroSub: { fontSize: fontSize.sm + 1, lineHeight: 19, color: '#34496A', marginTop: 6, maxWidth: 150 },
 
-  glass: {
-    flex: 1,
-    backgroundColor: 'rgba(255,255,255,0.10)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
-    borderRadius: radius.lg,
-    padding: 12,
-    minHeight: 84,
-  },
-  // Liquid Glass supplies its own material and edge highlight.
-  glassLiquid: { backgroundColor: 'transparent', borderWidth: 0, overflow: 'hidden' },
-  glassValue: { fontFamily: fonts.display, fontSize: 24, color: colors.white, marginTop: 6 },
-  glassLabel: { fontSize: fontSize.xs, color: 'rgba(255,255,255,0.82)', fontWeight: '600', marginTop: 1 },
+  glass: { backgroundColor: colors.white, borderRadius: radius.lg, padding: 12, minHeight: 88, ...shadow.card },
+  glassValue: { fontFamily: fonts.display, fontSize: 23, color: colors.ink, marginTop: 6 },
+  glassLabel: { fontSize: 12.5, color: colors.gray600, fontWeight: '600', marginTop: 1 },
 
   tabWrap: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 12 },
   tabBar: {

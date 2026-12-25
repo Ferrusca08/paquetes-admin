@@ -1,7 +1,10 @@
 /**
  * Guard — hand over a package.
  *
- * Main flow (works for residents with or without the app):
+ * The screen opens on the code, which is what most people bring: six digits and
+ * the package shows up by itself. "No trae código" goes to the unit search.
+ *
+ * Unit search (works for residents with or without the app):
  *   1. The resident says their unit ("Dublin 1003"); the guard searches it.
  *   2. All pending packages of that unit are listed; the guard taps one.
  *   3. Proof of pickup, only once the resident has the package in hand:
@@ -10,12 +13,11 @@
  *        writes their name and signs on the guard's screen.
  *   The server re-checks the account status, so the code can't be skipped.
  *
- * Secondary flow: the resident shows up with the code already → "Tengo el código".
  * Shared slip: someone else brings the "ficha de retiro" the resident shared
  * (link/QR) → the guard scans it and hands over; the code stays hidden.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, Alert, ActivityIndicator, Image, TextInput } from 'react-native';
+import { View, Text, StyleSheet, Alert, ActivityIndicator, Image, Keyboard, TextInput } from 'react-native';
 import { DeliveryEvidenceSheet, METHOD_LABEL, fullDate, type DeliveredPkg } from '../../../components/DeliveryEvidence';
 import * as ImagePicker from 'expo-image-picker';
 import { useCameraPermissions } from 'expo-camera';
@@ -34,11 +36,13 @@ import {
   confirmPickup,
   listTowers,
 } from '../../../lib/graphql/operations';
+import { router } from 'expo-router';
+import { ACTION_BAR_SPACE, ActionBar, BigAction, Done, More, type DoneInfo } from '../../../components/flow';
 import { PageHeader, Button, Badge, PressableScale, Field, haptic, KeyboardAwareScrollView } from '../../../components/ui';
 import { SignaturePad } from '../../../components/SignaturePad';
 import { SelectField } from '../../../components/SelectField';
 import { uploadToS3 } from '../../../lib/upload';
-import { colors, spacing, fontSize, radius } from '../../../lib/theme';
+import { fonts, colors, spacing, fontSize, radius } from '../../../lib/theme';
 
 type Pkg = {
   id: string;
@@ -104,6 +108,8 @@ const errMsg = (e: any, fallback: string) =>
 export default function PickupScreen() {
   const { user } = useAuth();
   const { online } = useOffline();
+  // True while a package is picked: going back online must not change the screen.
+  const busyRef = useRef(false);
   const [snapshotAt, setSnapshotAt] = useState<number | null>(null);
   const snapKey = `snapshot_${user?.buildingId}`;
 
@@ -124,11 +130,13 @@ export default function PickupScreen() {
 
   useEffect(() => {
     if (!online) setMode('unit');
+    else if (!busyRef.current) setMode('code');
     if (online) refreshSnapshot();
     else cacheGet(snapKey).then((c) => setSnapshotAt(c?.at ?? null));
   }, [online, refreshSnapshot, snapKey]);
 
-  const [mode, setMode] = useState<'unit' | 'code'>('unit');
+  const [mode, setMode] = useState<'unit' | 'code'>(isOnline() ? 'code' : 'unit');
+  const [done, setDone] = useState<DoneInfo | null>(null);
 
   // Unit search: Torre (dropdown) + Departamento (number)
   const [tower, setTower] = useState('');
@@ -147,6 +155,7 @@ export default function PickupScreen() {
 
   // Selection + proof
   const [selected, setSelected] = useState<{ unit: UnitPickup; pkg: Pkg } | null>(null);
+  busyRef.current = !!selected;
   const [code, setCode] = useState('');
   const [pickedUpBy, setPickedUpBy] = useState('');
   const [signature, setSignature] = useState('');
@@ -157,6 +166,7 @@ export default function PickupScreen() {
   // "Tengo el código" flow
   const [directCode, setDirectCode] = useState('');
   const [codePkg, setCodePkg] = useState<Pkg | null>(null);
+  const [codeError, setCodeError] = useState('');
 
   // Shared pickup slip scanned from the QR
   const [camPerm, requestCamPerm] = useCameraPermissions();
@@ -258,7 +268,8 @@ export default function PickupScreen() {
   const select = (unit: UnitPickup, pkg: Pkg) => {
     haptic('select');
     setSelected({ unit, pkg });
-    setNoCode(false);
+    // Reached through "No trae código": go straight to ID + signature.
+    setNoCode(unit.hasActiveAccount && isOnline());
     setCode('');
     setSignature('');
     setPickedUpBy(unit.residentNames.length === 1 ? unit.residentNames[0] : '');
@@ -280,8 +291,8 @@ export default function PickupScreen() {
 
   // ─── "Tengo el código" ────────────────────────────────────
 
-  const verifyDirect = async () => {
-    const c = directCode.trim();
+  const verifyDirect = async (typed?: string) => {
+    const c = (typed ?? directCode).trim();
     if (c.length < 4) return;
     setSearching(true);
     setCodePkg(null);
@@ -291,8 +302,9 @@ export default function PickupScreen() {
       };
       const p = r.data.verifyPickupCode;
       if (!p || (p as any).buildingId !== user?.buildingId) {
-        Alert.alert('No encontrado', 'El código no corresponde a ningún paquete pendiente.');
-      } else setCodePkg(p);
+        haptic('error');
+        setCodeError('Ese código no tiene paquetes pendientes. Pídele que lo revise en su app.');
+      } else { haptic('success'); Keyboard.dismiss(); setCodePkg(p); }
     } catch {
       Alert.alert('Error', 'No se pudo verificar el código.');
     } finally {
@@ -399,12 +411,14 @@ export default function PickupScreen() {
       setCodePkg(null);
       setSlip(null);
       setDirectCode('');
-      Alert.alert(
-        'Paquete entregado',
-        remaining > 0
-          ? `Quedan ${remaining} paquete${remaining === 1 ? '' : 's'} más de este departamento.`
-          : 'Entrega registrada.',
-      );
+      setDone({
+        title: 'Paquete entregado',
+        text: remaining > 0
+          ? `Este departamento tiene ${remaining} paquete${remaining === 1 ? '' : 's'} más.`
+          : `Quedó registrado para ${unitLabel(pkg.towerName, pkg.unitNumber) || pkg.residentName}.`,
+        next: remaining > 0 ? { label: 'Entregar el siguiente', icon: 'package', onPress: () => {} } : { label: 'Entregar otro', icon: 'package', onPress: () => setMode('code') },
+        close: { label: 'Terminar', onPress: () => router.navigate('/(guard)/(tabs)') },
+      });
       if (remaining === 0) { setUnit(''); setTower(''); }
     } catch (e) {
       haptic('error');
@@ -430,10 +444,11 @@ export default function PickupScreen() {
           .filter((u) => u.packages.length > 0) ?? null,
       );
       clearSelection();
-      Alert.alert(
-        'Entrega guardada sin conexión',
-        `Se enviará sola al volver la señal.${remaining > 0 ? `\n\nQuedan ${remaining} paquete${remaining === 1 ? '' : 's'} más de este departamento.` : ''}`,
-      );
+      setDone({
+        tone: 'offline',
+        title: 'Entrega guardada',
+        text: `Se enviará sola al volver la señal.${remaining > 0 ? ` Quedan ${remaining} paquete${remaining === 1 ? '' : 's'} más de este departamento.` : ''}`,
+      });
       if (remaining === 0) { setUnit(''); setTower(''); }
     } finally {
       setConfirming(false);
@@ -522,30 +537,25 @@ export default function PickupScreen() {
     </View>
   );
 
+  const codeReady = mode === 'code' && !!codePkg && !slip;
   return (
+    <View style={styles.container}>
     <KeyboardAwareScrollView
-      style={styles.container}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, codeReady && { paddingBottom: 140 + ACTION_BAR_SPACE }, !online && { paddingTop: 56 }]}
       scrollEnabled={!drawing}
     >
       <PageHeader
         flush
-        title="Entregar paquete"
-        subtitle={mode === 'unit' ? 'Elige la torre y escribe el departamento' : 'El residente ya trae su código'}
+        title={mode === 'unit' ? 'Buscar por depto' : 'Vienen por un paquete'}
+        subtitle={slip ? undefined : mode === 'unit' ? (online ? 'Se entrega con identificación y firma.' : 'Sin internet: se entrega con firma.') : 'Pide el código de 6 números que ve en su app.'}
+        right={
+          mode === 'unit' && online ? (
+            <PressableScale onPress={() => { setMode('code'); clearSelection(); setUnits(null); setDelivered(null); }} style={styles.back} accessibilityRole="button">
+              <Text style={styles.backText}>Sí trae código</Text>
+            </PressableScale>
+          ) : undefined
+        }
       />
-
-      {online && !slip && (
-        <PressableScale onPress={openScan} style={styles.scanBtn} accessibilityRole="button" accessibilityLabel="Escanear ficha de retiro compartida">
-          <View style={styles.scanIcon}>
-            <Feather name="maximize" size={20} color={colors.primaryDark} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.scanTitle}>Escanear ficha de retiro</Text>
-            <Text style={styles.scanSub}>Si alguien trae el QR que le compartió el residente</Text>
-          </View>
-          <Feather name="chevron-right" size={18} color={colors.gray400} />
-        </PressableScale>
-      )}
 
       {slip && (
         <View style={[styles.unitCard, styles.slipCard]}>
@@ -587,7 +597,7 @@ export default function PickupScreen() {
         </View>
       )}
 
-      {mode === 'unit' ? (
+      {slip ? null : mode === 'unit' ? (
         <>
           <Text style={styles.fieldLabel}>Torre</Text>
           <SelectField
@@ -595,7 +605,7 @@ export default function PickupScreen() {
             options={towers}
             onChange={(t) => { setTower(t); setUnits(null); setDelivered(null); clearSelection(); }}
             title="Elige la torre"
-            placeholder="Selecciona la torre"
+            placeholder="Elegir"
             accessibilityLabel="Torre"
           />
           <Text style={styles.fieldLabel}>Departamento</Text>
@@ -622,8 +632,8 @@ export default function PickupScreen() {
           {units && units.length === 0 && !searching && (
             <View style={styles.empty}>
               <Feather name="inbox" size={28} color={colors.gray400} />
-              <Text style={styles.emptyTitle}>Sin paquetes pendientes</Text>
-              <Text style={styles.emptyText}>Revisa la torre y el número del departamento.</Text>
+              <Text style={styles.emptyTitle}>No tiene paquetes</Text>
+              <Text style={styles.emptyText}>Revisa que la torre y el número sean correctos.</Text>
             </View>
           )}
 
@@ -639,12 +649,12 @@ export default function PickupScreen() {
                 {u.hasActiveAccount ? (
                   <Badge label="App activa" icon="smartphone" color={colors.success} bg={colors.successLight} />
                 ) : (
-                  <Badge label="Sin app · firma" icon="edit-3" color={colors.warning} bg={colors.warningLight} />
+                  <Badge label="Sin app" icon="edit-3" color={colors.warning} bg={colors.warningLight} />
                 )}
               </View>
 
               <Text style={styles.pkgCount}>
-                {u.packages.length} paquete{u.packages.length === 1 ? '' : 's'} por recoger · toca el que vas a entregar
+                {u.packages.length === 1 ? 'Tiene 1 paquete' : `Tiene ${u.packages.length} paquetes. Toca el que vas a entregar`}
               </Text>
 
               {u.packages.map((p) => {
@@ -682,7 +692,7 @@ export default function PickupScreen() {
                     <Text style={styles.stepNoteText}>
                       {online
                         ? u.hasActiveAccount && noCode
-                          ? 'Sin código: pide una identificación oficial, toma la foto y que firme. Le avisaremos al residente.'
+                          ? 'Pide su identificación, tómale foto y que firme. Le avisaremos al vecino.'
                           : `Entrega el paquete y después pide ${u.hasActiveAccount ? 'el código' : 'la firma'}.`
                         : 'Sin conexión: entrega el paquete y pide la firma. Se enviará al volver la señal.'}
                     </Text>
@@ -721,7 +731,7 @@ export default function PickupScreen() {
                         accessibilityLabel="No trae el código: entregar con firma e identificación"
                       >
                         <Feather name="help-circle" size={15} color={colors.primary} />
-                        <Text style={styles.noCodeText}>¿No trae el código? Entregar con identificación y firma</Text>
+                        <Text style={styles.noCodeText}>No trae código: entregar con identificación</Text>
                       </PressableScale>
                     </>
                   ) : (
@@ -748,7 +758,7 @@ export default function PickupScreen() {
                   {online && evidenceBlock}
 
                   <Button
-                    title={online && u.hasActiveAccount && !noCode ? 'Confirmar con código' : 'Confirmar con firma'}
+                    title="Entregar paquete"
                     icon="check"
                     onPress={confirmSelected}
                     loading={confirming}
@@ -808,63 +818,56 @@ export default function PickupScreen() {
             </Text>
           )}
 
-          {online && <PressableScale onPress={() => { setMode('code'); clearSelection(); }} style={styles.switchLink} accessibilityRole="button">
-            <Feather name="key" size={14} color={colors.primary} />
-            <Text style={styles.switchText}>¿Ya trae su código? Ingrésalo directo</Text>
-          </PressableScale>}
         </>
       ) : (
         <>
-          <View style={styles.searchRow}>
-            <TextInput
-              style={[styles.searchBox, styles.codeInput]}
-              value={directCode}
-              onChangeText={(t) => { setDirectCode(t.replace(/\D/g, '')); setCodePkg(null); }}
-              placeholder="••••••"
-              placeholderTextColor={colors.gray400}
-              keyboardType="number-pad"
-              maxLength={6}
-              returnKeyType="search"
-              onSubmitEditing={verifyDirect}
-              accessibilityLabel="Código de retiro"
-            />
-            <Button title="Verificar" size="md" onPress={verifyDirect} loading={searching} disabled={directCode.length < 4} style={{ minWidth: 104 }} />
-          </View>
+          <TextInput
+            style={[styles.codeBig, !!codeError && { borderColor: colors.error }, !!codePkg && { borderColor: colors.success }]}
+            value={directCode}
+            onChangeText={(t) => {
+              const c = t.replace(/\D/g, '');
+              setDirectCode(c);
+              setCodePkg(null);
+              setCodeError('');
+              // Six digits are the whole code: no button to press.
+              if (c.length === 6) verifyDirect(c);
+            }}
+            placeholder="000000"
+            placeholderTextColor={colors.gray300}
+            keyboardType="number-pad"
+            maxLength={6}
+            textContentType="oneTimeCode"
+            accessibilityLabel="Código de retiro de 6 números"
+          />
+          {searching ? <ActivityIndicator color={colors.primary} style={{ marginTop: spacing.lg }} /> : null}
+          {codeError ? <Text style={styles.codeError} accessibilityLiveRegion="polite">{codeError}</Text> : null}
 
-          {codePkg && (
-            <View style={styles.unitCard}>
-              <Text style={styles.unitTitle}>{codePkg.residentName}</Text>
-              <Text style={styles.unitResidents}>{unitLabel(codePkg.towerName, codePkg.unitNumber)}</Text>
-              <Text style={[styles.pkgMeta, { marginTop: 6 }]}>
-                {[typeLabel(codePkg.packageType, codePkg.packageDescription), codePkg.carrier, codePkg.trackingNumber].filter(Boolean).join(' · ')}
-              </Text>
-              <View style={{ marginTop: spacing.md }}>
-                <Field
-                  label="¿Quién lo recibió? (opcional)"
-                  icon="user"
-                  value={codeReceiver}
-                  onChangeText={setCodeReceiver}
-                  placeholder="Nombre de quien recibe"
-                  autoCapitalize="words"
-                  maxLength={120}
-                />
+          {codePkg ? (
+            <>
+              <View style={styles.found}>
+                <View style={styles.foundIcon}><Feather name="package" size={26} color={colors.white} /></View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.foundUnit}>{unitLabel(codePkg.towerName, codePkg.unitNumber)}</Text>
+                  <Text style={styles.foundName}>{codePkg.residentName}</Text>
+                  <Text style={styles.foundMeta}>
+                    {[typeLabel(codePkg.packageType, codePkg.packageDescription), codePkg.carrier].filter(Boolean).join(' de ') || 'Paquete'}
+                    {codePkg.trackingNumber ? `\nGuía ${codePkg.trackingNumber}` : ''}
+                  </Text>
+                </View>
               </View>
-              {evidenceBlock}
-              <Button
-                title="Confirmar entrega"
-                icon="check"
-                onPress={() => deliver(codePkg, { pickupCode: directCode, pickedUpByName: codeReceiver.trim() || undefined })}
-                loading={confirming}
-                disabled={uploadingEvidence}
-                style={{ marginTop: spacing.md }}
-              />
+              <View style={{ marginTop: spacing.md }}>
+                <More title="¿Lo recoge otra persona?" summary={codeReceiver.trim() || (evidenceUri ? 'Con foto' : 'Agrega su nombre o una foto')}>
+                  <Field label="Nombre de quien se lo lleva" icon="user" value={codeReceiver} onChangeText={setCodeReceiver} placeholder="Nombre y apellido" autoCapitalize="words" maxLength={120} />
+                  {evidenceBlock}
+                </More>
+              </View>
+            </>
+          ) : searching ? null : (
+            <View style={{ gap: 10, marginTop: spacing.lg }}>
+              <BigAction icon="maximize" title="Trae un QR" sub="Se lo compartió el vecino" onPress={openScan} />
+              <BigAction icon="credit-card" title="No trae código" sub="Busca su depto y pide identificación" onPress={() => { setMode('unit'); setCodePkg(null); setDirectCode(''); setCodeError(''); }} />
             </View>
           )}
-
-          <PressableScale onPress={() => { setMode('unit'); setCodePkg(null); }} style={styles.switchLink} accessibilityRole="button">
-            <Feather name="search" size={14} color={colors.primary} />
-            <Text style={styles.switchText}>Buscar por departamento</Text>
-          </PressableScale>
         </>
       )}
 
@@ -876,11 +879,34 @@ export default function PickupScreen() {
         onClose={() => setScanOpen(false)}
       />
     </KeyboardAwareScrollView>
+    {codeReady && codePkg ? (
+      <ActionBar
+        title="Entregar paquete"
+        icon="check"
+        onPress={() => deliver(codePkg, { pickupCode: directCode, pickedUpByName: codeReceiver.trim() || undefined })}
+        loading={confirming}
+        disabled={uploadingEvidence}
+      />
+    ) : null}
+    <Done info={done} onClose={() => setDone(null)} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.gray50 },
+  container: { flex: 1, backgroundColor: colors.background },
+  back: { minHeight: 44, justifyContent: 'center', paddingLeft: 8 },
+  backText: { fontSize: fontSize.base, fontWeight: '700', color: colors.primary },
+  codeBig: {
+    marginTop: spacing.md, minHeight: 96, borderRadius: 24, borderWidth: 2.5, borderColor: colors.primary, backgroundColor: colors.white,
+    fontFamily: fonts.display, fontSize: 44, letterSpacing: 10, textAlign: 'center', color: colors.ink,
+  },
+  codeError: { fontSize: 16, lineHeight: 22, color: '#C4262B', textAlign: 'center', marginTop: spacing.md, fontWeight: '600' },
+  found: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: spacing.md, padding: 16, borderRadius: 24, backgroundColor: colors.successLight },
+  foundIcon: { width: 52, height: 52, borderRadius: 26, backgroundColor: colors.success, alignItems: 'center', justifyContent: 'center' },
+  foundUnit: { fontFamily: fonts.display, fontSize: 21, lineHeight: 26, color: colors.ink, letterSpacing: -0.3 },
+  foundName: { fontSize: 16, color: '#1C4B33', marginTop: 1 },
+  foundMeta: { fontSize: fontSize.sm + 1, lineHeight: 19, color: '#1C4B33', marginTop: 4 },
   content: { padding: spacing.md, paddingBottom: 140 },
   searchRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'stretch' },
   fieldLabel: { fontSize: fontSize.sm, fontWeight: '600', color: colors.gray700, marginTop: spacing.md, marginBottom: 6 },

@@ -27,7 +27,7 @@ import {
   Platform,
   Pressable,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { generateClient } from 'aws-amplify/api';
 import QRCode from 'react-native-qrcode-svg';
@@ -44,11 +44,11 @@ import {
   IconBubble,
   PageHeader,
   PressableScale,
-  SectionHeader,
   Segmented,
   SkeletonList,
   Title,
   useTabBarSpace, KeyboardAwareScrollView, useSheetKeyboard } from '../../../components/ui';
+import { More } from '../../../components/flow';
 import { colors, spacing, fontSize, radius } from '../../../lib/theme';
 import { scheduleLabel, WEEK_ORDER, DAY_SHORT } from '../../../lib/passes';
 
@@ -237,6 +237,15 @@ export default function VisitPassesScreen() {
     setFormOpen(true);
   };
 
+  // "Viene una visita" on the home screen opens the form right away.
+  const params = useLocalSearchParams<{ new?: string }>();
+  useEffect(() => {
+    if (params.new !== '1') return;
+    router.setParams({ new: undefined as any });
+    setNameError('');
+    setFormOpen(true);
+  }, [params.new]);
+
   const handleCreate = async () => {
     const name = visitorName.trim();
     const group = kind === 'GROUP';
@@ -344,8 +353,8 @@ export default function VisitPassesScreen() {
     <View style={styles.flex}>
       <PageHeader
         title="Visitas"
-        subtitle="Pases con código QR para tus invitados"
-        right={<Button title="Nuevo pase" icon="plus" size="md" onPress={openForm} style={{ paddingHorizontal: 14 }} />}
+        subtitle="Mándales un QR y entran sin que te llamen"
+        right={<Button title="Nuevo" icon="plus" size="md" onPress={openForm} style={{ paddingHorizontal: 14 }} />}
       />
       <View style={styles.segWrap}>
         <Segmented
@@ -401,15 +410,14 @@ export default function VisitPassesScreen() {
           <View style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }, sheetKb.sheetStyle]}>
             <View style={styles.grabber} />
             <View style={styles.sheetHead}>
-              <Title size="lg">Nuevo pase</Title>
+              <Title size="lg">{kind === 'GROUP' ? 'Pase para tu evento' : kind === 'STAFF' ? 'Pase para tu personal' : kind === 'GUEST' ? 'Pase para tu huésped' : '¿Quién viene?'}</Title>
               <Pressable onPress={() => setFormOpen(false)} hitSlop={10} style={styles.close} accessibilityRole="button" accessibilityLabel="Cerrar">
                 <Feather name="x" size={22} color={colors.gray600} />
               </Pressable>
             </View>
             <KeyboardAwareScrollView keyboardPadding={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: spacing.md, paddingBottom: spacing.sm }}>
               <View>
-                <Text style={styles.label}>Tipo de pase</Text>
-                <Segmented
+                                <Segmented
                   value={kind}
                   onChange={(v) => {
                     setKind(v);
@@ -423,14 +431,14 @@ export default function VisitPassesScreen() {
                     { value: 'GROUP', label: 'Evento' },
                   ]}
                 />
-                <Text style={styles.helper}>
+                <Text style={[styles.helper, { fontSize: fontSize.sm + 1 }]}>
                   {kind === 'GROUP'
-                    ? 'Un solo código QR para todos tus invitados. El guardia registra cuántas personas entran y tú ves el conteo aquí.'
+                    ? 'Un solo QR para todos tus invitados.'
                     : kind === 'STAFF'
-                      ? 'Para quien viene seguido: limpieza, jardinero, niñera. Solo puede entrar los días y en el horario que elijas.'
+                      ? 'Limpieza, jardinero, niñera: entra solo los días y horas que elijas.'
                       : kind === 'GUEST'
-                        ? 'Para huéspedes que se quedan unos días: pueden entrar y salir libremente durante su estancia.'
-                        : 'Para una visita en un día concreto.'}
+                        ? 'Entra y sale libremente mientras se queda contigo.'
+                        : 'Viene un día y entra una vez.'}
                 </Text>
               </View>
 
@@ -537,8 +545,10 @@ export default function VisitPassesScreen() {
                 </>
               ) : null}
 
+              {(() => {
+              const extras = (<>
               <View>
-                <Text style={styles.label}>{kind === 'STAFF' ? 'Duración del pase' : kind === 'GUEST' ? '¿Cuánto tiempo se queda?' : 'Vigencia'}</Text>
+                <Text style={styles.label}>{kind === 'STAFF' ? 'Duración del pase' : kind === 'GUEST' ? '¿Cuánto tiempo se queda?' : '¿Cuánto dura el pase?'}</Text>
                 <View style={styles.chips}>
                   {(kind === 'STAFF' ? STAFF_DURATIONS : DURATIONS).map((d) => (
                     <Chip key={d.days} label={d.label} selected={duration === d.days} onPress={() => setDuration(d.days)} />
@@ -558,19 +568,19 @@ export default function VisitPassesScreen() {
                 />
               ) : (
               <View>
-                <Text style={styles.label}>Entradas</Text>
+                <Text style={styles.label}>¿Cuántas veces entra?</Text>
                 <Segmented
                   value={unlimited ? 'many' : 'one'}
                   onChange={(v) => setUnlimited(v === 'many')}
                   options={[
-                    { value: 'one', label: 'Una sola entrada' },
-                    { value: 'many', label: 'Ilimitadas' },
+                    { value: 'one', label: 'Una vez' },
+                    { value: 'many', label: 'Varias veces' },
                   ]}
                 />
                 <Text style={styles.helper}>
                   {unlimited
-                    ? 'Puede entrar las veces que necesite durante la vigencia. Para personal que viene seguido, usa "Personal".'
-                    : 'El pase se desactiva cuando el guardia registra la entrada.'}
+                    ? 'Las que necesite mientras dure el pase.'
+                    : 'El pase deja de servir cuando entra.'}
                 </Text>
               </View>
               )}
@@ -583,8 +593,21 @@ export default function VisitPassesScreen() {
                 placeholder="Ej. Viene en auto rojo"
                 maxLength={200}
               />
+              </>);
+              // One-day visits only need a name and a day; staff and guests do need the length.
+              if (kind === 'STAFF' || kind === 'GUEST') return extras;
+              const len = DURATIONS.find((d) => d.days === duration)?.label.toLowerCase() ?? '';
+              return (
+                <More
+                  title="Más opciones"
+                  summary={[len.charAt(0).toUpperCase() + len.slice(1), kind === 'GROUP' ? (guestCap ? `${guestCap} invitados` : 'sin límite de invitados') : unlimited ? 'entra varias veces' : 'entra una vez', notes.trim()].filter(Boolean).join(', ')}
+                >
+                  {extras}
+                </More>
+              );
+              })()}
             </KeyboardAwareScrollView>
-            <Button title="Generar código QR" icon="maximize" onPress={handleCreate} loading={creating} style={{ marginTop: spacing.sm }} />
+            <Button title="Crear pase" icon="maximize" onPress={handleCreate} loading={creating} style={{ marginTop: spacing.sm }} />
           </View>
         </View>
       </Modal>
@@ -625,7 +648,7 @@ export default function VisitPassesScreen() {
               </Text>
 
               <Button
-                title={isGroup(shown) ? 'Compartir con mis invitados' : shown.kind === 'STAFF' ? 'Compartir con esta persona' : shown.kind === 'GUEST' ? 'Compartir con mi huésped' : 'Compartir con mi visita'}
+                title={isGroup(shown) ? 'Enviar a mis invitados' : `Enviar a ${shown.visitorName.split(' ')[0]}`}
                 icon="share-2"
                 onPress={() => handleShare(shown)}
               />
@@ -709,7 +732,7 @@ const styles = StyleSheet.create({
   grabber: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: colors.gray300, marginBottom: 8 },
   sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.sm },
   close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: -10 },
-  label: { fontSize: fontSize.sm, fontWeight: '600', color: colors.gray700, marginBottom: 8 },
+  label: { fontSize: fontSize.base, fontWeight: '600', color: colors.gray700, marginBottom: 8 },
   helper: { fontSize: fontSize.xs, color: colors.textMuted, marginTop: 8, lineHeight: 17 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 

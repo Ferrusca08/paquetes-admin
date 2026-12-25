@@ -1,9 +1,9 @@
 /**
  * Resident — Comunidad: building announcements, incident reports and documents.
  */
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, Alert, Linking, RefreshControl, TextInput } from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { generateClient } from 'aws-amplify/api';
 import { useAuth } from '../../../lib/hooks/useAuth';
@@ -59,6 +59,12 @@ export default function CommunityScreen() {
   const [pickedTab, setTab] = useState<'news' | 'reports' | 'docs'>('news');
   // Without Comunicados y reportes only the building's documents remain.
   const tab = community ? pickedTab : 'docs';
+  const params = useLocalSearchParams<{ tab?: string }>();
+  useEffect(() => {
+    if (params.tab !== 'reports') return;
+    router.setParams({ tab: undefined as any });
+    setTab('reports');
+  }, [params.tab]);
   const [loaded, setLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
@@ -149,7 +155,7 @@ export default function CommunityScreen() {
         'No se pudo enviar',
         (e as Error)?.message === 'PHOTO'
           ? 'No pudimos subir una de las fotos. Revisa tu conexión e intenta de nuevo.'
-          : 'No se pudo enviar la incidencia. Intenta de nuevo.',
+          : 'No se pudo enviar tu reporte. Intenta de nuevo.',
       );
     } finally {
       setSubmitting(false);
@@ -160,14 +166,14 @@ export default function CommunityScreen() {
 
   return (
     <View style={styles.flex}>
-      <PageHeader title="Comunidad" subtitle={community ? 'Avisos, incidencias y documentos del edificio' : 'Documentos del edificio'} />
+      <PageHeader title="Comunidad" subtitle={community ? 'Avisos, reportes y documentos' : 'Documentos del edificio'} />
       {community ? <View style={styles.segWrap}>
         <Segmented
           value={tab}
           onChange={setTab}
           options={[
             { value: 'news', label: 'Avisos' },
-            { value: 'reports', label: 'Incidencias', count: openReports },
+            { value: 'reports', label: 'Reportes', count: openReports },
             { value: 'docs', label: 'Documentos' },
           ]}
         />
@@ -185,7 +191,7 @@ export default function CommunityScreen() {
               iconColor={colors.success}
               iconBg={colors.successLight}
               title="Asambleas y votaciones"
-              subtitle="Convocatorias, vota desde la app y consulta resultados"
+              subtitle="Vota y consulta resultados"
               onPress={() => router.navigate('/(resident)/assemblies')}
             />
           </Card>
@@ -200,7 +206,7 @@ export default function CommunityScreen() {
                 iconColor={colors.success}
                 iconBg={colors.successLight}
                 title="Asambleas y votaciones"
-                subtitle="Convocatorias, vota desde la app y consulta resultados"
+                subtitle="Vota y consulta resultados"
                 onPress={() => router.navigate('/(resident)/assemblies')}
               />
             </Card> : null}
@@ -228,15 +234,14 @@ export default function CommunityScreen() {
         ) : tab === 'reports' ? (
           <>
             <Card>
-              <Text style={styles.formTitle}>Reportar una incidencia</Text>
-              <Text style={styles.formSub}>La administración recibe tu reporte y te avisa cuando se resuelva.</Text>
-              <Text style={styles.label}>Categoría</Text>
-              <View style={styles.chips}>
+              <Text style={styles.formTitle}>¿Qué quieres reportar?</Text>
+              <Text style={styles.formSub}>La administración lo recibe y te avisa cuando quede.</Text>
+              <View style={[styles.chips, { marginTop: spacing.md }]}>
                 {CATEGORIES.map((c) => (
                   <Chip key={c.label} label={c.label} icon={c.icon} selected={category === c.label} onPress={() => setCategory(c.label)} />
                 ))}
               </View>
-              <Text style={styles.label}>¿Qué pasa?</Text>
+              <Text style={styles.label}>Cuéntanos qué pasa</Text>
               <TextInput
                 style={styles.textarea}
                 value={description}
@@ -245,7 +250,7 @@ export default function CommunityScreen() {
                 placeholderTextColor={colors.gray400}
                 multiline
                 maxLength={500}
-                accessibilityLabel="Descripción de la incidencia"
+                accessibilityLabel="Descripción del reporte"
                 textAlignVertical="top"
               />
               <Text style={styles.label}>Fotos (opcional, hasta 3)</Text>

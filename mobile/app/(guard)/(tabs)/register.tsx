@@ -25,11 +25,13 @@ import {
   markPackageNoticed,
   parsePackageDictation,
 } from '../../../lib/graphql/operations';
-import { PageHeader, KeyboardAwareScrollView } from '../../../components/ui';
+import { router, useLocalSearchParams } from 'expo-router';
+import { PageHeader, KeyboardAwareScrollView, PressableScale, haptic } from '../../../components/ui';
+import { ACTION_BAR_SPACE, ActionBar, Done, More, type DoneInfo } from '../../../components/flow';
 import { DictationCard } from '../../../components/DictationCard';
 import { SelectField } from '../../../components/SelectField';
 import { useOffline, isOnline, enqueueRegister, cacheGet, cacheSet } from '../../../lib/offline';
-import { colors, spacing, fontSize, radius } from '../../../lib/theme';
+import { colors, fonts, spacing, fontSize, radius } from '../../../lib/theme';
 import { uploadToS3 } from '../../../lib/upload';
 import { hasWhatsApp, openWhatsApp, packageMessage } from '../../../lib/whatsapp';
 
@@ -94,9 +96,6 @@ function towerSim(ocr?: string, known?: string): number {
 }
 
 const TOWER_MATCH_THRESHOLD = 0.6;
-
-// "torre, departamento y número de guía"
-const listEs = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} y ${xs[xs.length - 1]}`);
 
 // "Dublin · Depto 1003" — the department is what the guard confirms.
 const deptLabel = (r: { towerName?: string; unitNumber?: string }) =>
@@ -193,18 +192,22 @@ export default function RegisterPackageScreen() {
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [photoKey, setPhotoKey] = useState<string | null>(null);
   const [ocrLoading, setOcrLoading] = useState(false);
-  const [ocrResult, setOcrResult] = useState<OCRResult | null>(null);
 
   // Datos del paquete
   const [trackingNumber, setTrackingNumber] = useState(''); // número de guía
   const [recipientName, setRecipientName] = useState(''); // como dice la etiqueta
   const [carrier, setCarrier] = useState(''); // paquetería
-  const [packageType, setPackageType] = useState(''); // CAJA | SOBRE | BOLSA | OTRO
+  const [packageType, setPackageType] = useState('CAJA'); // CAJA | SOBRE | BOLSA | OTRO (most are boxes)
   const [packageDescription, setPackageDescription] = useState(''); // solo si es "Otro"
-  // Campos que el OCR no pudo leer (se avisan junto a la foto).
-  const [missing, setMissing] = useState<string[]>([]);
 
   const [submitting, setSubmitting] = useState(false);
+
+  // The screen asks one thing at a time: first the label (photo, voice or by
+  // hand), then a review where everything read is already filled in.
+  const [byHand, setByHand] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [editDest, setEditDest] = useState(false);
+  const [done, setDone] = useState<DoneInfo | null>(null);
 
   // Tracking number from the label barcode (read on the phone, works offline).
   const [barcodeOpen, setBarcodeOpen] = useState(false);
@@ -438,11 +441,9 @@ export default function RegisterPackageScreen() {
     if (!d.tracking) setTrackingNumber('');
     if (!d.recipient) setRecipientName('');
     if (!d.carrier) setCarrier('');
-    setMissing([]);
     // Offline: keep the photo on the phone; it is uploaded when the record syncs.
     if (!isOnline()) {
       setPhotoKey(null);
-      setOcrResult(null);
       return;
     }
     await uploadAndOcr(uri);
@@ -479,18 +480,12 @@ export default function RegisterPackageScreen() {
         variables: { input: { s3Key: key } },
       });
       const ocr = (ocrRes as { data: { processLabel: OCRResult } }).data.processLabel;
-      setOcrResult(ocr);
 
       // Auto-fill package fields from OCR (dictated values win).
       const d = dictated.current;
       if (ocr.suggestedCarrier && !d.carrier) setCarrier(ocr.suggestedCarrier);
       if (ocr.suggestedTrackingNumber && !d.tracking) setTrackingNumber(ocr.suggestedTrackingNumber);
       if (ocr.suggestedName && !d.recipient) setRecipientName(ocr.suggestedName);
-
-      const notRead: string[] = [];
-      if (!ocr.suggestedTrackingNumber && !d.tracking) notRead.push('número de guía');
-      if (!ocr.suggestedName && !d.recipient) notRead.push('destinatario');
-      if (!ocr.suggestedCarrier && !d.carrier) notRead.push('paquetería');
 
       // Resident already chosen by dictation → keep it.
       if (!d.resident) {
@@ -507,14 +502,11 @@ export default function RegisterPackageScreen() {
           if (result === 'none') {
             if (t) setTower(t);
             if (u) setUnit(u);
-            if (!t) notRead.unshift('torre');
-            if (!u) notRead.unshift('departamento');
           } else if (result === 'ambiguous') {
             Alert.alert('Confirma el departamento', 'La etiqueta no es clara. Elige el departamento correcto de la lista.');
           }
         }
       }
-      setMissing(notRead);
     } catch (e: any) {
       if (isOnline()) {
         const msg = e?.errors?.[0]?.message;
@@ -528,6 +520,15 @@ export default function RegisterPackageScreen() {
       setOcrLoading(false);
     }
   };
+
+  // "Llegó un paquete" on the home screen opens the camera right away.
+  const params = useLocalSearchParams<{ camera?: string }>();
+  useEffect(() => {
+    if (params.camera !== '1') return;
+    router.setParams({ camera: undefined as any });
+    if (!photoUri && !byHand) pickPhoto();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.camera]);
 
   // ─── Voice dictation ──────────────────────────────────────
 
@@ -552,6 +553,8 @@ export default function RegisterPackageScreen() {
       if (r.suggestedTrackingNumber) { setTrackingNumber(r.suggestedTrackingNumber); d.tracking = true; }
       if (r.suggestedName) { setRecipientName(r.suggestedName); d.recipient = true; }
 
+      setVoiceOpen(false);
+      setByHand(true);
       const hasTarget = !!(r.suggestedUnitNumber || r.suggestedTowerName || r.suggestedName);
       if (!hasTarget) {
         Alert.alert('Sin departamento', 'No entendí a qué departamento va. Menciona torre y departamento, ej. "Dublin 1003".');
@@ -590,7 +593,6 @@ export default function RegisterPackageScreen() {
     setTrackingNumber(tracking);
     dictated.current.tracking = true; // a later label OCR won't overwrite it
     if (detectedCarrier && !carrier.trim()) setCarrier(detectedCarrier);
-    setMissing((m) => m.filter((x) => x !== 'número de guía'));
   };
 
   const onBarcodes = (codes: string[]) => {
@@ -670,11 +672,11 @@ export default function RegisterPackageScreen() {
           photoUri: photoUri ?? undefined,
           label: `${carrier || 'Paquete'} · ${[selectedResident.towerName, selectedResident.unitNumber].filter(Boolean).join(' ')}`,
         });
-        Alert.alert(
-          'Guardado sin conexión',
-          `Departamento: ${deptLabel(selectedResident)}\n\nSe enviará solo cuando vuelva la señal y entonces se le avisará al residente.`,
-          [{ text: 'Listo', onPress: resetForm }],
-        );
+        finish({
+          tone: 'offline',
+          title: 'Guardado en el teléfono',
+          text: `${deptLabel(selectedResident)}. Se enviará solo y le avisaremos cuando vuelva la señal.`,
+        });
       };
       // No photo uploaded (offline when taken) or no connection now → queue it.
       if (!photoKey || !isOnline()) {
@@ -728,7 +730,10 @@ export default function RegisterPackageScreen() {
         return;
       }
 
-      Alert.alert('Paquete registrado exitosamente', undefined, [{ text: 'Listo', onPress: resetForm }]);
+      finish({
+        title: `Listo, ya le avisamos a ${pkg.residentName.split(' ')[0]}`,
+        text: `${deptLabel(selectedResident)}. Guarda el paquete en caseta.`,
+      });
     } catch (e) {
       Alert.alert('Error', 'No se pudo registrar el paquete. Intenta de nuevo.');
     } finally {
@@ -736,159 +741,286 @@ export default function RegisterPackageScreen() {
     }
   };
 
+  const finish = (info: DoneInfo) => {
+    resetForm();
+    setDone({
+      ...info,
+      next: { label: 'Registrar otro paquete', icon: 'camera', onPress: pickPhoto },
+      close: { label: 'Terminar', onPress: () => router.navigate('/(guard)/(tabs)') },
+    });
+  };
+
   const resetForm = () => {
+    setByHand(false);
+    setEditDest(false);
     setTower('');
     setUnit('');
-    setMissing([]);
     setSelectedResident(null);
     setResidents([]);
     setPhotoUri(null);
     setPhotoKey(null);
-    setOcrResult(null);
     setCarrier('');
     setTrackingNumber('');
     setRecipientName('');
-    setPackageType('');
+    setPackageType('CAJA');
     setPackageDescription('');
     dictated.current = { carrier: false, tracking: false, recipient: false, resident: false };
   };
 
   // ─── Render ───────────────────────────────────────────────
 
-  return (
-    <KeyboardAwareScrollView
-      ref={scrollRef}
-      style={styles.container}
-      contentContainerStyle={styles.content}
-    >
-      <PageHeader flush title="Registrar paquete" subtitle="Toma la foto de la etiqueta, revisa los datos y registra" />
+  const hasPhoto = !!(photoKey || photoUri);
+  const started = hasPhoto || byHand;
 
-      {!online && (
-        <View style={styles.offlineNote}>
-          <Feather name="wifi-off" size={16} color={colors.gray700} />
-          <Text style={styles.offlineNoteText}>
-            Sin conexión: puedes registrar igual. La foto se guarda en el teléfono y todo se envía al volver la señal. El
-            la lectura con IA y el dictado no están disponibles; llena los campos a mano.
-          </Text>
-        </View>
-      )}
+  // Step 1: get the label in, whichever way is easier.
+  if (!started) {
+    return (
+      <View style={styles.container}>
+        <KeyboardAwareScrollView contentContainerStyle={[styles.content, !online && { paddingTop: 56 }]}>
+          <PageHeader flush title="Llegó un paquete" subtitle={online ? 'Toma foto de la etiqueta y la app llena los datos.' : 'Sin internet: toma la foto y escribe los datos. Se envía solo al volver la señal.'} />
+          <PressableScale onPress={pickPhoto} hapticKind="medium" scaleTo={0.985} style={styles.cam} accessibilityRole="button" accessibilityLabel="Tomar foto de la etiqueta">
+            <View style={[styles.corner, styles.c1]} /><View style={[styles.corner, styles.c2]} /><View style={[styles.corner, styles.c3]} /><View style={[styles.corner, styles.c4]} />
+            <View style={styles.camBtn}><Feather name="camera" size={40} color={colors.white} /></View>
+            <Text style={styles.camText}>Tomar foto de la etiqueta</Text>
+          </PressableScale>
 
-      {/* Voice dictation — fills resident + package data in one go */}
-      {online && <DictationCard onSubmit={handleDictation} busy={dictating} />}
-
-      {/* STEP 1 — Photo (core) */}
-      <SectionHeader number="1" title="Foto de etiqueta" />
-
-      {photoUri ? (
-        <View style={styles.photoContainer}>
-          <Image source={{ uri: photoUri }} style={styles.photo} resizeMode="cover" />
-          {ocrLoading && (
-            <View style={styles.ocrOverlay}>
-              <ActivityIndicator color={colors.white} />
-              <Text style={styles.ocrOverlayText}>La IA está leyendo la etiqueta…</Text>
-            </View>
-          )}
-          <TouchableOpacity style={styles.retakeButton} onPress={pickPhoto}>
-            <Text style={styles.retakeText}>Retomar foto</Text>
-          </TouchableOpacity>
-        </View>
-      ) : (
-        <TouchableOpacity style={styles.photoPlaceholder} onPress={pickPhoto} activeOpacity={0.7}>
-          <Feather name="camera" size={36} color={colors.gray400} style={styles.photoIcon} />
-          <Text style={styles.photoText}>Tomar foto de etiqueta</Text>
-          <Text style={styles.photoSubtext}>La IA lee torre, departamento, guía, destinatario y paquetería</Text>
-        </TouchableOpacity>
-      )}
-
-      {missing.length > 0 && !ocrLoading && (
-        <View style={styles.missingNote}>
-          <Feather name="alert-circle" size={15} color={colors.gray700} />
-          <Text style={styles.missingText}>
-            No se leyó {listEs(missing)}. Intenta tomar la foto de nuevo o {missing.length > 1 ? 'llénalos' : 'llénalo'} manualmente.
-          </Text>
-        </View>
-      )}
-
-      {/* STEP 2 — Datos de la etiqueta */}
-      <SectionHeader number="2" title="Datos de la etiqueta" />
-
-      <Text style={styles.label}>Torre</Text>
-      <SelectField
-        value={tower}
-        options={towers}
-        onChange={(t) => { setTower(t); setSelectedResident(null); setResidents([]); dictated.current.resident = false; }}
-        title="Elige la torre"
-        placeholder="Selecciona la torre"
-        accessibilityLabel="Torre"
-      />
-
-      <Text style={styles.label}>Departamento</Text>
-      <TextInput
-        style={styles.input}
-        value={unit}
-        onChangeText={(t) => { setUnit(t.toUpperCase()); setSelectedResident(null); setResidents([]); dictated.current.resident = false; }}
-        placeholder="Ej. 1003"
-        keyboardType="number-pad"
-        placeholderTextColor={colors.gray400}
-        autoCapitalize="characters"
-        autoCorrect={false}
-        accessibilityLabel="Departamento"
-      />
-      {selectedResident ? (
-        <View style={styles.selectedCard}>
-          <Text style={styles.selectedName}>
-            <Feather name="check" size={14} color={colors.primaryDark} /> {deptLabel(selectedResident)}
-          </Text>
-          <Text style={styles.selectedUnit}>Se avisará a: {selectedResident.fullName}</Text>
-          {!!selectedResident.householdNames?.length && (
-            <Text style={styles.selectedUnit} numberOfLines={2}>
-              También viven: {selectedResident.householdNames.join(', ')}
-            </Text>
-          )}
-        </View>
-      ) : (
-        !!tower && !!unit.trim() && unitResidents.length === 0 && allResidents.length > 0 && (
-          <Text style={styles.errorText}>No hay residentes registrados en {tower} {unit}.</Text>
-        )
-      )}
-
-      {/* OCR couldn't decide alone → pick the department with one tap */}
-      {residents.length > 0 && !selectedResident && (
-        <View style={styles.dropdown}>
-          <Text style={styles.dropdownHint}>¿A cuál departamento va?</Text>
-          {residents.map((r) => (
-            <TouchableOpacity key={r.id} style={styles.dropdownItem} onPress={() => selectResident(r)}>
-              <Text style={styles.dropdownName}>{deptLabel(r)}</Text>
-              <Text style={styles.dropdownUnit}>Titular: {r.fullName}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
-
-      <Text style={styles.label}>Número de guía</Text>
-      <View style={styles.trackRow}>
-        <TextInput
-          style={[styles.input, { flex: 1 }]}
-          value={trackingNumber}
-          onChangeText={(t) => setTrackingNumber(t.toUpperCase())}
-          placeholder="Ej. TBM779205110009"
-          placeholderTextColor={colors.gray400}
-          autoCapitalize="characters"
-          autoCorrect={false}
-          accessibilityLabel="Número de guía"
-        />
-        <TouchableOpacity
-          style={styles.scanBtn}
-          onPress={openBarcode}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          accessibilityLabel="Leer la guía con el código de barras"
-        >
-          <Feather name="maximize" size={18} color={colors.white} />
-          <Text style={styles.scanBtnText}>Escanear</Text>
-        </TouchableOpacity>
+          <View style={styles.altRow}>
+            {online ? (
+              <View style={{ flex: 1 }}><PressableScale onPress={() => setVoiceOpen((v) => !v)} style={[styles.alt, voiceOpen && styles.altOn]} accessibilityRole="button" accessibilityState={{ expanded: voiceOpen }}>
+                <Feather name="mic" size={22} color={colors.primary} />
+                <Text style={styles.altText}>Dictar</Text>
+              </PressableScale></View>
+            ) : null}
+            <View style={{ flex: 1 }}><PressableScale onPress={() => { haptic('select'); setByHand(true); setEditDest(true); }} style={styles.alt} accessibilityRole="button">
+              <Feather name="edit-3" size={22} color={colors.primary} />
+              <Text style={styles.altText}>Escribir</Text>
+            </PressableScale></View>
+          </View>
+          {voiceOpen && online ? <View style={{ marginTop: spacing.md }}><DictationCard onSubmit={handleDictation} busy={dictating} /></View> : null}
+        </KeyboardAwareScrollView>
+        <Done info={done} onClose={() => setDone(null)} />
       </View>
-      <Text style={styles.helperText}>Escanea el código de barras de la etiqueta: la guía sale exacta.</Text>
+    );
+  }
+
+  // Step 2: review. Only what is missing asks for attention.
+  const firstName = selectedResident?.fullName.split(' ')[0];
+  const missingNow = ocrLoading || submitting
+    ? null
+    : !selectedResident
+      ? 'Falta elegir el departamento'
+      : !hasPhoto
+        ? 'Falta la foto de la etiqueta'
+        : !trackingNumber.trim()
+          ? 'Falta el número de guía'
+          : packageType === 'OTRO' && !packageDescription.trim()
+            ? 'Escribe qué es el paquete'
+            : null;
+  const askDest = !selectedResident || editDest;
+
+  return (
+    <View style={styles.container}>
+      <KeyboardAwareScrollView ref={scrollRef} contentContainerStyle={[styles.content, { paddingBottom: 140 + ACTION_BAR_SPACE }, !online && { paddingTop: 56 }]}>
+        <PageHeader
+          flush
+          title={ocrLoading ? 'Leyendo…' : 'Revisa y listo'}
+          right={
+            <PressableScale onPress={resetForm} style={styles.restart} accessibilityRole="button" accessibilityLabel="Empezar de nuevo">
+              <Text style={styles.restartText}>Cancelar</Text>
+            </PressableScale>
+          }
+        />
+
+        {photoUri ? (
+          <View style={styles.photoContainer}>
+            <Image source={{ uri: photoUri }} style={styles.photo} resizeMode="cover" />
+            {ocrLoading ? (
+              <View style={styles.ocrOverlay}>
+                <ActivityIndicator color={colors.white} size="large" />
+                <Text style={styles.ocrOverlayText}>Buscando al vecino…</Text>
+              </View>
+            ) : (
+              <TouchableOpacity style={styles.retakeButton} onPress={pickPhoto} accessibilityRole="button">
+                <Feather name="camera" size={15} color={colors.ink} />
+                <Text style={styles.retakeText}>Otra foto</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        ) : (
+          <TouchableOpacity style={styles.photoPlaceholder} onPress={pickPhoto} activeOpacity={0.7} accessibilityRole="button">
+            <Feather name="camera" size={24} color={colors.primary} />
+            <Text style={styles.photoText}>Tomar foto de la etiqueta</Text>
+          </TouchableOpacity>
+        )}
+
+        {ocrLoading ? null : (
+          <>
+            {/* Who it is for: the one thing worth checking */}
+            {selectedResident && !editDest ? (
+              <View style={styles.dest}>
+                <View style={styles.destIcon}><Feather name="check" size={26} color={colors.white} /></View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.destUnit}>{deptLabel(selectedResident)}</Text>
+                  <Text style={styles.destName}>{selectedResident.fullName}</Text>
+                  {!!selectedResident.householdNames?.length && (
+                    <Text style={styles.destAlso} numberOfLines={2}>También viven: {selectedResident.householdNames.join(', ')}</Text>
+                  )}
+                </View>
+                <TouchableOpacity onPress={() => setEditDest(true)} style={styles.change} accessibilityRole="button" accessibilityLabel="Cambiar departamento">
+                  <Text style={styles.changeText}>Cambiar</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+
+            {askDest ? (
+              <View style={styles.block}>
+                <Text style={styles.blockTitle}>¿Para qué departamento es?</Text>
+                {residents.length > 0 && !selectedResident ? (
+                  <View style={styles.dropdown}>
+                    {residents.map((r) => (
+                      <TouchableOpacity key={r.id} style={styles.dropdownItem} onPress={() => { selectResident(r); setEditDest(false); }} accessibilityRole="button">
+                        <Text style={styles.dropdownName}>{deptLabel(r)}</Text>
+                        <Text style={styles.dropdownUnit}>{r.fullName}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                ) : null}
+                <View style={styles.destRow}>
+                  <View style={{ flex: 1.3 }}>
+                    <Text style={styles.label}>Torre</Text>
+                    <SelectField
+                      value={tower}
+                      options={towers}
+                      onChange={(t) => { setTower(t); setSelectedResident(null); setResidents([]); dictated.current.resident = false; }}
+                      title="Elige la torre"
+                      placeholder="Elegir"
+                      accessibilityLabel="Torre"
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.label}>Depto</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={unit}
+                      onChangeText={(t) => { setUnit(t.toUpperCase()); setSelectedResident(null); setResidents([]); dictated.current.resident = false; }}
+                      onBlur={() => { if (unitResidents.length) setEditDest(false); }}
+                      placeholder="1003"
+                      keyboardType="number-pad"
+                      placeholderTextColor={colors.gray400}
+                      autoCapitalize="characters"
+                      autoCorrect={false}
+                      accessibilityLabel="Departamento"
+                    />
+                  </View>
+                </View>
+                {selectedResident ? (
+                  <Text style={styles.okText}>Le avisaremos a {selectedResident.fullName}.</Text>
+                ) : !!tower && !!unit.trim() && unitResidents.length === 0 && allResidents.length > 0 ? (
+                  <Text style={styles.errorText}>Nadie registrado en {tower} {unit}. Revisa el número.</Text>
+                ) : null}
+              </View>
+            ) : null}
+
+            <View style={styles.block}>
+              <Text style={styles.blockTitle}>¿Qué es?</Text>
+              <View style={styles.typeRow} accessibilityRole="radiogroup" accessibilityLabel="Tipo de paquete">
+                {PACKAGE_TYPES.map((t) => {
+                  const on = packageType === t.id;
+                  return (
+                    <TouchableOpacity
+                      key={t.id}
+                      style={[styles.typeOption, on && styles.typeOptionOn]}
+                      onPress={() => { haptic('select'); setPackageType(t.id); if (t.id !== 'OTRO') setPackageDescription(''); }}
+                      activeOpacity={0.7}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: on }}
+                      accessibilityLabel={t.label}
+                    >
+                      <Feather name={t.icon} size={24} color={on ? colors.white : colors.gray500} />
+                      <Text style={[styles.typeText, on && styles.typeTextOn]}>{t.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              {packageType === 'OTRO' && (
+                <TextInput
+                  style={[styles.input, { marginTop: spacing.sm }]}
+                  value={packageDescription}
+                  onChangeText={setPackageDescription}
+                  placeholder="Ej. tubo, caja de vino"
+                  placeholderTextColor={colors.gray400}
+                  maxLength={60}
+                  autoFocus
+                  returnKeyType="done"
+                  accessibilityLabel="Describe el paquete"
+                />
+              )}
+            </View>
+
+            {/* Read from the label: folded unless something is missing */}
+            <View style={{ marginTop: spacing.md }}>
+              <More
+                title="Datos de la guía"
+                summary={[carrier, trackingNumber, recipientName && recipientName !== selectedResident?.fullName ? `Para ${recipientName}` : ''].filter(Boolean).join(' · ') || 'Paquetería y número de guía'}
+                open={!trackingNumber.trim()}
+              >
+                <View>
+                  <Text style={styles.label}>Número de guía</Text>
+                  <View style={styles.trackRow}>
+                    <TextInput
+                      style={[styles.input, { flex: 1 }]}
+                      value={trackingNumber}
+                      onChangeText={(t) => setTrackingNumber(t.toUpperCase())}
+                      placeholder="Escríbelo o escanéalo"
+                      placeholderTextColor={colors.gray400}
+                      autoCapitalize="characters"
+                      autoCorrect={false}
+                      accessibilityLabel="Número de guía"
+                    />
+                    <TouchableOpacity style={styles.scanBtn} onPress={openBarcode} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Leer la guía con el código de barras">
+                      <Feather name="maximize" size={20} color={colors.primaryDark} />
+                    </TouchableOpacity>
+                  </View>
+                </View>
+                <View>
+                  <Text style={styles.label}>Paquetería</Text>
+                  <SelectField
+                    value={carrier}
+                    options={COMMON_CARRIERS}
+                    onChange={setCarrier}
+                    title="Elige la paquetería"
+                    placeholder="Elegir"
+                    accessibilityLabel="Paquetería"
+                    customLabel="¿Otra paquetería?"
+                    customPlaceholder="Escribe el nombre"
+                  />
+                </View>
+                <View>
+                  <Text style={styles.label}>Nombre en la etiqueta</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={recipientName}
+                    onChangeText={setRecipientName}
+                    placeholder="Como viene escrito"
+                    placeholderTextColor={colors.gray400}
+                    autoCapitalize="words"
+                    accessibilityLabel="Nombre en la etiqueta"
+                  />
+                </View>
+              </More>
+            </View>
+          </>
+        )}
+      </KeyboardAwareScrollView>
+
+      <ActionBar
+        title={firstName ? (online ? `Registrar y avisar a ${firstName}` : 'Guardar paquete') : 'Registrar paquete'}
+        icon="check"
+        onPress={handleSubmit}
+        loading={submitting}
+        disabled={ocrLoading}
+        missing={missingNow}
+      />
       <QrScannerModal
         visible={barcodeOpen}
         title="Apunta al código de barras de la guía"
@@ -898,182 +1030,64 @@ export default function RegisterPackageScreen() {
         onClose={() => setBarcodeOpen(false)}
         wide
       />
-
-      <Text style={styles.label}>Destinatario (como dice la etiqueta)</Text>
-      <TextInput
-        style={styles.input}
-        value={recipientName}
-        onChangeText={setRecipientName}
-        placeholder="Ej. Miguel Ángel Díaz"
-        placeholderTextColor={colors.gray400}
-        autoCapitalize="words"
-        accessibilityLabel="Destinatario"
-      />
-
-      <Text style={styles.label}>Paquetería</Text>
-      <SelectField
-        value={carrier}
-        options={COMMON_CARRIERS}
-        onChange={setCarrier}
-        title="Elige la paquetería"
-        placeholder="Selecciona la paquetería"
-        accessibilityLabel="Paquetería"
-        customLabel="¿Otra paquetería?"
-        customPlaceholder="Escribe el nombre"
-      />
-
-      <Text style={styles.label}>Descripción del paquete</Text>
-      <View style={styles.typeRow} accessibilityRole="radiogroup" accessibilityLabel="Descripción del paquete">
-        {PACKAGE_TYPES.map((t) => {
-          const on = packageType === t.id;
-          return (
-            <TouchableOpacity
-              key={t.id}
-              style={[styles.typeOption, on && styles.typeOptionOn]}
-              onPress={() => { setPackageType(t.id); if (t.id !== 'OTRO') setPackageDescription(''); }}
-              activeOpacity={0.7}
-              accessibilityRole="radio"
-              accessibilityState={{ selected: on }}
-              accessibilityLabel={t.label}
-            >
-              <Feather name={t.icon} size={22} color={on ? colors.white : colors.gray500} />
-              <Text style={[styles.typeText, on && styles.typeTextOn]}>{t.label}</Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-      {packageType === 'OTRO' && (
-        <TextInput
-          style={[styles.input, { marginTop: spacing.sm }]}
-          value={packageDescription}
-          onChangeText={setPackageDescription}
-          placeholder="¿Qué es? Ej. tubo, caja de vino"
-          placeholderTextColor={colors.gray400}
-          maxLength={60}
-          autoFocus
-          returnKeyType="done"
-          accessibilityLabel="Describe el paquete"
-        />
-      )}
-
-      {/* Submit */}
-      <TouchableOpacity
-        style={[styles.primaryButton, (!(photoKey || photoUri) || ocrLoading || submitting) && styles.disabled]}
-        onPress={handleSubmit}
-        disabled={!(photoKey || photoUri) || ocrLoading || submitting}
-        activeOpacity={0.8}
-      >
-        {submitting
-          ? <ActivityIndicator color={colors.white} />
-          : <Text style={styles.primaryButtonText}>Registrar paquete</Text>}
-      </TouchableOpacity>
-    </KeyboardAwareScrollView>
-  );
-}
-
-function SectionHeader({ number, title }: { number: string; title: string }) {
-  return (
-    <View style={styles.sectionHeader}>
-      <View style={styles.sectionNumber}>
-        <Text style={styles.sectionNumberText}>{number}</Text>
-      </View>
-      <Text style={styles.sectionTitle}>{title}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.gray50 },
+  container: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.md, paddingBottom: 140 },
-  sectionHeader: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.lg, marginBottom: spacing.sm },
-  sectionNumber: {
-    width: 24, height: 24, borderRadius: radius.full,
-    backgroundColor: colors.primary, justifyContent: 'center', alignItems: 'center',
-    marginRight: spacing.sm,
+
+  cam: {
+    marginTop: spacing.md, height: 300, borderRadius: 28, backgroundColor: colors.ink,
+    alignItems: 'center', justifyContent: 'center', gap: 20,
   },
-  sectionNumberText: { color: colors.white, fontSize: fontSize.xs, fontWeight: '700' },
-  sectionTitle: { fontSize: fontSize.md, fontWeight: '600', color: colors.gray800 },
-  label: { fontSize: fontSize.sm, fontWeight: '600', color: colors.gray700, marginBottom: 6, marginTop: spacing.sm },
-  helperText: { fontSize: fontSize.xs, color: colors.gray400, marginTop: 6 },
-  input: {
-    backgroundColor: colors.white,
-    borderWidth: 1, borderColor: colors.gray200,
-    borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: 12,
-    fontSize: fontSize.base, color: colors.gray900,
-  },
-  offlineNote: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    alignItems: 'flex-start',
-    backgroundColor: colors.gray100,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    marginTop: spacing.sm,
-  },
-  offlineNoteText: { flex: 1, fontSize: fontSize.sm, color: colors.gray700, lineHeight: 19 },
-  missingNote: {
-    flexDirection: 'row', gap: spacing.sm, alignItems: 'center',
-    backgroundColor: colors.gray100, borderRadius: radius.md,
-    paddingHorizontal: spacing.md, paddingVertical: 10, marginTop: spacing.sm,
-  },
-  missingText: { flex: 1, fontSize: fontSize.sm, color: colors.gray700 },
-  errorText: { fontSize: fontSize.sm, color: colors.error, marginTop: 6 },
-  typeRow: { flexDirection: 'row', gap: spacing.sm },
-  typeOption: {
-    flex: 1, minHeight: 72, alignItems: 'center', justifyContent: 'center', gap: 6,
-    borderRadius: radius.md, borderWidth: 1, borderColor: colors.gray200, backgroundColor: colors.white,
-  },
-  typeOptionOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-  typeText: { fontSize: fontSize.sm, fontWeight: '600', color: colors.gray700 },
+  camBtn: { width: 96, height: 96, borderRadius: 48, backgroundColor: colors.primary, borderWidth: 5, borderColor: 'rgba(255,255,255,0.9)', alignItems: 'center', justifyContent: 'center' },
+  camText: { fontFamily: fonts.displayBold, fontSize: 19, color: colors.white },
+  corner: { position: 'absolute', width: 40, height: 40, borderColor: 'rgba(255,255,255,0.55)' },
+  c1: { left: 24, top: 24, borderLeftWidth: 4, borderTopWidth: 4, borderTopLeftRadius: 14 },
+  c2: { right: 24, top: 24, borderRightWidth: 4, borderTopWidth: 4, borderTopRightRadius: 14 },
+  c3: { left: 24, bottom: 24, borderLeftWidth: 4, borderBottomWidth: 4, borderBottomLeftRadius: 14 },
+  c4: { right: 24, bottom: 24, borderRightWidth: 4, borderBottomWidth: 4, borderBottomRightRadius: 14 },
+  altRow: { flexDirection: 'row', gap: 10, marginTop: spacing.md },
+  alt: { minHeight: 64, borderRadius: radius.lg, backgroundColor: colors.white, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, borderWidth: 1.5, borderColor: colors.white },
+  altOn: { borderColor: colors.primary },
+  altText: { fontSize: 16, fontWeight: '700', color: colors.text },
+
+  restart: { minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' },
+  restartText: { fontSize: fontSize.base, fontWeight: '600', color: colors.primary },
+  photoContainer: { borderRadius: radius.lg, overflow: 'hidden', marginTop: spacing.sm },
+  photo: { width: '100%', height: 168 },
+  ocrOverlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(11,37,69,0.72)', justifyContent: 'center', alignItems: 'center', gap: spacing.md },
+  ocrOverlayText: { color: colors.white, fontSize: fontSize.md, fontWeight: '700' },
+  retakeButton: { position: 'absolute', bottom: 10, right: 10, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: 'rgba(255,255,255,0.94)', borderRadius: radius.md, paddingHorizontal: 14 },
+  retakeText: { fontSize: fontSize.sm + 1, color: colors.ink, fontWeight: '700' },
+  photoPlaceholder: { flexDirection: 'row', gap: 10, minHeight: 76, marginTop: spacing.sm, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.primary, borderStyle: 'dashed' },
+  photoText: { fontSize: 16, fontWeight: '700', color: colors.primaryDark },
+
+  dest: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: spacing.md, padding: 16, borderRadius: 24, backgroundColor: colors.successLight },
+  destIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.success, alignItems: 'center', justifyContent: 'center' },
+  destUnit: { fontFamily: fonts.display, fontSize: 21, lineHeight: 26, color: colors.ink, letterSpacing: -0.3 },
+  destName: { fontSize: 16, color: '#1C4B33', marginTop: 1 },
+  destAlso: { fontSize: fontSize.sm, color: '#1C4B33', marginTop: 4 },
+  change: { minHeight: 44, justifyContent: 'center', paddingLeft: 6 },
+  changeText: { fontSize: fontSize.base, fontWeight: '700', color: '#0B6B36' },
+  block: { marginTop: spacing.md, padding: 16, borderRadius: 24, backgroundColor: colors.white },
+  blockTitle: { fontFamily: fonts.displayBold, fontSize: 18, color: colors.text, marginBottom: 12 },
+  destRow: { flexDirection: 'row', gap: 10 },
+  okText: { fontSize: fontSize.base, color: '#0B6B36', fontWeight: '600', marginTop: 12 },
+  errorText: { fontSize: fontSize.base, color: '#C4262B', marginTop: 12 },
+  label: { fontSize: fontSize.sm + 1, fontWeight: '600', color: colors.gray600, marginBottom: 6 },
+  input: { backgroundColor: colors.white, borderWidth: 1.5, borderColor: colors.gray200, borderRadius: radius.md, paddingHorizontal: spacing.md, minHeight: 52, fontSize: 17, color: colors.gray900 },
+  dropdown: { gap: 8, marginBottom: spacing.md },
+  dropdownItem: { minHeight: 60, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 10, borderRadius: radius.md, borderWidth: 1.5, borderColor: colors.primary, backgroundColor: colors.primaryLight },
+  dropdownName: { fontSize: 17, fontWeight: '700', color: colors.ink },
+  dropdownUnit: { fontSize: fontSize.sm + 1, color: colors.gray600, marginTop: 1 },
+  typeRow: { flexDirection: 'row', gap: 8 },
+  typeOption: { flex: 1, minHeight: 76, alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: radius.md, backgroundColor: colors.gray50 },
+  typeOptionOn: { backgroundColor: colors.primary },
+  typeText: { fontSize: fontSize.sm + 1, fontWeight: '600', color: colors.gray700 },
   typeTextOn: { color: colors.white },
-  dropdownHint: { fontSize: fontSize.sm, fontWeight: '600', color: colors.gray700, padding: spacing.md, paddingBottom: 4 },
-  dropdown: {
-    backgroundColor: colors.white, borderWidth: 1, borderColor: colors.gray200,
-    borderRadius: radius.md, marginTop: spacing.xs, overflow: 'hidden',
-  },
-  dropdownItem: {
-    padding: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.gray100,
-  },
-  dropdownName: { fontSize: fontSize.base, fontWeight: '600', color: colors.gray900 },
-  dropdownUnit: { fontSize: fontSize.sm, color: colors.gray500, marginTop: 2 },
-  selectedCard: {
-    backgroundColor: colors.primaryLight, borderRadius: radius.md,
-    padding: spacing.md, marginTop: spacing.sm,
-  },
-  selectedName: { fontSize: fontSize.base, fontWeight: '600', color: colors.primaryDark },
-  selectedUnit: { fontSize: fontSize.sm, color: colors.primaryDark, opacity: 0.8, marginTop: 2 },
-  photoPlaceholder: {
-    backgroundColor: colors.white, borderWidth: 2, borderColor: colors.gray200,
-    borderStyle: 'dashed', borderRadius: radius.md,
-    paddingVertical: spacing.xl, alignItems: 'center',
-  },
-  photoIcon: { fontSize: 36, marginBottom: spacing.sm },
-  photoText: { fontSize: fontSize.base, fontWeight: '600', color: colors.gray700 },
-  photoSubtext: { fontSize: fontSize.sm, color: colors.gray400, marginTop: 4 },
-  photoContainer: { borderRadius: radius.md, overflow: 'hidden', position: 'relative' },
-  photo: { width: '100%', height: 200 },
-  ocrOverlay: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    justifyContent: 'center', alignItems: 'center', gap: spacing.sm,
-  },
-  ocrOverlayText: { color: colors.white, fontSize: fontSize.base },
-  retakeButton: {
-    position: 'absolute', bottom: 8, right: 8,
-    backgroundColor: colors.white, borderRadius: radius.sm,
-    paddingHorizontal: 10, paddingVertical: 5,
-  },
-  retakeText: { fontSize: fontSize.xs, color: colors.gray700, fontWeight: '600' },
-  primaryButton: {
-    backgroundColor: colors.primary, borderRadius: radius.md,
-    paddingVertical: 14, alignItems: 'center', marginTop: spacing.xl,
-  },
-  primaryButtonText: { color: colors.white, fontSize: fontSize.md, fontWeight: '700' },
-  disabled: { opacity: 0.5 },
-  trackRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'stretch' },
-  scanBtn: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 48,
-    borderRadius: radius.md, backgroundColor: colors.primary,
-  },
-  scanBtnText: { color: colors.white, fontWeight: '700', fontSize: fontSize.sm },
+  trackRow: { flexDirection: 'row', gap: 8, alignItems: 'stretch' },
+  scanBtn: { width: 56, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, backgroundColor: colors.primaryLight },
 });

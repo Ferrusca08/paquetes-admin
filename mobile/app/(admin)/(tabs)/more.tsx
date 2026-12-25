@@ -136,7 +136,7 @@ function More() {
           iconColor={colors.primary}
           iconBg={colors.primaryLight}
           title="Asistente"
-          subtitle="Pregunta por cobranza, incidencias y reglamento; redacta avisos"
+          subtitle="Pregunta por cobranza y reportes, o pide un aviso"
           onPress={() => router.push('/(admin)/assistant')}
         /> : null}
 

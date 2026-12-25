@@ -26,6 +26,7 @@ import {
   SkeletonList,
   useTabBarSpace,
 } from '../../components/ui';
+import { More } from '../../components/flow';
 
 type Charge = {
   id: string;
@@ -199,24 +200,35 @@ export default function FinanceScreen() {
           {/* How to pay */}
           {balance ? (
             <FadeIn index={1}>
-              <SectionHeader title="Cómo pagar" />
-              <Card padded={false}>
-                <Text style={styles.payIntro}>
-                  Haz una transferencia SPEI y escribe tu referencia en el concepto. Así tu pago se identifica automáticamente.
-                </Text>
-                {config?.bankName ? <PayRow label="Banco" value={config.bankName} /> : null}
-                {config?.bankHolder ? <PayRow label="Beneficiario" value={config.bankHolder} /> : null}
-                {config?.bankClabe ? (
-                  <PayRow label="CLABE" value={config.bankClabe} mono onCopy={() => copy('clabe', config.bankClabe)} copied={copied === 'clabe'} />
-                ) : null}
-                <PayRow label="Tu referencia" value={balance.speiReference} mono highlight onCopy={() => copy('ref', balance.speiReference)} copied={copied === 'ref'} last />
-              </Card>
+              {(() => {
+                const rows = (
+                  <>
+                    {config?.bankClabe ? (
+                      <PayRow label="CLABE" value={config.bankClabe} mono onCopy={() => copy('clabe', config.bankClabe)} copied={copied === 'clabe'} />
+                    ) : null}
+                    <PayRow label="Concepto (tu referencia)" value={balance.speiReference} mono highlight onCopy={() => copy('ref', balance.speiReference)} copied={copied === 'ref'} />
+                    {config?.bankHolder ? <PayRow label="A nombre de" value={config.bankHolder} /> : null}
+                    {config?.bankName ? <PayRow label="Banco" value={config.bankName} last /> : null}
+                  </>
+                );
+                // Nothing to pay: the bank details stay at hand, folded.
+                return owes ? (
+                  <>
+                    <SectionHeader title="Cómo pagar" />
+                    <Text style={styles.payIntro}>1. Copia estos datos y transfiere desde tu banco.</Text>
+                    <Card padded={false}>{rows}</Card>
+                    <Text style={[styles.payIntro, { marginTop: spacing.md }]}>2. Mándanos la foto de tu comprobante.</Text>
+                  </>
+                ) : (
+                  <View style={{ marginTop: spacing.md }}><More title="Datos para pagar" summary="CLABE y referencia">{rows}</More></View>
+                );
+              })()}
               <Button
-                title="Ya pagué · Subir comprobante"
+                title="Subir comprobante"
                 icon="upload"
-                variant="ink"
+                variant={owes ? 'primary' : 'secondary'}
                 onPress={() => setSheetOpen(true)}
-                style={{ marginTop: spacing.md }}
+                style={{ marginTop: spacing.sm }}
               />
               {inReview > 0 ? (
                 <Pressable onPress={() => setTab('receipts')} style={styles.reviewNote} accessibilityRole="button">
@@ -238,7 +250,7 @@ export default function FinanceScreen() {
               options={[
                 { value: 'charges', label: 'Cargos', count: charges.filter((c) => c.status !== 'PAID').length },
                 { value: 'payments', label: 'Pagos' },
-                { value: 'receipts', label: 'Comprobantes', count: inReview },
+                { value: 'receipts', label: 'Enviados', count: inReview },
               ]}
             />
           </View>
@@ -394,7 +406,7 @@ const styles = StyleSheet.create({
   balanceAmount: { fontFamily: fonts.display, fontSize: 40, color: colors.white, marginTop: 6, letterSpacing: -1 },
   balanceSub: { color: 'rgba(255,255,255,0.82)', fontSize: fontSize.sm, marginTop: 4, fontWeight: '500' },
 
-  payIntro: { fontSize: fontSize.sm, color: colors.textMuted, lineHeight: 19, padding: spacing.md, paddingBottom: spacing.sm },
+  payIntro: { fontSize: 16, lineHeight: 22, fontWeight: '600', color: colors.text, marginBottom: spacing.sm },
   payRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: spacing.md, paddingVertical: 12 },
   payDivider: { borderBottomWidth: 1, borderBottomColor: colors.gray100 },
   payHighlight: { backgroundColor: '#F5F8FF', borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg },

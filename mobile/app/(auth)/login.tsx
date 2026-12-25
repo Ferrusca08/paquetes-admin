@@ -7,6 +7,7 @@
  */
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import {
+  Dimensions,
   Image,
   Pressable,
   ScrollView,
@@ -19,7 +20,6 @@ import { StatusBar } from "expo-status-bar";
 import { Feather } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, {
-  Circle,
   Defs,
   LinearGradient,
   Rect,
@@ -203,7 +203,7 @@ export default function LoginScreen() {
 
   return (
     <View style={styles.root}>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
       <Svg
         style={styles.bgSvg}
         width="100%"
@@ -212,23 +212,20 @@ export default function LoginScreen() {
         pointerEvents="none"
       >
         <Defs>
-          <LinearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0" stopColor={colors.ink} />
-            <Stop offset="1" stopColor="#164A86" />
+          <LinearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor="#C6DEF8" />
+            <Stop offset="1" stopColor={colors.background} />
           </LinearGradient>
         </Defs>
         <Rect width="100%" height="100%" fill="url(#bg)" />
-        <Circle cx="88%" cy="18%" r="120" fill={colors.accent} opacity={0.18} />
-        <Circle cx="8%" cy="92%" r="90" fill={colors.primary} opacity={0.25} />
       </Svg>
-
       <ScrollView
         ref={scrollRef}
         style={{ flex: 1 }}
         contentContainerStyle={[
           styles.scroll,
           {
-            paddingTop: insets.top + 40,
+            paddingTop: insets.top + 16,
             paddingBottom: (kb || insets.bottom) + spacing.lg,
           },
         ]}
@@ -244,7 +241,16 @@ export default function LoginScreen() {
               accessibilityLabel="UrbantIA"
             />
           </View>
-          <Text style={styles.tagline}>Gestión inteligente de edificios</Text>
+          {/* Only where it leaves the whole form on screen */}
+          {Dimensions.get("window").height > 740 && step === "login" ? (
+            <Image
+              source={require("../../assets/edificio-dia.webp")}
+              style={styles.building}
+              resizeMode="contain"
+              accessibilityElementsHidden
+              importantForAccessibility="no"
+            />
+          ) : null}
         </FadeIn>
 
         <View onLayout={(e) => (cardY.current = e.nativeEvent.layout.y)}>
@@ -413,6 +419,7 @@ export default function LoginScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
+  building: { width: 290, height: 214, marginTop: 6, marginBottom: -28 },
   bgSvg: { position: "absolute", top: 0, left: 0, right: 0 },
   scroll: {
     flexGrow: 1,
@@ -430,12 +437,6 @@ const styles = StyleSheet.create({
     ...shadow.raised,
   },
   logo: { width: 200, height: 58 },
-  tagline: {
-    color: "rgba(255,255,255,0.85)",
-    fontSize: fontSize.sm,
-    fontWeight: "600",
-    marginTop: 12,
-  },
   card: {
     backgroundColor: colors.white,
     borderRadius: radius.xl,

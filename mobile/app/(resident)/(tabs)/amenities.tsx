@@ -21,7 +21,9 @@ import {
   createReservation,
   cancelReservation,
 } from '../../../lib/graphql/operations';
-import { PageHeader, Segmented } from '../../../components/ui';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Button, PageHeader, Segmented, haptic } from '../../../components/ui';
+import { Done, type DoneInfo } from '../../../components/flow';
 import { colors, spacing, fontSize, radius } from '../../../lib/theme';
 
 type Amenity = {
@@ -49,6 +51,9 @@ const client = generateClient();
 const ymd = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const DAY = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+const cap1 = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+const longDay = (d: Date) => cap1(d.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' }));
+const shortDay = (d: Date) => (ymd(d) === ymd(new Date()) ? 'hoy' : d.toLocaleDateString('es-MX', { weekday: 'long' }));
 const MON = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
 export default function AmenitiesScreen() {
@@ -65,6 +70,10 @@ export default function AmenitiesScreen() {
   const [slots, setSlots] = useState<Slot[]>([]);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [booking, setBooking] = useState(false);
+  // Chosen time; nothing is booked until the button is pressed.
+  const [slot, setSlot] = useState<Slot | null>(null);
+  const [done, setDone] = useState<DoneInfo | null>(null);
+  const insets = useSafeAreaInsets();
 
   const load = useCallback(async () => {
     if (!user?.buildingId || !user?.residentId) return;
@@ -100,8 +109,11 @@ export default function AmenitiesScreen() {
   // ─── reservation flow ───────────────────────────────────────
   const openReserve = (a: Amenity) => {
     setPicked(a);
-    setDate(null);
     setSlots([]);
+    // Start on the first open day, so times show without another tap.
+    const first = upcomingDates(a)[0];
+    if (first) pickDate(a, first);
+    else setDate(null);
   };
   const closeReserve = () => setPicked(null);
 
@@ -118,6 +130,7 @@ export default function AmenitiesScreen() {
 
   const pickDate = async (a: Amenity, d: Date) => {
     setDate(d);
+    setSlot(null);
     setSlots([]);
     setSlotsLoading(true);
     try {
@@ -152,7 +165,10 @@ export default function AmenitiesScreen() {
       closeReserve();
       await load();
       setTab('active');
-      Alert.alert('Reserva confirmada', `${picked.name} · ${ymd(date)} ${slot.startTime}`);
+      setDone({
+        title: `${picked.name}, reservado`,
+        text: `${longDay(date)}, de ${slot.startTime} a ${slot.endTime}. Lo ves en Mis reservas.`,
+      });
     } catch (e) {
       const gqlMsg = (e as { errors?: { message?: string }[] })?.errors?.[0]?.message;
       const msg = gqlMsg || (e instanceof Error ? e.message : 'No se pudo reservar');
@@ -196,13 +212,13 @@ export default function AmenitiesScreen() {
 
   return (
     <View style={styles.container}>
-      <PageHeader title="Amenidades" subtitle="Reserva espacios comunes del edificio" />
+      <PageHeader title="Reservar" subtitle="Elige un espacio" />
       <View style={{ paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.xs }}>
         <Segmented
           value={tab}
           onChange={setTab}
           options={[
-            { value: 'available', label: 'Disponibles' },
+            { value: 'available', label: 'Espacios' },
             { value: 'active', label: 'Mis reservas', count: reservations.length },
           ]}
         />
@@ -233,16 +249,14 @@ export default function AmenitiesScreen() {
       {/* Reservation modal */}
       <Modal visible={!!picked} animationType="slide" transparent onRequestClose={closeReserve}>
         <View style={styles.modalBg}>
-          <View style={styles.sheet}>
+          <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
             <View style={styles.sheetHead}>
               <Text style={styles.sheetTitle}>{picked?.name}</Text>
-              <TouchableOpacity onPress={closeReserve}><Feather name="x" size={24} color={colors.gray500} /></TouchableOpacity>
+              <TouchableOpacity onPress={closeReserve} style={styles.sheetClose} accessibilityRole="button" accessibilityLabel="Cerrar"><Feather name="x" size={24} color={colors.gray500} /></TouchableOpacity>
             </View>
             {picked && (
               <ScrollView style={{ maxHeight: 460 }}>
-                <Text style={styles.sub}>{picked.openTime}–{picked.closeTime} · bloques de {picked.slotMinutes} min · cupo {picked.capacity}</Text>
-
-                <Text style={styles.label}>1. Elige el día</Text>
+                <Text style={styles.label}>¿Qué día?</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: spacing.md }}>
                   {upcomingDates(picked).map((d) => {
                     const sel = date && ymd(d) === ymd(date);
@@ -258,61 +272,71 @@ export default function AmenitiesScreen() {
 
                 {date && (
                   <>
-                    <Text style={styles.label}>2. Elige el horario</Text>
+                    <Text style={styles.label}>¿A qué hora?</Text>
                     {slotsLoading ? (
                       <ActivityIndicator color={colors.primary} style={{ marginVertical: spacing.lg }} />
                     ) : slots.length === 0 ? (
-                      <Text style={styles.muted}>No hay horarios disponibles ese día.</Text>
+                      <Text style={styles.muted}>Ese día ya no hay lugar. Prueba con otro.</Text>
                     ) : (
                       <View style={styles.slotWrap}>
                         {slots.map((s) => {
                           const full = s.available <= 0;
+                          const on = slot?.startTime === s.startTime;
                           return (
                             <TouchableOpacity
                               key={s.startTime}
-                              style={[styles.slot, full && styles.slotFull]}
+                              style={[styles.slot, full && styles.slotFull, on && styles.slotOn]}
                               disabled={full || booking}
-                              onPress={() => confirm(s)}
+                              onPress={() => { haptic('select'); setSlot(s); }}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: on, disabled: full }}
+                              accessibilityLabel={`De ${s.startTime} a ${s.endTime}${full ? ', ocupado' : ''}`}
                             >
-                              <Text style={[styles.slotTime, full && styles.slotTimeFull]}>{s.startTime}</Text>
-                              <Text style={[styles.slotCap, full && styles.slotTimeFull]}>
-                                {full ? 'Lleno' : `${s.available} libre${s.available === 1 ? '' : 's'}`}
-                              </Text>
+                              <Text style={[styles.slotTime, full && styles.slotTimeFull, on && { color: colors.white }]}>{s.startTime} a {s.endTime}</Text>
+                              {full || picked.capacity > 1 ? (
+                                <Text style={[styles.slotCap, on && { color: colors.white }]}>
+                                  {full ? 'Ocupado' : s.available === 1 ? 'Queda 1 lugar' : `Quedan ${s.available} lugares`}
+                                </Text>
+                              ) : null}
                             </TouchableOpacity>
                           );
                         })}
                       </View>
                     )}
-                    {booking && <ActivityIndicator color={colors.primary} style={{ marginTop: spacing.md }} />}
                   </>
                 )}
               </ScrollView>
             )}
+            {picked ? (
+              <Button
+                title={slot && date ? `Reservar ${shortDay(date)}, ${slot.startTime} a ${slot.endTime}` : 'Elige una hora'}
+                icon={slot ? 'check' : undefined}
+                onPress={() => slot && confirm(slot)}
+                loading={booking}
+                disabled={!slot}
+                style={{ marginTop: spacing.md }}
+              />
+            ) : null}
           </View>
         </View>
       </Modal>
+      <Done info={done} onClose={() => setDone(null)} />
     </View>
   );
 }
 
-function Tab({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
-  return (
-    <TouchableOpacity style={[styles.tab, active && styles.tabActive]} onPress={onPress} activeOpacity={0.7}>
-      <Text style={[styles.tabText, active && styles.tabTextActive]}>{label}</Text>
-    </TouchableOpacity>
-  );
-}
-
-/** Pick an icon + tint from the amenity's name/category. */
+/** Icon + tint from the amenity's name; the category only when the name says nothing. */
 function amenityLook(a: Amenity): { icon: any; color: string; bg: string } {
-  const t = `${a.name} ${a.category ?? ''}`.toLowerCase();
-  if (/alberca|piscina|pool|jacuzzi/.test(t)) return { icon: 'droplet', color: '#0E7C8A', bg: '#E3F6F8' };
-  if (/gym|gimnasio|deporte|cancha|tenis|padel|pádel/.test(t)) return { icon: 'activity', color: '#C2410C', bg: '#FFEDE3' };
-  if (/sal[oó]n|evento|fiesta|terraza/.test(t)) return { icon: 'music', color: '#7C3AED', bg: '#F1EBFE' };
-  if (/asador|grill|bbq/.test(t)) return { icon: 'sun', color: '#C26A05', bg: '#FFF3DF' };
-  if (/cine|juegos|play|kids|niñ/.test(t)) return { icon: 'film', color: '#BE185D', bg: '#FCE7F3' };
-  if (/cowork|estudio|biblioteca|business/.test(t)) return { icon: 'monitor', color: colors.primary, bg: colors.primaryLight };
-  return { icon: 'calendar', color: colors.primary, bg: colors.primaryLight };
+  const look = (t: string): { icon: any; color: string; bg: string } | null => {
+    if (/alberca|piscina|pool|jacuzzi/.test(t)) return { icon: 'droplet', color: '#0E7C8A', bg: '#E3F6F8' };
+    if (/asador|grill|bbq|parrill/.test(t)) return { icon: 'sun', color: '#C26A05', bg: '#FFF3DF' };
+    if (/gym|gimnasio|deporte|cancha|tenis|padel|pádel/.test(t)) return { icon: 'activity', color: '#C2410C', bg: '#FFEDE3' };
+    if (/sal[oó]n|evento|fiesta|terraza|roof/.test(t)) return { icon: 'music', color: '#7C3AED', bg: '#F1EBFE' };
+    if (/cine|juegos|play|kids|niñ/.test(t)) return { icon: 'film', color: '#BE185D', bg: '#FCE7F3' };
+    if (/cowork|estudio|biblioteca|business/.test(t)) return { icon: 'monitor', color: colors.primary, bg: colors.primaryLight };
+    return null;
+  };
+  return look(a.name.toLowerCase()) ?? look((a.category ?? '').toLowerCase()) ?? { icon: 'calendar', color: colors.primary, bg: colors.primaryLight };
 }
 
 function AmenityBanner({ amenity, onPress }: { amenity: Amenity; onPress: () => void }) {
@@ -328,8 +352,7 @@ function AmenityBanner({ amenity, onPress }: { amenity: Amenity; onPress: () => 
       <View style={[styles.bannerIcon, { backgroundColor: look.bg }]}><Feather name={look.icon} size={24} color={look.color} /></View>
       <View style={{ flex: 1 }}>
         <Text style={styles.bannerName}>{amenity.name}</Text>
-        {amenity.category ? <Text style={styles.bannerCat}>{amenity.category}</Text> : null}
-        <Text style={styles.bannerMeta}>{amenity.openTime}–{amenity.closeTime} · cupo {amenity.capacity}</Text>
+        <Text style={styles.bannerMeta}>De {amenity.openTime} a {amenity.closeTime}</Text>
       </View>
       <Feather name="chevron-right" size={22} color={colors.gray400} />
     </TouchableOpacity>
@@ -397,9 +420,9 @@ const styles = StyleSheet.create({
   modalBg: { flex: 1, backgroundColor: 'rgba(15,23,42,0.5)', justifyContent: 'flex-end' },
   sheet: { backgroundColor: colors.white, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: spacing.lg, paddingBottom: spacing.xxl },
   sheetHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
-  sheetTitle: { fontSize: fontSize.lg, fontWeight: '800', color: colors.gray900 },
+  sheetTitle: { fontSize: 24, fontWeight: '800', color: colors.gray900 },
   sub: { fontSize: fontSize.sm, color: colors.gray500, marginBottom: spacing.md },
-  label: { fontSize: fontSize.base, fontWeight: '700', color: colors.gray800, marginBottom: spacing.sm, marginTop: spacing.sm },
+  label: { fontSize: fontSize.md, fontWeight: '700', color: colors.gray800, marginBottom: spacing.sm, marginTop: spacing.sm },
   dateChip: { width: 60, paddingVertical: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.gray200, alignItems: 'center', marginRight: 8, backgroundColor: colors.white },
   dateChipSel: { backgroundColor: colors.primary, borderColor: colors.primary },
   dateDow: { fontSize: fontSize.xs, color: colors.gray500, fontWeight: '600' },
@@ -407,9 +430,11 @@ const styles = StyleSheet.create({
   dateMon: { fontSize: fontSize.xs, color: colors.gray500 },
   dateTextSel: { color: colors.white },
   slotWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  slot: { width: '31%', borderWidth: 1, borderColor: colors.primary, borderRadius: radius.md, paddingVertical: 11, alignItems: 'center' },
+  slot: { width: '48.5%', flexGrow: 1, minHeight: 58, borderWidth: 1.5, borderColor: colors.primary, borderRadius: radius.md, paddingVertical: 8, alignItems: 'center', justifyContent: 'center' },
+  slotOn: { backgroundColor: colors.primary },
+  sheetClose: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: -10 },
   slotFull: { borderColor: colors.gray200, backgroundColor: colors.gray50 },
-  slotTime: { fontSize: fontSize.base, fontWeight: '700', color: colors.primary },
-  slotCap: { fontSize: 11, color: colors.gray500, marginTop: 2 },
+  slotTime: { fontSize: 16, fontWeight: '700', color: colors.primary },
+  slotCap: { fontSize: fontSize.sm, color: colors.gray500, marginTop: 2 },
   slotTimeFull: { color: colors.gray400 },
 });

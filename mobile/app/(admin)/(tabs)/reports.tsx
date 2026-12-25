@@ -54,7 +54,7 @@ function Reports() {
       setItems(r.data.listReports.items);
     } catch (e) {
       setItems((prev) => prev ?? []);
-      Alert.alert('No se pudieron cargar las incidencias', errMsg(e));
+      Alert.alert('No se pudieron cargar los reportes', errMsg(e));
     }
   }, [buildingId]);
 
@@ -89,14 +89,14 @@ function Reports() {
 
   return (
     <View style={styles.flex}>
-      <PageHeader title="Incidencias" subtitle="Reportes de los residentes" right={<BuildingSwitcher />} />
+      <PageHeader title="Reportes" subtitle="Lo que avisaron los vecinos" right={<BuildingSwitcher />} />
       <View style={styles.seg}>
         <Segmented
           value={filter}
           onChange={setFilter}
           options={[
-            { value: 'OPEN', label: 'Abiertas', count: counts.OPEN },
-            { value: 'RESOLVED', label: 'Resueltas', count: counts.RESOLVED },
+            { value: 'OPEN', label: 'Por atender', count: counts.OPEN },
+            { value: 'RESOLVED', label: 'Resueltos', count: counts.RESOLVED },
           ]}
         />
       </View>
@@ -113,8 +113,8 @@ function Reports() {
           ListEmptyComponent={
             <EmptyState
               icon={filter === 'OPEN' ? 'check-circle' : 'inbox'}
-              title={filter === 'OPEN' ? 'Todo en orden' : 'Sin incidencias resueltas'}
-              text={filter === 'OPEN' ? 'No hay incidencias abiertas en este edificio.' : 'Las incidencias que resuelvas aparecerán aquí.'}
+              title={filter === 'OPEN' ? 'Todo en orden' : 'Sin reportes resueltos'}
+              text={filter === 'OPEN' ? 'No hay reportes abiertos.' : 'Los reportes que resuelvas aparecerán aquí.'}
             />
           }
           renderItem={({ item: r, index }) => {
@@ -126,7 +126,7 @@ function Reports() {
                   <View style={styles.head}>
                     <Text style={styles.cat} numberOfLines={1}>{r.category}</Text>
                     <Badge
-                      label={done ? 'Resuelta' : 'Abierta'}
+                      label={done ? 'Resuelto' : 'Por atender'}
                       color={done ? '#0B6B36' : colors.warning}
                       bg={done ? colors.successLight : colors.warningLight}
                     />
@@ -141,13 +141,13 @@ function Reports() {
                     </View>
                   ) : null}
                   <Button
-                    title={done ? 'Reabrir' : 'Marcar como resuelta'}
+                    title={done ? 'Reabrir' : 'Ya quedó'}
                     icon={done ? 'rotate-ccw' : 'check'}
                     variant={done ? 'ghost' : 'secondary'}
                     size="md"
                     loading={busy === r.id}
                     onPress={() => setStatus(r, done ? 'OPEN' : 'RESOLVED')}
-                    accessibilityLabel={`${done ? 'Reabrir' : 'Marcar como resuelta'}: ${r.category} de ${r.residentName ?? 'residente'}`}
+                    accessibilityLabel={`${done ? 'Reabrir' : 'Ya quedó'}: ${r.category} de ${r.residentName ?? 'residente'}`}
                     style={{ marginTop: spacing.md }}
                   />
                 </Card>

@@ -215,11 +215,11 @@ export function BuildingSwitcher({ tone = 'light' }: { tone?: 'light' | 'glass' 
         accessibilityLabel={many ? `Edificio: ${current?.name ?? ''}. Cambiar de edificio` : `Edificio: ${current?.name ?? ''}`}
         hitSlop={6}
       >
-        <Feather name="home" size={13} color={glass ? colors.white : colors.primaryDark} />
-        <Text style={[styles.pillText, { color: glass ? colors.white : colors.primaryDark }]} numberOfLines={1}>
+        <Feather name="home" size={13} color={glass ? colors.ink : colors.primaryDark} />
+        <Text style={[styles.pillText, { color: glass ? colors.ink : colors.primaryDark }]} numberOfLines={1}>
           {current?.name ?? 'Edificio'}
         </Text>
-        {many ? <Feather name="chevron-down" size={14} color={glass ? colors.white : colors.primaryDark} /> : null}
+        {many ? <Feather name="chevron-down" size={14} color={glass ? colors.ink : colors.primaryDark} /> : null}
       </Pressable>
       <Sheet visible={open} title="Cambiar de edificio" onClose={() => setOpen(false)}>
         {buildings ? (
@@ -300,7 +300,7 @@ const styles = StyleSheet.create({
   bAddr: { fontSize: fontSize.xs, color: colors.textMuted, marginTop: 2 },
   pill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, minHeight: 34, borderRadius: radius.full, alignSelf: 'flex-start', maxWidth: 260 },
   pillLight: { backgroundColor: colors.primaryLight },
-  pillGlass: { backgroundColor: 'rgba(255,255,255,0.16)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.22)' },
+  pillGlass: { backgroundColor: 'rgba(255,255,255,0.85)' },
   pillText: { fontSize: fontSize.sm, fontWeight: '700', flexShrink: 1 },
   overlay: { flex: 1, backgroundColor: colors.overlay, justifyContent: 'flex-end' },
   sheet: {
