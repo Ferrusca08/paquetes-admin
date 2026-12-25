@@ -98,3 +98,18 @@ output "mobile_config" {
   }
   sensitive = false
 }
+
+output "alexa_function_arn" {
+  description = "Endpoint to paste in the Alexa developer console"
+  value       = module.lambda.function_arns["alexa-skill"]
+}
+
+output "alexa_client_id" {
+  description = "Client ID for Alexa account linking (the secret is in the Cognito console)"
+  value       = module.cognito.alexa_client_id
+}
+
+output "login_url" {
+  description = "Cognito sign-in host for Alexa account linking"
+  value       = "https://${module.cognito.login_domain}.auth.${var.aws_region}.amazoncognito.com"
+}

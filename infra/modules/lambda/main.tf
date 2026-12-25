@@ -81,6 +81,17 @@ locals {
         FUNCTION_PREFIX             = "${var.project}-${var.environment}"
       }
     }
+    alexa-skill = {
+      description = "Alexa skill (es-MX): packages, balance and amenity bookings by voice"
+      timeout     = 8 # Alexa gives up after 8 s
+      memory      = 512
+      runtime     = "nodejs22.x"
+      env = {
+        FUNCTION_PREFIX = "${var.project}-${var.environment}"
+        ALEXA_CLIENT_ID = var.alexa_client_id
+        ALEXA_SKILL_ID  = var.alexa_skill_id
+      }
+    }
   }
 }
 
@@ -314,11 +325,24 @@ resource "aws_lambda_function" "resolvers" {
 # Lambda Permission — Allow AppSync to invoke each function
 # -----------------------------------------------------------------------------
 resource "aws_lambda_permission" "appsync" {
-  for_each = local.functions
+  for_each = { for k, v in local.functions : k => v if k != "alexa-skill" }
 
   statement_id  = "AllowAppSyncInvoke"
   action        = "lambda:InvokeFunction"
   function_name = aws_lambda_function.resolvers[each.key].function_name
   principal     = "appsync.amazonaws.com"
   source_arn    = "${var.appsync_api_arn}/*"
+}
+
+# -----------------------------------------------------------------------------
+# Alexa — only our skill may invoke its function (created once the skill exists)
+# -----------------------------------------------------------------------------
+resource "aws_lambda_permission" "alexa" {
+  count = var.alexa_skill_id != "" ? 1 : 0
+
+  statement_id       = "AllowAlexaSkill"
+  action             = "lambda:InvokeFunction"
+  function_name      = aws_lambda_function.resolvers["alexa-skill"].function_name
+  principal          = "alexa-appkit.amazon.com"
+  event_source_token = var.alexa_skill_id
 }

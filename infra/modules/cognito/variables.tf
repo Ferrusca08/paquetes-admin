@@ -23,3 +23,8 @@ variable "app_download_url" {
   type        = string
   default     = "https://ferrusca08.github.io/packtrack-landing/"
 }
+
+variable "alexa_redirect_urls" {
+  description = "Redirect URLs shown by the Alexa developer console (Account Linking)"
+  type        = list(string)
+}

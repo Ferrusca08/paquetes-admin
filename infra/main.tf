@@ -62,6 +62,7 @@ module "cognito" {
   project            = var.project
   environment        = var.environment
   password_min_length = var.cognito_password_min_length
+  alexa_redirect_urls = var.alexa_redirect_urls
 }
 
 # -----------------------------------------------------------------------------
@@ -97,7 +98,8 @@ module "appsync" {
   aws_region           = var.aws_region
   cognito_user_pool_id = module.cognito.user_pool_id
   schema               = local.graphql_schema
-  lambda_function_arns = module.lambda.function_arns
+  # The Alexa function answers Alexa, not the API
+  lambda_function_arns = { for k, v in module.lambda.function_arns : k => v if k != "alexa-skill" }
   lambda_role_arn      = module.lambda.role_arn
 }
 
@@ -119,6 +121,8 @@ module "lambda" {
   notification_topic_arn = aws_sns_topic.package_events.arn
   cognito_user_pool_id   = module.cognito.user_pool_id
   cognito_user_pool_arn  = module.cognito.user_pool_arn
+  alexa_client_id        = module.cognito.alexa_client_id
+  alexa_skill_id         = var.alexa_skill_id
 }
 
 # -----------------------------------------------------------------------------

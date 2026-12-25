@@ -1,0 +1,400 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "mi condominio",
+      "intents": [
+        {
+          "name": "PaquetesIntent",
+          "slots": [],
+          "samples": [
+            "si tengo paquetes",
+            "tengo paquetes",
+            "tengo algún paquete",
+            "si tengo algún paquete",
+            "hay paquetes para mí",
+            "si hay paquetes para mí",
+            "llegó mi paquete",
+            "si llegó mi paquete",
+            "si ya llegó mi paquete",
+            "ya llegó mi paquete",
+            "me llegó algo",
+            "si me llegó algo",
+            "si ha llegado algo para mí",
+            "cuántos paquetes tengo",
+            "mis paquetes",
+            "qué paquetes tengo",
+            "si tengo algo en caseta",
+            "tengo algo en caseta",
+            "qué tengo en caseta",
+            "revisa mis paquetes"
+          ]
+        },
+        {
+          "name": "SaldoIntent",
+          "slots": [],
+          "samples": [
+            "cuánto debo",
+            "cuánto debo de mantenimiento",
+            "cuánto debo de la cuota",
+            "si debo algo",
+            "debo algo",
+            "si tengo adeudos",
+            "tengo adeudos",
+            "mi saldo",
+            "cuál es mi saldo",
+            "cuánto tengo que pagar",
+            "cuándo vence mi cuota",
+            "cuándo vence mi pago",
+            "si estoy al corriente",
+            "estoy al corriente",
+            "cuánto es de mantenimiento",
+            "mi estado de cuenta",
+            "cómo voy con mis pagos"
+          ]
+        },
+        {
+          "name": "ReservarIntent",
+          "slots": [
+            {
+              "name": "amenidad",
+              "type": "AMENIDAD",
+              "samples": [
+                "{amenidad}",
+                "el {amenidad}",
+                "la {amenidad}",
+                "quiero {amenidad}",
+                "quiero el {amenidad}",
+                "quiero la {amenidad}"
+              ]
+            },
+            {
+              "name": "fecha",
+              "type": "AMAZON.DATE",
+              "samples": [
+                "{fecha}",
+                "el {fecha}",
+                "para {fecha}",
+                "para el {fecha}",
+                "este {fecha}"
+              ]
+            },
+            {
+              "name": "hora",
+              "type": "AMAZON.TIME",
+              "samples": [
+                "{hora}",
+                "a las {hora}",
+                "a la {hora}",
+                "para las {hora}",
+                "en la {hora}",
+                "por la {hora}",
+                "de {hora}"
+              ]
+            }
+          ],
+          "samples": [
+            "que me aparte una amenidad",
+            "aparta una amenidad",
+            "quiero reservar",
+            "quiero apartar algo",
+            "hacer una reserva",
+            "haz una reserva",
+            "reservar",
+            "reserva {amenidad}",
+            "reserva el {amenidad}",
+            "reserva la {amenidad}",
+            "reservar {amenidad}",
+            "reservar el {amenidad}",
+            "reservar la {amenidad}",
+            "aparta {amenidad}",
+            "aparta el {amenidad}",
+            "aparta la {amenidad}",
+            "apartar el {amenidad}",
+            "apartar la {amenidad}",
+            "apártame el {amenidad}",
+            "apártame la {amenidad}",
+            "que me aparte el {amenidad}",
+            "que me aparte la {amenidad}",
+            "que me reserve el {amenidad}",
+            "que me reserve la {amenidad}",
+            "quiero el {amenidad}",
+            "quiero la {amenidad}",
+            "aparta el {amenidad} {fecha}",
+            "aparta la {amenidad} {fecha}",
+            "aparta el {amenidad} el {fecha}",
+            "aparta la {amenidad} el {fecha}",
+            "aparta el {amenidad} para {fecha}",
+            "aparta la {amenidad} para {fecha}",
+            "apártame el {amenidad} el {fecha}",
+            "apártame la {amenidad} el {fecha}",
+            "reserva el {amenidad} {fecha}",
+            "reserva la {amenidad} {fecha}",
+            "reserva el {amenidad} el {fecha}",
+            "reserva la {amenidad} el {fecha}",
+            "reserva el {amenidad} para el {fecha}",
+            "reserva la {amenidad} para el {fecha}",
+            "que me aparte el {amenidad} el {fecha}",
+            "que me aparte la {amenidad} el {fecha}",
+            "que me reserve el {amenidad} el {fecha}",
+            "que me reserve la {amenidad} el {fecha}",
+            "aparta el {amenidad} {fecha} a las {hora}",
+            "aparta la {amenidad} {fecha} a las {hora}",
+            "aparta el {amenidad} el {fecha} a las {hora}",
+            "aparta la {amenidad} el {fecha} a las {hora}",
+            "aparta el {amenidad} el {fecha} a la {hora}",
+            "aparta la {amenidad} el {fecha} a la {hora}",
+            "apártame el {amenidad} el {fecha} a las {hora}",
+            "apártame la {amenidad} el {fecha} a las {hora}",
+            "reserva el {amenidad} {fecha} a las {hora}",
+            "reserva la {amenidad} {fecha} a las {hora}",
+            "reserva el {amenidad} el {fecha} a las {hora}",
+            "reserva la {amenidad} el {fecha} a las {hora}",
+            "reserva el {amenidad} para el {fecha} a las {hora}",
+            "reserva la {amenidad} para el {fecha} a las {hora}",
+            "que me aparte el {amenidad} {fecha} a las {hora}",
+            "que me aparte la {amenidad} {fecha} a las {hora}",
+            "que me aparte el {amenidad} el {fecha} a las {hora}",
+            "que me aparte la {amenidad} el {fecha} a las {hora}",
+            "que me reserve el {amenidad} el {fecha} a las {hora}",
+            "que me reserve la {amenidad} el {fecha} a las {hora}",
+            "aparta el {amenidad} el {fecha} en la {hora}",
+            "aparta la {amenidad} el {fecha} en la {hora}"
+          ]
+        },
+        {
+          "name": "AMAZON.YesIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NoIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.HelpIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.StopIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.CancelIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.FallbackIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NavigateHomeIntent",
+          "samples": []
+        }
+      ],
+      "types": [
+        {
+          "name": "AMENIDAD",
+          "values": [
+            {
+              "id": "alberca",
+              "name": {
+                "value": "alberca",
+                "synonyms": [
+                  "piscina",
+                  "pileta",
+                  "la alberca"
+                ]
+              }
+            },
+            {
+              "id": "asador",
+              "name": {
+                "value": "asador",
+                "synonyms": [
+                  "asadores",
+                  "parrilla",
+                  "parrillero",
+                  "asador uno",
+                  "asador dos",
+                  "asador tres",
+                  "barbacoa"
+                ]
+              }
+            },
+            {
+              "id": "salon",
+              "name": {
+                "value": "salón de fiestas",
+                "synonyms": [
+                  "salón",
+                  "salón de eventos",
+                  "salón de usos múltiples",
+                  "salón social",
+                  "sala de fiestas"
+                ]
+              }
+            },
+            {
+              "id": "gimnasio",
+              "name": {
+                "value": "gimnasio",
+                "synonyms": [
+                  "gym",
+                  "el gym"
+                ]
+              }
+            },
+            {
+              "id": "padel",
+              "name": {
+                "value": "cancha de pádel",
+                "synonyms": [
+                  "pádel"
+                ]
+              }
+            },
+            {
+              "id": "tenis",
+              "name": {
+                "value": "cancha de tenis",
+                "synonyms": [
+                  "tenis"
+                ]
+              }
+            },
+            {
+              "id": "cancha",
+              "name": {
+                "value": "cancha",
+                "synonyms": [
+                  "cancha de futbol",
+                  "cancha de basquetbol",
+                  "canchas"
+                ]
+              }
+            },
+            {
+              "id": "terraza",
+              "name": {
+                "value": "terraza",
+                "synonyms": [
+                  "roof garden",
+                  "azotea",
+                  "roof"
+                ]
+              }
+            },
+            {
+              "id": "ludoteca",
+              "name": {
+                "value": "ludoteca",
+                "synonyms": [
+                  "área de niños",
+                  "sala de juegos",
+                  "cuarto de juegos"
+                ]
+              }
+            },
+            {
+              "id": "cine",
+              "name": {
+                "value": "sala de cine",
+                "synonyms": [
+                  "cine",
+                  "cinema"
+                ]
+              }
+            },
+            {
+              "id": "cowork",
+              "name": {
+                "value": "sala de trabajo",
+                "synonyms": [
+                  "coworking",
+                  "cowork",
+                  "sala de juntas"
+                ]
+              }
+            },
+            {
+              "id": "jacuzzi",
+              "name": {
+                "value": "jacuzzi",
+                "synonyms": [
+                  "yacusi"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "dialog": {
+      "delegationStrategy": "SKILL_RESPONSE",
+      "intents": [
+        {
+          "name": "ReservarIntent",
+          "confirmationRequired": false,
+          "prompts": {},
+          "slots": [
+            {
+              "name": "amenidad",
+              "type": "AMENIDAD",
+              "confirmationRequired": false,
+              "elicitationRequired": true,
+              "prompts": {
+                "elicitation": "Elicit.Reservar.amenidad"
+              }
+            },
+            {
+              "name": "fecha",
+              "type": "AMAZON.DATE",
+              "confirmationRequired": false,
+              "elicitationRequired": true,
+              "prompts": {
+                "elicitation": "Elicit.Reservar.fecha"
+              }
+            },
+            {
+              "name": "hora",
+              "type": "AMAZON.TIME",
+              "confirmationRequired": false,
+              "elicitationRequired": true,
+              "prompts": {
+                "elicitation": "Elicit.Reservar.hora"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "prompts": [
+      {
+        "id": "Elicit.Reservar.amenidad",
+        "variations": [
+          {
+            "type": "PlainText",
+            "value": "¿Qué quieres apartar?"
+          }
+        ]
+      },
+      {
+        "id": "Elicit.Reservar.fecha",
+        "variations": [
+          {
+            "type": "PlainText",
+            "value": "¿Para qué día?"
+          }
+        ]
+      },
+      {
+        "id": "Elicit.Reservar.hora",
+        "variations": [
+          {
+            "type": "PlainText",
+            "value": "¿A qué hora?"
+          }
+        ]
+      }
+    ]
+  }
+}

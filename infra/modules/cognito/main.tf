@@ -164,6 +164,43 @@ resource "aws_cognito_user_pool_client" "mobile" {
 }
 
 # -----------------------------------------------------------------------------
+# Alexa account linking — sign-in page + confidential client (code grant)
+# -----------------------------------------------------------------------------
+resource "aws_cognito_user_pool_domain" "main" {
+  domain       = "${var.project}-${var.environment}-acceso"
+  user_pool_id = aws_cognito_user_pool.main.id
+}
+
+resource "aws_cognito_user_pool_client" "alexa" {
+  name         = "${var.project}-${var.environment}-alexa"
+  user_pool_id = aws_cognito_user_pool.main.id
+
+  # Amazon keeps the secret; the token only proves who the resident is.
+  generate_secret                      = true
+  allowed_oauth_flows_user_pool_client = true
+  allowed_oauth_flows                  = ["code"]
+  allowed_oauth_scopes                 = ["openid"]
+  callback_urls                        = var.alexa_redirect_urls
+  supported_identity_providers         = ["COGNITO"]
+  explicit_auth_flows                  = ["ALLOW_REFRESH_TOKEN_AUTH"]
+
+  token_validity_units {
+    access_token  = "hours"
+    id_token      = "hours"
+    refresh_token = "days"
+  }
+  access_token_validity = 1
+  id_token_validity     = 1
+  # Linking again every month would make the skill useless
+  refresh_token_validity = 365
+
+  enable_token_revocation       = true
+  prevent_user_existence_errors = "ENABLED"
+  read_attributes               = ["email"]
+  write_attributes              = ["email"]
+}
+
+# -----------------------------------------------------------------------------
 # User Groups
 # -----------------------------------------------------------------------------
 resource "aws_cognito_user_group" "guardias" {

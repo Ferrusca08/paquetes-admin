@@ -64,3 +64,15 @@ variable "cognito_user_pool_arn" {
   type        = string
   default     = ""
 }
+
+variable "alexa_client_id" {
+  description = "Cognito app client used by Alexa account linking"
+  type        = string
+  default     = ""
+}
+
+variable "alexa_skill_id" {
+  description = "Alexa skill ID (amzn1.ask.skill...). Empty until the skill is created."
+  type        = string
+  default     = ""
+}

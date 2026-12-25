@@ -56,3 +56,15 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "alexa_skill_id" {
+  description = "Alexa skill ID (amzn1.ask.skill...). Empty until the skill is created."
+  type        = string
+  default     = ""
+}
+
+variable "alexa_redirect_urls" {
+  description = "Redirect URLs shown by the Alexa developer console. The default only serves local tests."
+  type        = list(string)
+  default     = ["http://localhost:3000/alexa-prueba"]
+}

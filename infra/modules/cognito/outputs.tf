@@ -21,3 +21,13 @@ output "app_client_id" {
   description = "Cognito App Client ID (mobile)"
   value       = aws_cognito_user_pool_client.mobile.id
 }
+
+output "alexa_client_id" {
+  description = "Cognito App Client ID (Alexa account linking)"
+  value       = aws_cognito_user_pool_client.alexa.id
+}
+
+output "login_domain" {
+  description = "Host of the Cognito sign-in page"
+  value       = aws_cognito_user_pool_domain.main.domain
+}

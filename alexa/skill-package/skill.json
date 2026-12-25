@@ -1,0 +1,38 @@
+{
+  "manifest": {
+    "manifestVersion": "1.0",
+    "publishingInformation": {
+      "category": "SMART_HOME",
+      "isAvailableWorldwide": false,
+      "distributionCountries": [
+        "MX"
+      ],
+      "distributionMode": "PUBLIC",
+      "testingInstructions": "Prototipo en desarrollo.",
+      "locales": {
+        "es-MX": {
+          "name": "Mi condominio, de UrbantIA",
+          "summary": "Pregunta por tus paquetes y tu saldo, y aparta amenidades de tu condominio.",
+          "description": "Para residentes de condominios con UrbantIA. Pregunta si tienes paquetes en caseta, cuánto debes de mantenimiento, o aparta el asador, la alberca o el salón con tu voz.",
+          "examplePhrases": [
+            "Alexa, abre mi condominio",
+            "Alexa, pregúntale a mi condominio si tengo paquetes",
+            "Alexa, pídele a mi condominio que me aparte el asador"
+          ],
+          "keywords": [
+            "condominio",
+            "paquetes",
+            "amenidades"
+          ]
+        }
+      }
+    },
+    "apis": {
+      "custom": {
+        "endpoint": {
+          "uri": "REEMPLAZAR_CON_EL_ARN_DE_LA_FUNCION"
+        }
+      }
+    }
+  }
+}

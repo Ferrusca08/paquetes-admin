@@ -1,0 +1,16 @@
+{
+  "accountLinkingRequest": {
+    "type": "AUTH_CODE",
+    "authorizationUrl": "https://DOMINIO/oauth2/authorize",
+    "accessTokenUrl": "https://DOMINIO/oauth2/token",
+    "clientId": "CLIENT_ID",
+    "clientSecret": "CLIENT_SECRET",
+    "accessTokenScheme": "HTTP_BASIC",
+    "scopes": [
+      "openid"
+    ],
+    "domains": [],
+    "defaultTokenExpirationInSeconds": 3600,
+    "skipOnEnablement": false
+  }
+}

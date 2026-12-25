@@ -10,6 +10,7 @@
     "test:isolation": "node --test --test-concurrency=1 tests/isolation.test.mjs",
     "test:modules": "node --test --test-concurrency=1 tests/modules.test.mjs",
     "test:guardrails": "esbuild tests/assistant-guardrails.test.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.test-build/guardrails.test.mjs && node --test .test-build/guardrails.test.mjs",
+    "test:alexa": "esbuild tests/alexa.test.ts --bundle --platform=node --format=esm --external:@aws-sdk/* --log-level=warning --outfile=.test-build/alexa.test.mjs && node --test .test-build/alexa.test.mjs",
     "test:console": "node --test --test-concurrency=1 tests/console.test.mjs"
   },
   "devDependencies": {
