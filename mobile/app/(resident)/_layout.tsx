@@ -2,6 +2,9 @@ import { Stack, router } from 'expo-router';
 import { Pressable, StyleSheet } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { colors, fonts } from '../../lib/theme';
+import { useAuth } from '../../lib/hooks/useAuth';
+import { useModules } from '../../lib/hooks/useModules';
+import { AssistantHeaderButton } from '../../components/AssistantButton';
 
 /**
  * Resident area: native tabs (iOS 26 liquid glass) in (tabs); detail screens
@@ -27,15 +30,19 @@ const detail = (title: string) => ({
 });
 
 export default function ResidentLayout() {
+  const { user } = useAuth();
+  const { has } = useModules();
+  const ask = !!user?.residentId && has('ASSISTANT');
+  const withAsk = (title: string) => ({ ...detail(title), headerRight: ask ? () => <AssistantHeaderButton href="/(resident)/assistant" /> : undefined });
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="assistant" options={detail('Asistente')} />
-      <Stack.Screen name="finance" options={detail('Finanzas')} />
-      <Stack.Screen name="household" options={detail('Mi hogar')} />
-      <Stack.Screen name="assemblies" options={detail('Asambleas')} />
-      <Stack.Screen name="assembly" options={detail('Asamblea')} />
-      <Stack.Screen name="[id]" options={detail('Detalle del paquete')} />
+      <Stack.Screen name="finance" options={withAsk('Finanzas')} />
+      <Stack.Screen name="household" options={withAsk('Mi hogar')} />
+      <Stack.Screen name="assemblies" options={withAsk('Asambleas')} />
+      <Stack.Screen name="assembly" options={withAsk('Asamblea')} />
+      <Stack.Screen name="[id]" options={withAsk('Detalle del paquete')} />
     </Stack>
   );
 }

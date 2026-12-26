@@ -5,7 +5,7 @@
  * haptic), motion that respects the OS "reduce motion" setting, semantic
  * tokens from lib/theme, Feather icons only (no emoji as icons).
  */
-import { ReactNode, forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ComponentRef } from 'react';
+import { ReactNode, createContext, forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useRef, useState, type ComponentRef } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -55,6 +55,7 @@ export type IconName = keyof typeof Feather.glyphMap;
 // ─── Motion helpers ────────────────────────────────────────────────────────
 
 let reduceMotion = false;
+export const isReduceMotion = () => reduceMotion;
 AccessibilityInfo.isReduceMotionEnabled?.().then((v) => (reduceMotion = !!v)).catch(() => {});
 AccessibilityInfo.addEventListener?.('reduceMotionChanged', (v) => (reduceMotion = !!v));
 
@@ -573,6 +574,9 @@ export function FloatingTabBar({ state, descriptors, emitter, navigateToTab, vis
   );
 }
 
+/** Extra room for something floating over the end of the tabs (the assistant button). */
+export const BottomSpace = createContext(0);
+
 /**
  * Bottom padding so scroll content clears the tab bar. With native tabs the
  * bar is part of the safe area (iOS liquid glass floats over the content), so
@@ -580,7 +584,7 @@ export function FloatingTabBar({ state, descriptors, emitter, navigateToTab, vis
  */
 export function useTabBarSpace() {
   const insets = useSafeAreaInsets();
-  return Math.max(insets.bottom, 10) + 24;
+  return Math.max(insets.bottom, 10) + 24 + useContext(BottomSpace);
 }
 
 /**

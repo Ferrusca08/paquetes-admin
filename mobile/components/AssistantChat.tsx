@@ -31,6 +31,7 @@ import {
   resolveAssistantAction,
 } from '../lib/graphql/operations';
 import { colors, fonts, fontSize, radius, spacing, shadow } from '../lib/theme';
+import { AssistantMark } from './AssistantButton';
 import { Button, FadeIn, haptic, IconBubble, useKeyboardHeight } from './ui';
 
 type Action = { id: string; type: string; summary: string; status: 'PENDING' | 'CONFIRMED' | 'CANCELLED' | 'FAILED' };
@@ -148,8 +149,8 @@ function ActionCard({
 
 function Typing() {
   return (
-    <View style={[styles.bubble, styles.botBubble, styles.typing]} accessibilityLabel="El asistente está escribiendo">
-      <ActivityIndicator size="small" color={colors.gray400} />
+    <View style={styles.typing} accessible accessibilityLabel="El asistente está escribiendo">
+      <AssistantMark size={34} thinking />
       <Text style={styles.typingText}>Buscando…</Text>
     </View>
   );
@@ -299,7 +300,7 @@ export default function AssistantChat({ mode, ownerKey, buildingId }: { mode: Mo
           <ActivityIndicator style={{ marginTop: spacing.xl }} color={colors.gray400} />
         ) : empty ? (
           <FadeIn style={styles.intro}>
-            <IconBubble icon="message-circle" size={56} />
+            <AssistantMark size={76} blink={1} />
             <Text style={styles.introTitle}>¿En qué te ayudo?</Text>
             <Text style={styles.introText}>{copy.intro}</Text>
             <View style={styles.suggestions}>
@@ -320,6 +321,7 @@ export default function AssistantChat({ mode, ownerKey, buildingId }: { mode: Mo
             const mine = m.role === 'user';
             return (
               <View key={`${m.createdAt}-${i}`} style={{ alignItems: mine ? 'flex-end' : 'flex-start', gap: spacing.sm }}>
+                {!mine && messages[i - 1]?.role !== 'assistant' ? <AssistantMark size={34} /> : null}
                 {m.text ? (
                   <View style={[styles.bubble, mine ? styles.myBubble : styles.botBubble]}>
                     <RichText text={m.text} color={mine ? colors.white : colors.text} />

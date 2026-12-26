@@ -261,13 +261,6 @@ export default function ResidentHome() {
             </View>
           ) : null}
 
-          {/* Assistant */}
-          {has('ASSISTANT') ? (
-            <View style={{ marginTop: 10 }}>
-              <BigAction icon="message-circle" title="¿Tienes una duda?" sub="Pregúntale al asistente del edificio" onPress={() => router.push('/(resident)/assistant')} />
-            </View>
-          ) : null}
-
           {/* Assembly — open vote or upcoming convocation */}
           {assembly ? (
             <>

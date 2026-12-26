@@ -131,15 +131,6 @@ function More() {
           ) : null}
         </Card>
 
-        {has('ADMIN_ASSISTANT') ? <ListItem
-          icon="message-circle"
-          iconColor={colors.primary}
-          iconBg={colors.primaryLight}
-          title="Asistente"
-          subtitle="Pregunta por cobranza y reportes, o pide un aviso"
-          onPress={() => router.push('/(admin)/assistant')}
-        /> : null}
-
         {has('PACKAGES') || has('VISITS') ? <ListItem
           icon="shield"
           iconColor={colors.ink}

@@ -203,9 +203,6 @@ function Home() {
               </View>
             ))}
           </View>
-          {has('ADMIN_ASSISTANT') ? (
-            <BigAction icon="message-circle" title="¿Qué necesitas saber?" sub="Pregúntale al asistente: adeudos, reportes, avisos" onPress={() => router.push('/(admin)/assistant')} />
-          ) : null}
         </View>
       </ScrollView>
     </View>
