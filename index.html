@@ -563,9 +563,9 @@ const CFG = {
   cognito: "https://cognito-idp.us-east-2.amazonaws.com/",
   graphql: "https://nzv7wdptsncrbanlu2gfpkkkum.appsync-api.us-east-2.amazonaws.com/graphql",
 };
-const STATUSES = ["RECIBIDO","NOTIFICADO","ENTREGADO","DEVUELTO","EXPIRADO"];
-const STATUS_LABEL = {RECIBIDO:"Recibido",NOTIFICADO:"Notificado",ENTREGADO:"Entregado",DEVUELTO:"Devuelto",EXPIRADO:"Expirado"};
-const STATUS_COLOR = {RECIBIDO:"#2563eb",NOTIFICADO:"#d97706",ENTREGADO:"#16a34a",DEVUELTO:"#475569",EXPIRADO:"#dc2626"};
+const STATUSES = ["RECIBIDO","NOTIFICADO","ENTREGADO","EXPIRADO"];
+const STATUS_LABEL = {RECIBIDO:"Recibido",NOTIFICADO:"Notificado",ENTREGADO:"Entregado",EXPIRADO:"Expirado"};
+const STATUS_COLOR = {RECIBIDO:"#2563eb",NOTIFICADO:"#d97706",ENTREGADO:"#16a34a",EXPIRADO:"#dc2626"};
 
 /* ============================================================
    STATE
@@ -726,14 +726,13 @@ const Q = {
   listUnitOwnership: `query($b:ID!){ listUnitOwnership(buildingId:$b){ unitId towerName unitNumber ownershipPct residentName } }`,
   listBuildings: `query{ listBuildings(limit:100){ items{ id name address createdAt plan{ modules guardStations adminSeats } } } }`,
   listTowers: `query($b:ID!){ listTowers(buildingId:$b,limit:200){ items{ id name buildingId } } }`,
-  listUnits: `query($b:ID!){ listUnits(buildingId:$b,limit:500){ items{ id number towerId towerName } } }`,
+  listUnits: `query($b:ID!){ listUnits(buildingId:$b,limit:500){ items{ id number towerId towerName monthlyFee } } }`,
   listResidents: `query($b:ID!){ listResidents(buildingId:$b,limit:500){ items{ id fullName phone email towerName unitNumber towerId unitId householdNames appStatus createdAt } } }`,
   listGuards: `query($b:ID!){ listGuards(buildingId:$b){ items{ id fullName email phone status createdAt } } }`,
   listBuildingAdmins: `query($b:ID!){ listBuildingAdmins(buildingId:$b){ userId email fullName createdAt } }`,
   searchDelivered: `query($b:ID!,$f:DeliveredPackagesFilter){ searchDeliveredPackages(buildingId:$b,filter:$f){ id residentName recipientName towerName unitNumber carrier trackingNumber packageType packageDescription createdAt receivedByName deliveredAt deliveredByName deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl signatureMissing evidenceMissing registeredOffline } }`,
-  listPackages: `query($b:ID!,$s:PackageStatus!){ listPackagesByStatus(buildingId:$b,status:$s,limit:200){ items{ id residentName recipientName towerName unitNumber carrier trackingNumber pickupCode status receivedByName createdAt deliveredAt deliveredByName deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl registeredOffline noticeVia noticeAt noticeBy reminderCount returnedAt returnedByName returnReason } } }`,
-  listForgotten: `query($b:ID!){ listForgottenPackages(buildingId:$b){ package{ id residentName recipientName towerName unitNumber carrier trackingNumber receivedByName createdAt } daysWaiting stage returnDate reminderCount lastReminderAt residentPhone residentHasApp } }`,
-  markReturned: `mutation($b:ID!,$p:ID!,$r:String){ markPackageReturned(buildingId:$b,packageId:$p,reason:$r){ id status } }`,
+  listPackages: `query($b:ID!,$s:PackageStatus!){ listPackagesByStatus(buildingId:$b,status:$s,limit:200){ items{ id residentName recipientName towerName unitNumber carrier trackingNumber pickupCode status receivedByName createdAt deliveredAt deliveredByName deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl registeredOffline noticeVia noticeAt noticeBy reminderCount } } }`,
+  listForgotten: `query($b:ID!){ listForgottenPackages(buildingId:$b){ package{ id residentName recipientName towerName unitNumber carrier trackingNumber receivedByName createdAt } daysWaiting stage reminderCount lastReminderAt residentPhone residentHasApp } }`,
   listAmenities: `query($b:ID!){ listAmenities(buildingId:$b){ items{ id name category capacity slotMinutes openTime closeTime days status } } }`,
   listReservations: `query($b:ID!,$f:String!,$t:String!){ listReservations(buildingId:$b,fromDate:$f,toDate:$t){ items{ id amenityName residentName towerName unitNumber date startTime endTime createdByStaff } } }`,
   getAmenityAvailability: `query($b:ID!,$a:ID!,$d:String!){ getAmenityAvailability(buildingId:$b,amenityId:$a,date:$d){ startTime endTime available } }`,
@@ -1070,7 +1069,9 @@ const FQ = {
   review: `mutation($i:ReviewPaymentReceiptInput!){ reviewPaymentReceipt(input:$i){ id status } }`,
   charges: `query($b:ID!,$p:String,$n:String){ listCharges(buildingId:$b,period:$p,limit:500,nextToken:$n){ items{ id unitId towerName unitNumber residentName type status description amount lateFee totalDue period dueDate paidAmount paidAt waivedAmount statusNote statusChangedAt daysOverdue } nextToken } }`,
   payments: `query($b:ID!,$n:String){ listPayments(buildingId:$b,limit:500,nextToken:$n){ items{ id unitId towerName unitNumber residentName amount method speiReference notes createdAt } nextToken } }`,
-  config: `query($b:ID!){ getFinanceConfig(buildingId:$b){ monthlyFee gracePeriodDays lateFeePercent } }`,
+  config: `query($b:ID!){ getFinanceConfig(buildingId:$b){ monthlyFee gracePeriodDays lateFeePercent bankName bankClabe bankHolder } }`,
+  setConfig: `mutation($i:SetFinanceConfigInput!){ setFinanceConfig(input:$i){ monthlyFee } }`,
+  setFees: `mutation($b:ID!,$i:[UnitFeeInput!]!){ setUnitFees(buildingId:$b,items:$i) }`,
   setStatus: `mutation($i:SetChargeStatusInput!){ setChargeStatus(input:$i){ id status } }`,
 };
 const RCPT_LABEL={PENDING:"Por revisar",APPROVED:"Aprobado",REJECTED:"Rechazado"};
@@ -1112,6 +1113,7 @@ async function renderFinance(){
       <div class="tab ${finTab==="receipts"?"active":""}" data-t="receipts">Comprobantes${pending.length?` <span class="tab-count">${pending.length}</span>`:""}</div>
       <div class="tab ${finTab==="charges"?"active":""}" data-t="charges">Cargos</div>
       <div class="tab ${finTab==="balances"?"active":""}" data-t="balances">Saldos por unidad</div>
+      <div class="tab ${finTab==="fees"?"active":""}" data-t="fees">Cuotas</div>
     </div>
     <div id="finBody"></div>`;
   document.querySelectorAll("#finTabs .tab").forEach(t=>t.onclick=()=>{ finTab=t.dataset.t; document.querySelectorAll("#finTabs .tab").forEach(x=>x.classList.toggle("active",x===t)); drawFinBody(); });
@@ -1122,6 +1124,7 @@ async function renderFinance(){
 function drawFinBody(){
   const el=$("#finBody"); if(!el) return;
   if(finTab==="charges") return drawCharges(el);
+  if(finTab==="fees") return drawFees(el);
   if(finTab==="balances"){
     const rows=[...finCache.balances].sort((a,b)=>b.balance-a.balance);
     el.innerHTML = rows.length ? `<div class="card"><div class="card-body"><table>
@@ -1163,6 +1166,58 @@ function drawFinBody(){
     : emptyHtml("inbox", rcptFilter==="PENDING"?"No hay comprobantes por revisar.":"No hay comprobantes en esta categoría.")}`;
   el.querySelectorAll("[data-f]").forEach(c=>c.onclick=()=>{ rcptFilter=c.dataset.f; drawFinBody(); });
   el.querySelectorAll("[data-view-rc]").forEach(btn=>btn.onclick=()=>openReceipt(btn.dataset.viewRc));
+}
+
+/* Each apartment's monthly fee; empty = the general one. */
+async function drawFees(el){
+  el.innerHTML=`<div class="muted" style="padding:20px">Cargando…</div>`;
+  const cfg=await safe(gql(FQ.config,{b:S.building}).then(d=>d.getFinanceConfig),null);
+  if(finTab!=="fees"||!el.isConnected) return;
+  const units=[...S.units].sort((a,b)=>(a.towerName||"").localeCompare(b.towerName||"","es",{numeric:true})||a.number.localeCompare(b.number,"es",{numeric:true}));
+  if(!units.length){ el.innerHTML=emptyHtml("card","Aún no hay departamentos en este edificio."); return; }
+  const gen=cfg?cfg.monthlyFee:null;
+  const f=(id,label,val,attrs,hint)=>`<div class="field"><label for="${id}">${label}</label><input id="${id}" value="${esc(val??"")}" ${attrs}/>${hint?`<div class="muted" style="font-size:12px;margin-top:5px">${hint}</div>`:""}</div>`;
+  el.innerHTML=`<div class="card" id="cfgCard"><div class="card-head"><div><h3>Cobro del edificio</h3><div class="muted" style="font-size:12.5px">Los residentes ven los datos del banco para hacer su transferencia.</div></div><button class="btn" id="cfgSave">Guardar</button></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 16px;padding:16px 18px">
+    ${f("cf_fee","Cuota general al mes",gen,'type="number" min="1" step="0.01" inputmode="decimal"')}
+    ${f("cf_grace","Días de gracia",cfg?.gracePeriodDays??10,'type="number" min="0" max="90" inputmode="numeric"',"Después de la fecha límite")}
+    ${f("cf_late","Recargo por atraso (%)",cfg?.lateFeePercent??5,'type="number" min="0" max="100" step="0.1" inputmode="decimal"',"Se aplica una vez a cada cargo")}
+    ${f("cf_bank","Banco",cfg?.bankName,'maxlength="60"')}
+    ${f("cf_clabe","CLABE",cfg?.bankClabe,'inputmode="numeric" maxlength="24"',"18 dígitos")}
+    ${f("cf_holder","A nombre de",cfg?.bankHolder,'maxlength="120"')}
+    </div></div>
+  <div class="card"><div class="card-head"><div><h3>Cuota mensual por departamento</h3>
+    <div class="muted" style="font-size:12.5px">${gen==null?"Aún no hay cuota general: defínela arriba.":`Los que dejes vacíos pagan la cuota general, ${MXN(gen)}.`} Con 0 no se genera cargo. Aplica a partir de las siguientes cuotas que generes.</div></div>
+    <button class="btn" id="feeSave" disabled>Guardar</button></div>
+    <div class="card-body"><table><thead><tr><th>Unidad</th><th>Cuota mensual</th></tr></thead><tbody>
+    ${units.map(u=>`<tr><td><strong>${esc(u.towerName||"")} ${esc(u.number)}</strong></td><td><input type="number" min="0" step="0.01" inputmode="decimal" data-fee="${esc(u.id)}" data-was="${u.monthlyFee??""}" value="${u.monthlyFee??""}" placeholder="${gen??"General"}" aria-label="Cuota de ${esc(u.towerName||"")} ${esc(u.number)}" style="width:150px;padding:8px 12px;border:1px solid #CBD5E1;border-radius:10px;font:inherit;background:#fff"></td></tr>`).join("")}
+    </tbody></table></div></div>`;
+  $("#cfgSave").onclick=async()=>{
+    const v=id=>$("#"+id).value.trim(), fee=+v("cf_fee"), clabe=v("cf_clabe").replace(/\s/g,"");
+    if(!(fee>0)){ toast("Escribe la cuota general.","err"); return; }
+    if(clabe&&!/^\d{18}$/.test(clabe)){ toast("La CLABE debe tener 18 dígitos.","err"); return; }
+    const b=$("#cfgSave"); b.disabled=true;
+    try{
+      await gql(FQ.setConfig,{i:{buildingId:S.building,monthlyFee:fee,gracePeriodDays:v("cf_grace")===""?10:+v("cf_grace"),lateFeePercent:v("cf_late")===""?5:+v("cf_late"),bankName:v("cf_bank")||null,bankClabe:clabe||null,bankHolder:v("cf_holder")||null}});
+      toast("Datos de cobro guardados"); drawFees(el);
+    }catch(e){ toast(e.message,"err"); b.disabled=false; }
+  };
+  const inputs=[...el.querySelectorAll("[data-fee]")], save=$("#feeSave");
+  const changed=()=>inputs.filter(i=>i.value!==i.dataset.was);
+  el.oninput=()=>{ if(finTab!=="fees") return; const n=changed().length; save.disabled=!n; save.textContent=n?`Guardar ${n} cambio${n===1?"":"s"}`:"Guardar"; };
+  save.onclick=async()=>{
+    const list=changed();
+    if(list.some(i=>!i.validity.valid)){ toast("Revisa las cuotas: deben ser cantidades de 0 en adelante.","err"); return; }
+    save.disabled=true;
+    try{
+      for(let k=0;k<list.length;k+=100){
+        const part=list.slice(k,k+100);
+        await gql(FQ.setFees,{b:S.building,i:part.map(i=>({unitId:i.dataset.fee,monthlyFee:i.value===""?null:+i.value}))});
+        part.forEach(i=>{ i.dataset.was=i.value; const u=S.units.find(x=>x.id===i.dataset.fee); if(u) u.monthlyFee=i.value===""?null:+i.value; });
+      }
+      toast("Cuotas guardadas"); save.textContent="Guardar";
+    }catch(e){ toast(e.message,"err"); save.disabled=false; }
+  };
 }
 
 async function openReceipt(id){
@@ -1362,12 +1417,12 @@ async function renderPackages(){
     <div class="page-sub">Gestión de paquetes del edificio</div>
     <div class="tabs" id="pkgTabs">
       ${STATUSES.map(s=>`<div class="tab ${s===pkgStatus?"active":""}" data-s="${s}">${STATUS_LABEL[s]}</div>`).join("")}
-      <div class="tab ${pkgStatus==="OLVIDADOS"?"active":""}" data-s="OLVIDADOS">Olvidados</div>
+      <div class="tab ${pkgStatus==="MAS15"?"active":""}" data-s="MAS15">Más de 15 días</div>
     </div>
     <div id="pkgList"><div class="loading"><div class="spinner"></div>Cargando…</div></div>`;
   document.querySelectorAll("#pkgTabs .tab").forEach(t=>t.onclick=()=>{ pkgStatus=t.dataset.s; renderPackages(); });
   if(pkgStatus==="ENTREGADO") return renderDelivered();
-  if(pkgStatus==="OLVIDADOS") return renderForgotten();
+  if(pkgStatus==="MAS15") return renderLongWait();
   let items=[];
   try{ const d=await gql(Q.listPackages,{b:S.building,s:pkgStatus}); items=d.listPackagesByStatus.items||[]; }
   catch(e){ $("#pkgList").innerHTML=`<div class="empty">Error: ${esc(e.message)}</div>`; return; }
@@ -1383,51 +1438,28 @@ async function renderPackages(){
       ${pkgStatus==="ENTREGADO"?`<td>${p.deliveryMethod==="SIGNATURE"||p.deliveryMethod==="OFFLINE_SIGNATURE"||p.deliveryMethod==="SIGNATURE_NO_CODE"
         ? `<strong>Firma</strong>${p.deliveryMethod==="OFFLINE_SIGNATURE"?` <span class="pill-warn" title="Entregado sin internet: no se pudo verificar el código ni la cuenta del residente">Sin conexión</span>`:""}${p.deliveryMethod==="SIGNATURE_NO_CODE"?` <span class="pill-warn" title="El departamento tiene app pero quien recogió no traía el código: firmó y se tomó foto de su identificación. Se avisó al residente.">Sin código</span>`:""}${p.evidencePhotoUrl?`<br/><a href="${esc(p.evidencePhotoUrl)}" target="_blank" rel="noopener" style="font-size:12px">${p.deliveryMethod==="SIGNATURE_NO_CODE"?"Ver identificación":"Ver foto"}</a>`:""}${p.pickedUpByName?`<br/><span class="muted" style="font-size:12px">${esc(p.pickedUpByName)}</span>`:""}${p.signatureUrl?`<br/><a href="#" style="font-size:12px" onclick='showSignature(${esc(JSON.stringify(p.signatureUrl))},${esc(JSON.stringify(p.pickedUpByName||""))});return false'>Ver firma</a>`:""}`
         : `<span class="muted">Código</span>`}<br/><span class="muted" style="font-size:12px">${p.deliveredAt?fmtDate(p.deliveredAt):""}${p.deliveredByName?` · entregó ${esc(p.deliveredByName)}`:""}</span></td>`:""}
-      <td>${badge(p.status)}${p.status==="DEVUELTO"&&(p.returnReason||p.returnedByName)?`<br/><span class="muted" style="font-size:12px">${esc(p.returnReason||"")}${p.returnedAt?` · ${fmtDate(p.returnedAt)}`:""}${p.returnedByName?` · ${esc(p.returnedByName)}`:""}</span>`:""}${p.reminderCount&&(pkgStatus==="RECIBIDO"||pkgStatus==="NOTIFICADO")?`<br/><span class="muted" style="font-size:12px">${p.reminderCount} recordatorio${p.reminderCount===1?"":"s"}</span>`:""}${p.noticeAt&&pkgStatus!=="ENTREGADO"?`<br/><span class="muted" style="font-size:12px" title="${esc(p.noticeBy||"")}">Avisado ${NOTICE_LABEL[p.noticeVia]||""} · ${fmtDate(p.noticeAt)}${p.noticeBy?` · ${esc(p.noticeBy)}`:""}</span>`:""}</td>
+      <td>${badge(p.status)}${p.reminderCount&&(pkgStatus==="RECIBIDO"||pkgStatus==="NOTIFICADO")?`<br/><span class="muted" style="font-size:12px">${p.reminderCount} recordatorio${p.reminderCount===1?"":"s"}</span>`:""}${p.noticeAt&&pkgStatus!=="ENTREGADO"?`<br/><span class="muted" style="font-size:12px" title="${esc(p.noticeBy||"")}">Avisado ${NOTICE_LABEL[p.noticeVia]||""} · ${fmtDate(p.noticeAt)}${p.noticeBy?` · ${esc(p.noticeBy)}`:""}</span>`:""}</td>
       <td class="muted">${fmtDate(p.createdAt)}${p.registeredOffline?`<br/><span class="pill-warn" title="El guardia lo registró sin internet; se sincronizó después">Sin conexión</span>`:""}</td>
     </tr>`).join("")}</tbody></table></div></div>`;
 }
 
-/* Olvidados: escalamiento 3 / 15 / 30 días */
-const STAGE_UI = {
-  RECORDATORIO:{label:"Recordatorio", cls:"pill", hint:"3+ días · el residente recibe un recordatorio cada 4 días"},
-  ADMINISTRACION:{label:"15+ días", cls:"pill-warn", hint:"Último aviso enviado con la fecha de devolución"},
-  POR_DEVOLVER:{label:"Por devolver", cls:"pill-danger", hint:"30+ días · entrégalo a la paquetería y márcalo como devuelto"},
-};
-const RETURN_REASONS = ["Nadie lo recogió en 30 días","El residente lo rechazó","Domicilio equivocado"];
-let forgottenItems = [];
-async function renderForgotten(){
-  try{ const d=await gql(Q.listForgotten,{b:S.building}); forgottenItems=d.listForgottenPackages||[]; }
+/* Más de 15 días en caseta (el servidor los marca ADMINISTRACION) */
+async function renderLongWait(){
+  let rows=[];
+  try{ const d=await gql(Q.listForgotten,{b:S.building}); rows=(d.listForgottenPackages||[]).filter(x=>x.stage!=="RECORDATORIO"); }
   catch(e){ $("#pkgList").innerHTML=`<div class="empty">Error: ${esc(e.message)}</div>`; return; }
-  if(!forgottenItems.length){ $("#pkgList").innerHTML=emptyHtml("inbox","Ningún paquete lleva más de 3 días en caseta"); return; }
-  const count = st => forgottenItems.filter(x=>x.stage===st).length;
+  if(!rows.length){ $("#pkgList").innerHTML=emptyHtml("inbox","Ningún paquete lleva más de 15 días en caseta"); return; }
   $("#pkgList").innerHTML = `
-    <div class="page-sub" style="margin-bottom:12px">${count("POR_DEVOLVER")} por devolver · ${count("ADMINISTRACION")} con 15+ días · ${count("RECORDATORIO")} en recordatorio. A los 3 días el residente recibe un recordatorio (cada 4 días), a los 15 un último aviso con la fecha de devolución y a los 30 se devuelve a la paquetería.</div>
+    <div class="page-sub" style="margin-bottom:12px">${rows.length} paquete${rows.length===1?"":"s"} con más de 15 días en caseta. El residente recibe un recordatorio cada 4 días.</div>
     <div class="card"><div class="card-body"><table>
-    <thead><tr><th>Residente</th><th>Ubicación</th><th>Paquetería</th><th>Días</th><th>Etapa</th><th>Se devuelve</th><th>Avisos</th><th></th></tr></thead>
-    <tbody>${forgottenItems.map((x,i)=>{ const p=x.package, ui=STAGE_UI[x.stage]||STAGE_UI.RECORDATORIO; return `<tr>
+    <thead><tr><th>Residente</th><th>Ubicación</th><th>Paquetería</th><th>Días</th><th>Recordatorios</th></tr></thead>
+    <tbody>${rows.map(x=>{ const p=x.package; return `<tr>
       <td><strong>${esc(p.recipientName||p.residentName)}</strong>${!x.residentHasApp?`<br/><span class="pill-warn" title="Sin app: los recordatorios no le llegan, avísale por WhatsApp o interfón">Sin app</span>`:""}${x.residentPhone?`<br/><span class="muted" style="font-size:12px">${esc(x.residentPhone)}</span>`:""}</td>
       <td class="muted">${esc(p.towerName||"")} ${esc(p.unitNumber||"")}</td>
       <td>${esc(p.carrier||"—")}<br/><span class="muted" style="font-size:12px">${esc(p.trackingNumber||"")}</span></td>
       <td><strong>${x.daysWaiting}</strong></td>
-      <td><span class="${ui.cls}" title="${esc(ui.hint)}">${ui.label}</span></td>
-      <td class="muted">${x.stage==="POR_DEVOLVER"?"Ya":fmtYmd(x.returnDate)}</td>
       <td class="muted">${x.reminderCount||0}${x.lastReminderAt?`<br/><span style="font-size:12px">último ${fmtDate(x.lastReminderAt)}</span>`:""}</td>
-      <td style="text-align:right">${x.stage==="POR_DEVOLVER"?`<button class="btn btn-danger btn-sm" data-ret="${i}">Marcar devuelto</button>`:""}</td>
     </tr>`; }).join("")}</tbody></table></div></div>`;
-  document.querySelectorAll("[data-ret]").forEach(b=>b.onclick=()=>openReturnModal(forgottenItems[+b.dataset.ret]));
-}
-function openReturnModal(x){
-  const p=x.package;
-  openModal("Devolver al remitente",
-    `<p style="margin:0 0 12px">${esc(p.carrier||"Paquete")} de <strong>${esc(p.recipientName||p.residentName)}</strong> (${esc(p.towerName||"")} ${esc(p.unitNumber||"")}), ${x.daysWaiting} días en caseta. Márcalo cuando se entregue a la paquetería; avisaremos al residente.</p>
-     <div class="field"><label>Motivo</label><select id="ret_reason">${RETURN_REASONS.map(r=>`<option>${esc(r)}</option>`).join("")}</select></div>`,
-    `<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-danger" id="ret_ok">Marcar devuelto</button>`);
-  $("#ret_ok").onclick=async()=>{
-    $("#ret_ok").disabled=true;
-    try{ await gql(Q.markReturned,{b:S.building,p:p.id,r:$("#ret_reason").value}); closeModal(); toast("Paquete marcado como devuelto"); renderPackages(); }
-    catch(e){ toast(e.message,"err"); $("#ret_ok").disabled=false; }
-  };
 }
 
 /* Entregados: búsqueda con filtros y evidencia (firma + identificación/foto) */
@@ -1531,7 +1563,7 @@ async function renderResidents(){
   $("#content").innerHTML = `
     <div class="page-title">Residentes</div>
     <div class="page-sub">${S.residents.length} residentes · a todos los que tienen correo les llega la invitación a la app</div>
-    ${(()=>{ const n=k=>S.residents.filter(r=>k.includes(r.appStatus)).length, act=n(["PUSH","ACCOUNT"]), inv=n(["INVITED"]), none=n(["NONE"]), tot=S.residents.length||1;
+    ${(()=>{ const n=k=>S.residents.filter(r=>k.includes(r.appStatus)).length, act=n(["PUSH","ACCOUNT"]), inv=n(["INVITED"]), cre=n(["CREATED"]), none=n(["NONE"]), tot=S.residents.length||1;
       return S.residents.length?`<div class="card" style="margin-bottom:16px"><div class="card-body">
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:10px">
           <strong>${act} de ${S.residents.length} activaron su cuenta</strong>
@@ -1540,9 +1572,9 @@ async function renderResidents(){
           <div style="width:${act/tot*100}%;background:var(--green)"></div><div style="width:${inv/tot*100}%;background:var(--amber)"></div></div>
         <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;font-size:13px">
           <span><span class="dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--green)"></span> ${act} activas</span>
-          <span><span class="dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--amber)"></span> ${inv} invitados sin entrar</span>
+          <span><span class="dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--amber)"></span> ${inv} invitados sin entrar</span>${cre?`<span><span class="dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--primary)"></span> ${cre} con cuenta, falta invitar</span>`:""}
           <span><span class="dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#CBD5E1"></span> ${none} sin correo</span>
-          ${inv?`<button class="btn btn-ghost btn-sm" style="margin-left:auto" onclick="resendAll()">Reenviar a los ${inv} invitados</button>`:""}
+          ${inv+cre?`<button class="btn btn-ghost btn-sm" style="margin-left:auto" onclick="resendAll()">${cre?`Invitar a los ${inv+cre} que no han entrado`:`Reenviar a los ${inv} invitados`}</button>`:""}
         </div></div></div>`:"";})()}
     <div class="card">
       <div class="card-head"><h3>Lista de residentes</h3>
@@ -1561,7 +1593,7 @@ async function renderResidents(){
             <td>${esc(r.email||"—")}<br/><span class="muted" style="font-size:12px">${esc(r.phone||"")}</span></td>
             <td>${appBadge(r.appStatus)}</td>
             <td><div class="row-actions">
-              ${r.appStatus==="INVITED"?`<button class="btn btn-ghost btn-sm" onclick="resendInvite('${r.id}',${esc(JSON.stringify(r.fullName))})">Reenviar invitación</button>`:""}
+              ${r.appStatus==="INVITED"||r.appStatus==="CREATED"?`<button class="btn btn-ghost btn-sm" onclick="resendInvite('${r.id}',${esc(JSON.stringify(r.fullName))})">${r.appStatus==="CREATED"?"Enviar":"Reenviar"} invitación</button>`:""}
               <button class="btn btn-ghost btn-sm" onclick='residentForm(${esc(JSON.stringify(r))})'>Editar</button>
               <button class="btn btn-danger btn-sm" onclick="delResident('${r.id}',${esc(JSON.stringify(r.fullName))})">Eliminar</button>
             </div></td>
@@ -1909,7 +1941,7 @@ async function resendInvite(id,name){
   catch(e){ toast(friendlyImportError(e.message),"err"); }
 }
 async function resendAll(){
-  const list=S.residents.filter(r=>r.appStatus==="INVITED");
+  const list=[...S.residents.filter(r=>r.appStatus==="CREATED"),...S.residents.filter(r=>r.appStatus==="INVITED")]; // never invited first
   if(!list.length) return;
   if(list.length>IMP_EMAIL_DAY && !confirm(`Son ${list.length} invitaciones y hoy solo se pueden enviar ${IMP_EMAIL_DAY}. Se enviarán las primeras ${IMP_EMAIL_DAY}. ¿Continuar?`)) return;
   if(list.length<=IMP_EMAIL_DAY && !confirm(`¿Reenviar la invitación a ${list.length} residente${list.length===1?"":"s"} que no han entrado?`)) return;
@@ -2257,6 +2289,7 @@ const NOTICE_LABEL = { INTERFON:"por interfón", PRESENCIAL:"en persona", LLAMAD
 function appBadge(st){
   if(st==="PUSH") return `<span class="badge b-entregado" title="Activó su cuenta y recibe notificaciones">Activa</span>`;
   if(st==="ACCOUNT") return `<span class="pill-warn" title="Activó su cuenta pero no recibe notificaciones (las desactivó o desinstaló la app)">Activa · sin avisos</span>`;
+  if(st==="CREATED") return `<span class="badge b-notificado" style="white-space:nowrap" title="Su cuenta está lista pero aún no se le envía la invitación.">Falta invitar</span>`;
   if(st==="INVITED") return `<span class="badge b-notificado" style="white-space:nowrap" title="Se le envió la invitación pero nunca ha entrado. Sus paquetes se entregan con firma.">Invitado · no ha entrado</span>`;
   return `<span class="badge" style="background:#F1F5F9;color:#475569" title="No tiene correo registrado: no recibe invitación. Sus paquetes se entregan con firma.">Sin correo</span>`;
 }

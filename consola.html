@@ -158,7 +158,7 @@
   .notes{white-space:pre-wrap;color:var(--slate)}
 
   /* Dialogs */
-  dialog{border:0;border-radius:16px;padding:0;width:min(720px,calc(100vw - 32px));max-height:calc(100vh - 48px);box-shadow:0 30px 80px rgba(15,23,42,.35)}
+  dialog{margin:auto;border:0;border-radius:16px;padding:0;width:min(720px,calc(100vw - 32px));max-height:calc(100vh - 48px);box-shadow:0 30px 80px rgba(15,23,42,.35)}
   dialog::backdrop{background:rgba(15,23,42,.5)}
   .dlg-h{display:flex;align-items:center;justify-content:space-between;padding:18px 22px;border-bottom:1px solid var(--border)}
   .dlg-h h2{font:800 18px var(--display)}
@@ -183,6 +183,38 @@
   .steps li.done{color:var(--green)}
   .steps li.run{color:var(--text);font-weight:600}
   .steps li.fail{color:var(--red)}
+
+  /* Import from another system */
+  dialog.wide{width:min(980px,calc(100vw - 32px))}
+  .imp-dropzone{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;padding:22px 16px;border:1.5px dashed #a5b4fc;border-radius:12px;background:#f8f9ff;text-align:center;cursor:pointer}
+  .imp-dropzone.small{padding:12px 16px;margin-bottom:12px}
+  .imp-dropzone:hover,.imp-dropzone.over{background:var(--primary-l);border-color:var(--primary)}
+  .imp-dropzone:focus-within{outline:2px solid var(--primary);outline-offset:2px}
+  .imp-dropzone input{position:absolute;opacity:0;width:1px;height:1px}
+  .imp-dropzone b{color:var(--primary-d)}
+  .imp-dropzone span{font-size:12.5px;color:var(--muted)}
+  .imp-src{border:1px solid var(--border);border-radius:12px;margin-bottom:12px;overflow:hidden}
+  .imp-src-h{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;background:var(--surface2)}
+  .imp-src-h b{overflow-wrap:anywhere}
+  .imp-scroll{overflow:auto;border-top:1px solid var(--border)}
+  .imp-tall{max-height:320px}
+  .imp-map{width:auto;min-width:100%}
+  .imp-map th{text-transform:none;letter-spacing:0;font-size:12.5px;vertical-align:bottom;min-width:150px}
+  .imp-map th span{display:block;max-width:200px;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px;color:var(--slate)}
+  .imp-map th select{width:100%;height:34px;padding:0 6px;border:1.5px solid var(--border);border-radius:8px;background:#fff;color:var(--muted);font-size:13px}
+  .imp-map th select.on{border-color:var(--primary);color:var(--primary-d);font-weight:600}
+  .imp-map td{padding:7px 12px;font-size:12.5px;white-space:nowrap;color:var(--slate)}
+  .imp-opt{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 12px;border-top:1px solid var(--border);font-size:13px}
+  .imp-opt select{height:34px;padding:0 8px;border:1.5px solid var(--border);border-radius:8px;background:#fff}
+  .imp-tot{margin:12px 0}
+  .imp-p{font-size:13px;color:var(--slate);margin-bottom:12px}
+  .imp-warn{color:var(--amber)}
+  .imp-iss{margin-bottom:12px;border:1px solid var(--border);border-radius:10px;font-size:13px}
+  .imp-iss summary{padding:10px 12px;cursor:pointer;font-weight:600}
+  .imp-iss ul{padding:0 12px 10px 28px;max-height:180px;overflow:auto}
+  .imp-iss.bad{border-color:#fecaca;background:#fff5f5}.imp-iss.bad summary{color:#b91c1c}
+  .imp-iss.warn{border-color:#fde68a;background:#fffbeb}.imp-iss.warn summary{color:var(--amber)}
+  #impDiff.ok{color:#15803d;font-weight:600}#impDiff.no{color:var(--red);font-weight:600}
 
   .toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);opacity:0;pointer-events:none;z-index:100;padding:11px 18px;border-radius:12px;background:#0f172a;color:#fff;font-weight:600;box-shadow:0 12px 30px rgba(0,0,0,.25);transition:opacity .2s,transform .25s}
   .toast.show{opacity:1;transform:translate(-50%,0)}
@@ -282,6 +314,10 @@
           <div class="field"><label for="aEmail">Correo</label><input id="aEmail" type="email" maxlength="120" /><small>Le llega una invitación con contraseña temporal</small></div>
         </div>
       </div>
+      <div id="tfImport">
+        <p class="sec-t">Información de su sistema anterior <span style="font-weight:500;color:var(--muted)">(opcional)</span></p>
+        <div id="tImport"></div>
+      </div>
       <div id="tfNotes" class="field"><label for="tNotes">Notas internas</label><textarea id="tNotes" maxlength="2000" placeholder="Fecha de arranque, acuerdos de precio, contacto de la mesa directiva…"></textarea></div>
       <ol class="steps" id="tSteps" hidden></ol>
       <p class="form-err" id="tErr" role="alert"></p>
@@ -293,8 +329,17 @@
   </form>
 </dialog>
 
+<!-- Load an exported file into an existing condominium -->
+<dialog id="dlgImport" class="wide" aria-labelledby="dlgImportH">
+  <div class="dlg-h"><h2 id="dlgImportH">Cargar información</h2><button type="button" class="x" data-close aria-label="Cerrar">×</button></div>
+  <div class="dlg-b"><div id="iImport"></div><p id="iProg" role="status"></p><p class="form-err" id="iErr" role="alert"></p></div>
+  <div class="dlg-f"><span class="price">Lo que ya está registrado no se duplica</span>
+    <div style="display:flex;gap:8px"><button type="button" class="btn btn-ghost" data-close>Cancelar</button><button type="button" class="btn btn-primary" id="iSave">Cargar</button></div></div>
+</dialog>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+<script src="importador.js?v=1"></script>
 <script>
 /* ============================================================
    CONFIG (valores públicos de cliente — no secretos; los mismos del panel)
@@ -423,7 +468,7 @@ const ERR = "id buildingId source where code message role userId appVersion plat
 const TICKET = "id buildingId buildingName subject body category status createdByName createdByEmail replies{ name staff text at } createdAt updatedAt";
 const Q = {
   overview: `query($m:String){ consoleOverview(month:$m){ month totals{ tenants active units monthlyRevenue awsCostUsd errors openTickets } tenants{ ${SUMMARY} } } }`,
-  tenant: `query($b:ID!,$m:String){ consoleTenant(buildingId:$b,month:$m,months:6){ ${SUMMARY} month history{ month usage{ ${USAGE} } awsCost{ ai ocr activity total } } errors{ ${ERR} } tickets{ ${TICKET} } } }`,
+  tenant: `query($b:ID!,$m:String){ consoleTenant(buildingId:$b,month:$m,months:6){ ${SUMMARY} month pendingInvites history{ month usage{ ${USAGE} } awsCost{ ai ocr activity total } } errors{ ${ERR} } tickets{ ${TICKET} } } }`,
   errors: `query($b:ID!,$n:String,$s:String){ listTenantErrors(buildingId:$b,limit:50,nextToken:$n,source:$s){ items{ ${ERR} } nextToken } }`,
   awsBill: `query($m:String){ consoleAwsBill(month:$m){ month totalUsd fetchedAt services{ service usd } } }`,
   allTickets: `query($s:SupportTicketStatus){ listAllSupportTickets(status:$s){ ${TICKET} } }`,
@@ -434,6 +479,7 @@ const Q = {
   addAdmin: `mutation($i:AddBuildingAdminInput!){ addBuildingAdmin(input:$i){ userId email } }`,
   reply: `mutation($i:ReplySupportTicketInput!){ replySupportTicket(input:$i){ ${TICKET} } }`,
   setTkStatus: `mutation($i:SetSupportTicketStatusInput!){ setSupportTicketStatus(input:$i){ ${TICKET} } }`,
+  sendInvites: `mutation($b:ID!){ sendPendingInvitations(buildingId:$b,limit:25){ sent failed pending limitReached } }`,
   reportError: `mutation($i:ClientErrorInput!){ reportClientError(input:$i) }`,
 };
 
@@ -590,10 +636,15 @@ async function showTenant(id) {
       <div class="toolbar">
         <button class="btn btn-ghost" id="editPlan">Cambiar funciones</button>
         <button class="btn btn-ghost" id="editInfo">Editar datos</button>
+        <button class="btn btn-ghost" id="loadFile">Cargar información</button>
         ${susp ? '<button class="btn btn-ok" id="toggle">Reactivar servicio</button>' : '<button class="btn btn-danger" id="toggle">Suspender servicio</button>'}
       </div>
     </div>
     ${susp ? `<div class="card" style="border-color:#fecaca;background:#fff5f5;margin-bottom:16px"><div class="card-b">Mientras esté suspendido, residentes, caseta y administración no pueden usar la app ni el panel. La administración sí puede escribirte desde "Reportar un problema".</div></div>` : ""}
+    ${warningsHtml(id)}
+    ${t.pendingInvites ? `<div class="card" style="border-color:#c7d2fe;background:#f8f9ff;margin-bottom:16px"><div class="card-b" style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
+      <div><b>${int(t.pendingInvites)} cuenta${t.pendingInvites === 1 ? "" : "s"} sin invitar</b><p style="color:var(--muted)">Ya están creadas con su información. Cada residente recibirá un correo con su contraseña temporal, que vence en 7 días. Se pueden enviar unos 50 correos al día entre todos los condominios.</p></div>
+      <button class="btn btn-primary" id="invite">Enviar ${t.pendingInvites > INVITES_DAY ? `las primeras ${INVITES_DAY}` : `${t.pendingInvites === 1 ? "la invitación" : `las ${int(t.pendingInvites)} invitaciones`}`}</button></div></div>` : ""}
     <div class="card" style="margin-bottom:16px"><div class="card-b facts">
       <div class="fact"><b class="num">${t.contractedUnits ? int(t.contractedUnits) : "—"}</b><span>Deptos contratados · ${int(t.units)} registrados</span></div>
       <div class="fact"><b class="num">${t.residentsWithApp} / ${t.residents}</b><span>Residentes con avisos activos (${pct}%)</span></div>
@@ -643,6 +694,8 @@ async function showTenant(id) {
   $("#editPlan").onclick = () => openTenantDialog(t, "plan");
   $("#editInfo").onclick = () => openTenantDialog(t, "info");
   $("#toggle").onclick = () => toggleStatus(t);
+  $("#loadFile").onclick = () => openImportDialog(t);
+  if ($("#invite")) $("#invite").onclick = () => sendInvites(t);
   bindTickets($("#tkList"), () => showTenant(id));
   let next = t.errors.length >= 25 ? "first" : null;
   const more = $("#errMore");
@@ -790,22 +843,77 @@ $("#tMods").innerHTML = MODULES.map(([k, n, d]) => `<label class="mod"><input ty
 $$("[data-preset]", dlg).forEach((b) => (b.onclick = () => {
   const set = b.dataset.preset === "ALL" ? MODULES.map(([k]) => k) : b.dataset.preset.split(",").filter(Boolean);
   $$("#tMods input").forEach((i) => (i.checked = set.includes(i.value)));
-  paintPrice();
+  paintPrice(); tenantImport.redraw();
 }));
+const tenantImport = Importador.mount($("#tImport"), {
+  finance: () => $$("#tMods input:checked").some((i) => i.value === "FINANCE"),
+  onChange: (b) => {
+    dlg.classList.toggle("wide", !!b);
+    $("#tErr").textContent = "";
+    // The number contracted follows the file until someone types another.
+    if (b && !b.errors.length && (!$("#tUnits").value || $("#tUnits").dataset.auto === $("#tUnits").value)) {
+      $("#tUnits").value = $("#tUnits").dataset.auto = String(b.totals.units); paintPrice();
+    }
+  },
+});
+let importTenant = null;
+const existingImport = Importador.mount($("#iImport"), { finance: () => !!importTenant?.building.plan.modules.includes("FINANCE") });
+const importWarnings = {}; // shown once in the tenant page after loading
+function warningsHtml(id) {
+  const w = importWarnings[id];
+  if (!w || !w.length) return "";
+  return `<details class="imp-iss warn" open><summary>${w.length} aviso${w.length === 1 ? "" : "s"} de la carga</summary><ul>${w.map((x) => `<li>${esc(x.unit)}: ${esc(x.message)}</li>`).join("")}</ul></details>`;
+}
+function openImportDialog(t) {
+  importTenant = t;
+  const d = $("#dlgImport"), save = $("#iSave");
+  existingImport.reset(); $("#iErr").textContent = ""; $("#iProg").textContent = ""; save.disabled = false;
+  $("#dlgImportH").textContent = `Cargar información en ${t.building.name}`;
+  $$("[data-close]", d).forEach((b) => (b.onclick = () => d.close()));
+  save.onclick = async () => {
+    $("#iErr").textContent = "";
+    try { if (!existingImport.result()) throw new Error("Elige un archivo."); } catch (e) { $("#iErr").textContent = e.message; return; }
+    save.disabled = true;
+    try {
+      const r = await existingImport.send(gql, t.building.id, (n, all) => ($("#iProg").textContent = `Cargando ${n} de ${all} departamentos…`));
+      importWarnings[t.building.id] = r.warnings;
+      d.close(); S.overview = null;
+      toast(`Listo: ${r.units} departamentos y ${r.accounts} cuentas nuevas.`);
+      showTenant(t.building.id);
+    } catch (e) { $("#iErr").textContent = `${e.message} Puedes volver a intentarlo: lo que ya se guardó no se duplica.`; save.disabled = false; }
+  };
+  d.showModal();
+}
+const INVITES_DAY = 50; // Cognito's default sender, for the whole platform
+async function sendInvites(t) {
+  const n = Math.min(t.pendingInvites, INVITES_DAY);
+  if (!confirm(`¿Enviar ${n} correo${n === 1 ? "" : "s"} de invitación a residentes de ${t.building.name}?\n\nConviene hacerlo cuando la administración ya revisó los saldos.`)) return;
+  const btn = $("#invite"); btn.disabled = true;
+  let sent = 0, failed = 0, limit = false;
+  try {
+    for (let i = 0; i < Math.ceil(n / 25) && !limit; i++) {
+      const r = (await gql(Q.sendInvites, { b: t.building.id })).sendPendingInvitations;
+      sent += r.sent; failed += r.failed; limit = r.limitReached; btn.textContent = `Enviadas ${sent}…`;
+      if (!r.pending) break;
+    }
+    toast(limit ? `Se enviaron ${sent}. Se alcanzó el límite de hoy; continúa mañana.` : `${sent} invitaciones enviadas${failed ? `, ${failed} con error` : ""}.`, limit || failed ? "err" : "");
+  } catch (e) { toast(e.message, "err"); }
+  showTenant(t.building.id);
+}
 function formMods() { return $$("#tMods input:checked").map((i) => i.value); }
 function paintPrice() {
   const units = +$("#tUnits").value || (dlg.dataset.registered ? +dlg.dataset.registered : 0);
   $("#tPrice").textContent = mxn(billFor(formMods(), units, +$("#tCas").value || 1, +$("#tSeats").value || +(dlg.dataset.admins || 1)));
 }
 ["#tUnits", "#tCas", "#tSeats"].forEach((s) => $(s).addEventListener("input", paintPrice));
-$("#tMods").addEventListener("change", paintPrice);
+$("#tMods").addEventListener("change", () => { paintPrice(); tenantImport.redraw(); });
 
 function openTenantDialog(t, mode = "new") {
   dlg.dataset.mode = mode;
   dlg.dataset.id = t ? t.building.id : "";
   dlg.dataset.registered = t ? t.units : "";
   dlg.dataset.admins = t ? t.admins : 1;
-  const show = { tfData: mode !== "plan", tfPlan: mode !== "info", tfContact: mode !== "plan", tfAdmin: mode === "new", tfNotes: mode !== "plan" };
+  const show = { tfData: mode !== "plan", tfPlan: mode !== "info", tfContact: mode !== "plan", tfAdmin: mode === "new", tfImport: mode === "new", tfNotes: mode !== "plan" };
   Object.entries(show).forEach(([id, on]) => ($("#" + id).hidden = !on));
   $("#dlgTenantH").textContent = mode === "new" ? "Nuevo condominio" : mode === "plan" ? `Funciones de ${t.building.name}` : `Datos de ${t.building.name}`;
   $("#tSave").textContent = mode === "new" ? "Dar de alta" : "Guardar cambios";
@@ -818,6 +926,7 @@ function openTenantDialog(t, mode = "new") {
   const mods = t ? t.building.plan.modules : ["PACKAGES", "VISITS"];
   $$("#tMods input").forEach((i) => (i.checked = mods.includes(i.value)));
   $(".dlg-f .price", dlg).hidden = mode === "info";
+  delete $("#tUnits").dataset.auto; tenantImport.reset();
   paintPrice();
   dlg.showModal();
   (mode === "plan" ? $("#tUnits") : $("#tName")).focus();
@@ -840,6 +949,7 @@ function validate(mode) {
   if (mode === "new") {
     if ($("#aName").value.trim().length < 3) return "Escribe el nombre del primer administrador.";
     if (!email.test($("#aEmail").value.trim())) return "Escribe el correo del primer administrador.";
+    try { tenantImport.result(); } catch (e) { return e.message; }
   }
   return null;
 }
@@ -854,10 +964,11 @@ $("#tenantForm").addEventListener("submit", async (e) => {
   const info = (id) => ({ buildingId: id, contactName: $("#cName").value.trim() || null, contactEmail: $("#cEmail").value.trim() || null, contactPhone: $("#cPhone").value.trim() || null, notes: $("#tNotes").value.trim() || null });
   try {
     if (mode === "new") {
-      // Four steps; if one fails the ones before stay done and the list says where it stopped.
-      const steps = [["Crear el condominio"], ["Guardar funciones y casetas"], ["Guardar contacto y departamentos"], ["Invitar al primer administrador"]];
+      const file = tenantImport.result();
+      // In order; if one fails the ones before stay done and the list says where it stopped.
+      const steps = [["Crear el condominio"], ["Guardar funciones y casetas"], ["Guardar contacto y departamentos"], ["Invitar al primer administrador"], ...(file ? [[`Cargar ${file.totals.units} departamentos y ${file.totals.accounts} cuentas`]] : [])];
       const ol = $("#tSteps"); ol.hidden = false;
-      const paint = (i, state) => { ol.innerHTML = steps.map(([l], j) => `<li class="${j < i ? "done" : j === i ? state : ""}">${j < i ? "✓" : j === i && state === "fail" ? "✕" : "•"} ${l}</li>`).join(""); };
+      const paint = (i, state) => { ol.innerHTML = steps.map(([l], j) => `<li class="${j < i ? "done" : j === i ? state : ""}">${j < i ? "✓" : j === i && state === "fail" ? "✕" : "•"} ${l}</li>`).join(""); ol.scrollIntoView({ block: "nearest" }); };
       let id = null, i = 0;
       try {
         paint(0, "run");
@@ -865,10 +976,16 @@ $("#tenantForm").addEventListener("submit", async (e) => {
         paint(++i, "run"); await gql(Q.setPlan, { i: planInput(id) });
         paint(++i, "run"); await gql(Q.setInfo, { i: { ...info(id), contractedUnits: $("#tUnits").value ? +$("#tUnits").value : null } });
         paint(++i, "run"); await gql(Q.addAdmin, { i: { buildingId: id, fullName: $("#aName").value.trim(), email: $("#aEmail").value.trim().toLowerCase() } });
-        paint(4);
+        if (file) {
+          paint(++i, "run");
+          const label = steps[i][0];
+          const r = await tenantImport.send(gql, id, (n, all) => { steps[i][0] = `${label} · ${n} de ${all}`; paint(i, "run"); });
+          importWarnings[id] = r.warnings;
+        }
+        paint(steps.length);
       } catch (stepErr) {
         paint(i, "fail");
-        $("#tErr").textContent = `${stepErr.message}${id ? " El condominio ya se creó: termina desde su ficha." : ""}`;
+        $("#tErr").textContent = `${stepErr.message}${!id ? "" : i === 4 ? ' El condominio ya se creó. En su ficha usa "Cargar información" con el mismo archivo: lo guardado no se duplica.' : " El condominio ya se creó: termina desde su ficha."}`;
         S.overview = null;
         if (id) { save.textContent = "Ir a la ficha"; save.disabled = false; save.onclick = (ev) => { ev.preventDefault(); save.onclick = null; dlg.close(); go(`tenant/${id}`); }; }
         else save.disabled = false;
