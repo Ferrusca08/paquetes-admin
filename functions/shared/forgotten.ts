@@ -1,20 +1,18 @@
 /**
- * Forgotten packages — escalation rules (shared by the daily reminder job and
- * the guard/admin views).
+ * Packages waiting in the booth — rules shared by the daily reminder job and
+ * the guard/admin views. Packages are never returned to the carrier: they stay
+ * listed until somebody picks them up.
  *
  *   day  3  → RECORDATORIO: push to the resident, repeated every few days
  *   day 15  → ADMINISTRACION: shows up for the administration (panel) and the
- *             guard; the resident is told the return date ("último aviso")
- *   day 30  → POR_DEVOLVER: the guard is asked to return it to the carrier
- *             (markPackageReturned), the resident gets a final notice
+ *             guard as "más de 15 días en caseta"; reminders go on
  */
 
 export const FIRST_REMINDER_DAYS = 3;
 export const REMIND_EVERY_DAYS = 4;
 export const ADMIN_ALERT_DAYS = 15;
-export const RETURN_AFTER_DAYS = 30;
 
-export type ForgottenStage = "NINGUNO" | "RECORDATORIO" | "ADMINISTRACION" | "POR_DEVOLVER";
+export type ForgottenStage = "NINGUNO" | "RECORDATORIO" | "ADMINISTRACION";
 
 const DAY = 86400_000;
 
@@ -23,15 +21,14 @@ export function daysWaiting(createdAt: string, now = Date.now()): number {
 }
 
 export function forgottenStage(days: number): ForgottenStage {
-  if (days >= RETURN_AFTER_DAYS) return "POR_DEVOLVER";
   if (days >= ADMIN_ALERT_DAYS) return "ADMINISTRACION";
   if (days >= FIRST_REMINDER_DAYS) return "RECORDATORIO";
   return "NINGUNO";
 }
 
-/** Date (YYYY-MM-DD, Mexico City) from which the package is returned. */
+/** Deprecated: only fills ForgottenPackage.returnDate for older app/panel versions. */
 export function returnDate(createdAt: string): string {
-  const d = new Date(Date.parse(createdAt) + RETURN_AFTER_DAYS * DAY);
+  const d = new Date(Date.parse(createdAt) + 30 * DAY);
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(d);
 }
 

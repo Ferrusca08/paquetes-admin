@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   buildSources, checkGrounding, redactPII, screenInput, REDACTED,
 } from "../assistant-resolver/guardrails.ts";
+import { agoText, dayList, findAmenity, slotsOf, weekdayMismatch } from "../assistant-resolver/tools.ts";
 
 test("abuse: strong insults are blocked, variants included", () => {
   for (const t of [
@@ -80,4 +81,42 @@ test("grounding: invented facts are caught", () => {
     ["Escribe a soporte@urbantia.mx.", "correo"],
   ];
   for (const [a, kind] of cases) assert.ok(checkGrounding(a, SRC).includes(kind), `${a} → ${kind}`);
+});
+
+test("grounding: the same hour written another way passes; another hour does not", () => {
+  const src = buildSources(['{"abre":"07:00","cierra":"21:00"}', "quiero el salón a las 5pm"]);
+  for (const a of ["Abre de 7:00 a.m. a 9:00 p.m.", "De 7:00 de la mañana a 9:00 de la noche.", "De 07:00 a 21:00.", "A las 17:00 no hay turno."])
+    assert.deepEqual(checkGrounding(a, src), [], a);
+  for (const a of ["Cierra a las 9:00 a.m.", "Abre a las 7:00 p.m.", "Cierra a las 22:00."])
+    assert.ok(checkGrounding(a, src).includes("hora"), a);
+});
+
+test("amenities: found by the name people say, never by an invented id", () => {
+  const all = ["Alberca", "Asador", "Cancha de pádel", "Gimnasio", "Salón de fiestas"].map((name, i) => ({ id: `id${i}`, name }));
+  for (const [say, name] of [["salon de fiestas", "Salón de fiestas"], ["el salón", "Salón de fiestas"], ["PADEL", "Cancha de pádel"], ["id1", "Asador"], ["asadores", "Asador"]])
+    assert.equal(findAmenity(all, say).amenity?.name, name, say);
+  const none = findAmenity(all, "3e2b4a8f-1d4c-4e7b-9c5a-6f2d9e1c8a3b");
+  assert.equal(none.amenity, undefined);
+  assert.match(none.error!, /Alberca, Asador/);
+  assert.match(findAmenity([{ id: "a", name: "Asador 1" }, { id: "b", name: "Asador 2" }], "asador").error!, /varias/);
+  assert.equal(findAmenity([{ id: "a", name: "Asador 1" }, { id: "b", name: "Asador 2" }], "Asador 2").amenity.id, "b");
+  assert.deepEqual(slotsOf({ openTime: "10:00", closeTime: "22:00", slotMinutes: 240 }), ["10:00 a 14:00", "14:00 a 18:00", "18:00 a 22:00"]);
+});
+
+test("dates: weekday must match, and elapsed days are computed", () => {
+  const now = new Date("2026-12-26T18:00:00Z"), src = buildSources([""]);
+  for (const a of ["el martes 29 de diciembre", "el **lunes, 4 de enero**", "viernes 18 de diciembre de 2026"]) assert.deepEqual(checkGrounding(a, src, now), [], a);
+  for (const a of ["el martes 4 de enero", "domingo 26 de diciembre"]) assert.deepEqual(checkGrounding(a, src, now), ["fecha"], a);
+  assert.equal(agoText("2026-12-12T18:00:00Z", "2026-12-26"), "hace 14 días");
+  assert.equal(dayList(["0", "5", "6"]), "viernes, sábado y domingo");
+  assert.equal(dayList([0, 1, 2, 3, 4, 5, 6]), "todos los días");
+  assert.equal(agoText("2026-12-26T18:00:00Z", "2026-12-26"), "hoy");
+});
+
+test("reservations: the date must fall on the weekday the person said", () => {
+  const T = "2026-12-26"; // Saturday
+  assert.match(weekdayMismatch("aparta el salón el sábado a las 7", "2026-12-27", T)!, /Usa 2026-12-26/);
+  assert.match(weekdayMismatch("el martes en la mañana", "2027-01-04", T)!, /Usa 2026-12-29/);
+  for (const [q, d] of [["el sábado", "2027-01-02"], ["mañana a las 5", "2026-12-27"], ["del viernes al domingo", "2027-01-01"], ["sí, ese", "2026-12-27"]])
+    assert.equal(weekdayMismatch(q, d, T), null, q);
 });

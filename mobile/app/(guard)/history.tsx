@@ -39,7 +39,7 @@ type Package = {
 
 const client = generateClient();
 // Full history across every status (the active queue lives in the Paquetes tab)
-const ALL_STATUSES = ['RECIBIDO', 'NOTIFICADO', 'ENTREGADO', 'DEVUELTO', 'EXPIRADO'] as const;
+const ALL_STATUSES = ['RECIBIDO', 'NOTIFICADO', 'ENTREGADO', 'EXPIRADO'] as const;
 
 type Mode = 'delivered' | 'all';
 const PERIODS = [

@@ -59,8 +59,8 @@ locals {
 module "cognito" {
   source = "./modules/cognito"
 
-  project            = var.project
-  environment        = var.environment
+  project             = var.project
+  environment         = var.environment
   password_min_length = var.cognito_password_min_length
   alexa_redirect_urls = var.alexa_redirect_urls
 }
@@ -81,9 +81,9 @@ module "dynamodb" {
 module "s3" {
   source = "./modules/s3"
 
-  project                     = var.project
-  environment                 = var.environment
-  aws_account_id              = var.aws_account_id
+  project                      = var.project
+  environment                  = var.environment
+  aws_account_id               = var.aws_account_id
   lifecycle_ia_transition_days = var.s3_lifecycle_ia_transition_days
 }
 

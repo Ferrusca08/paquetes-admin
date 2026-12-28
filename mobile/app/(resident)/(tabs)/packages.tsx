@@ -163,7 +163,7 @@ function PackageRow({ p, holder, onShare }: { p: Pkg; holder?: string; onShare: 
           >
             <Feather name={p.shareToken ? 'check-circle' : 'share-2'} size={14} color={p.shareToken ? colors.success : colors.primary} />
             <Text style={[styles.shareText, p.shareToken && { color: colors.success }]} numberOfLines={1}>
-              {p.shareToken ? `Compartida${p.sharedPickerName ? ` con ${p.sharedPickerName}` : ''}` : 'Que vaya alguien más'}
+              {p.shareToken ? `Compartida${p.sharedPickerName ? ` con ${p.sharedPickerName}` : ''}` : 'Que vaya otro'}
             </Text>
           </Pressable>
         ) : null}
@@ -195,7 +195,7 @@ const styles = StyleSheet.create({
   },
   carrier: { fontSize: fontSize.base, fontWeight: '700', color: colors.text },
   meta: { fontSize: fontSize.sm, color: colors.textMuted, marginTop: 2 },
-  shareLink: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4, minHeight: 32, alignSelf: 'flex-start' },
+  shareLink: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4, minHeight: 32, alignSelf: 'flex-start', maxWidth: '100%' },
   shareText: { fontSize: fontSize.sm + 1, fontWeight: '700', color: colors.primary, flexShrink: 1 },
   code: { backgroundColor: colors.primaryLight, borderRadius: 12, paddingVertical: 6, paddingHorizontal: 9, flexShrink: 0, alignItems: 'center' },
   codeLabel: { fontSize: 11, fontWeight: '800', color: colors.primaryDark, letterSpacing: 1.2 },

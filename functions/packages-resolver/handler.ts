@@ -9,8 +9,7 @@
  *   Query.listPackagesByStatus
  *   Query.listMyPackages
  *   Query.verifyPickupCode
- *   Mutation.markPackageReturned    (staff: returned to the carrier, resident is told)
- *   Query.listForgottenPackages     (staff: packages waiting 3+ days, with escalation stage)
+ *   Query.listForgottenPackages     (staff: packages waiting 3+ days; 15+ are highlighted)
  *   Query.findUnitPendingPackages   (guard: pickup by unit, e.g. "Dublin 1003")
  *   Query.searchDeliveredPackages   (admin/guard: delivery evidence with filters)
  *   Mutation.parsePackageDictation  (guard dictates the package → Claude fills the form)
@@ -24,7 +23,6 @@
 import { DeleteCommand, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { randomBytes } from "node:crypto";
 import AnthropicBedrock from "@anthropic-ai/bedrock-sdk";
-import { SNSClient, PublishCommand } from "@aws-sdk/client-sns";
 import { FIRST_REMINDER_DAYS, daysWaiting, forgottenStage, returnDate } from "../shared/forgotten.js";
 import { S3Client, GetObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
@@ -34,7 +32,6 @@ import {
   PK,
   SK,
   GSI_NAMES,
-  GSI2,
   BUCKET_NAME,
 } from "../shared/constants.js";
 import type { AppSyncResolverEvent, BuildingItem, PackageItem, PackageShareItem, ResidentItem } from "../shared/types.js";
@@ -69,7 +66,6 @@ export const POLICY: Policy = inModule("PACKAGES", {
   findUnitDeliveredPackages: "staff",
   searchDeliveredPackages: "staff",
   markPackageNoticed: "staff",
-  markPackageReturned: "staff",
   parsePackageDictation: "staff",
   // Realtime subscriptions (authorized when the client subscribes).
   onPackageRegistered: "staff",
@@ -78,7 +74,6 @@ export const POLICY: Policy = inModule("PACKAGES", {
 });
 
 const MASKED_CODE = "••••••";
-const sns = new SNSClient({});
 const s3 = new S3Client({});
 
 /**
@@ -206,8 +201,6 @@ const run = async (event: AppSyncResolverEvent<any>) => {
       return listMyPackages(event);
     case "verifyPickupCode":
       return verifyPickupCode(event);
-    case "markPackageReturned":
-      return markPackageReturned(event);
     case "listForgottenPackages":
       return listForgottenPackages(event as AppSyncResolverEvent<{ buildingId: string }>);
     case "findUnitPendingPackages":
@@ -326,7 +319,7 @@ async function listMyPackages(
   );
 
   return {
-    items: (result.Items as PackageItem[]).map((p) => toGraphQL(p)),
+    items: (result.Items as PackageItem[]).filter((p) => p.status !== PackageStatus.DEVUELTO).map((p) => toGraphQL(p)),
     nextToken: result.LastEvaluatedKey
       ? Buffer.from(JSON.stringify(result.LastEvaluatedKey)).toString("base64url")
       : null,
@@ -558,7 +551,9 @@ async function findUnitPendingPackages(
   const towerQ = tokens.filter((_, i) => i !== unitIdx).join(" ");
 
   const all = await pendingPackages(buildingId);
-  const matches = all.filter((p) => {
+  // "Torre A PH-2" or "101-A": the whole thing first; splitting it would lose the letters.
+  const whole = all.filter((p) => normTxt(`${p.towerName ?? ""} ${p.unitNumber ?? ""}`) === normTxt(event.arguments.query));
+  const matches = whole.length ? whole : all.filter((p) => {
     const unit = normTxt(p.unitNumber);
     const tower = normTxt(p.towerName);
     if (unitQ && unit !== unitQ) return false;
@@ -640,6 +635,7 @@ async function findUnitDeliveredPackages(
 
   const matches = items
     .filter((p) => {
+      if (normTxt(`${p.towerName ?? ""} ${p.unitNumber ?? ""}`) === normTxt(event.arguments.query)) return true;
       if (normTxt(p.unitNumber) !== unitQ) return false;
       const tower = normTxt(p.towerName);
       return !towerQ || tower.includes(towerQ) || towerQ.includes(tower);
@@ -753,96 +749,11 @@ async function searchDeliveredPackages(
   return withSignatureUrls(event, matches.map((p) => toGraphQL(p, true)), true);
 }
 
-// ─── Mutation.markPackageReturned ─────────────────────────────────────────
-
-async function markPackageReturned(
-  event: AppSyncResolverEvent<{ buildingId: string; packageId: string; reason?: string }>,
-) {
-  const { buildingId, packageId } = event.arguments;
-  // Only the guardhouse / administration can return a package.
-  await requireStaff(event, buildingId);
-  const reason = event.arguments.reason?.trim().slice(0, 120) || undefined;
-  const updatedAt = now();
-
-  const pkg = await loadPackage(buildingId, packageId);
-  if (pkg.status === PackageStatus.ENTREGADO) throw new ValidationError("Este paquete ya fue entregado");
-  if (pkg.status === PackageStatus.DEVUELTO) return toGraphQL(pkg, isGuardOnly(event)); // idempotent
-
-  const newGsi2Keys = GSI2.packageByStatus(buildingId, PackageStatus.DEVUELTO, pkg.createdAt);
-  let result;
-  try {
-    result = await docClient.send(
-      new UpdateCommand({
-        TableName: TABLE_NAME,
-        Key: { PK: PK.building(buildingId), SK: SK.package(packageId) },
-        UpdateExpression: `
-          SET #status = :status,
-              updatedAt = :updatedAt,
-              returnedAt = :updatedAt,
-              returnedByName = :by,
-              gsi2pk = :gsi2pk,
-              gsi2sk = :gsi2sk
-              ${reason ? ", returnReason = :reason" : ""}
-          REMOVE gsi3pk, shareToken, sharePickerName
-        `,
-        // Picked up by someone else meanwhile → don't overwrite the delivery.
-        ConditionExpression: "#status IN (:r, :n)",
-        ExpressionAttributeNames: { "#status": "status" },
-        ExpressionAttributeValues: {
-          ":status": PackageStatus.DEVUELTO,
-          ":updatedAt": updatedAt,
-          ":by": actorName(event),
-          ":gsi2pk": newGsi2Keys.gsi2pk,
-          ":gsi2sk": newGsi2Keys.gsi2sk,
-          ":r": PackageStatus.RECIBIDO,
-          ":n": PackageStatus.NOTIFICADO,
-          ...(reason ? { ":reason": reason } : {}),
-        },
-        ReturnValues: "ALL_NEW",
-      }),
-    );
-  } catch (err) {
-    if ((err as { name?: string }).name === "ConditionalCheckFailedException") {
-      throw new ValidationError("Este paquete ya no está en caseta");
-    }
-    throw err;
-  }
-
-  // A shared pickup slip stops working.
-  if (pkg.shareToken) {
-    await docClient
-      .send(new DeleteCommand({ TableName: TABLE_NAME, Key: { PK: PK.packageShare(pkg.shareToken), SK: SK.meta } }))
-      .catch((err) => console.error("[packages] share cleanup failed:", err));
-  }
-
-  if (process.env.NOTIFICATION_TOPIC_ARN) {
-    await sns
-      .send(
-        new PublishCommand({
-          TopicArn: process.env.NOTIFICATION_TOPIC_ARN,
-          Subject: "UrbantIA:PACKAGE_RETURNED",
-          Message: JSON.stringify({
-            type: "PACKAGE_RETURNED",
-            buildingId,
-            residentId: pkg.residentId,
-            packageId,
-            carrier: pkg.carrier,
-            reason,
-          }),
-        }),
-      )
-      .catch((err) => console.error("[packages] PACKAGE_RETURNED publish failed:", err));
-  }
-
-  return toGraphQL(result.Attributes as PackageItem, isGuardOnly(event));
-}
-
 // ─── Query.listForgottenPackages ─────────────────────────────────────────
 //
-// Packages waiting 3+ days, oldest first, with their escalation stage
-// (RECORDATORIO 3+, ADMINISTRACION 15+, POR_DEVOLVER 30+), the date they'll be
-// returned and how many reminders the resident got. Feeds the guard home and
-// the admin panel.
+// Packages waiting 3+ days, oldest first, with their stage (RECORDATORIO 3+,
+// ADMINISTRACION 15+) and how many reminders the resident got. The guard home
+// and the admin panel show the 15+ ones.
 
 async function listForgottenPackages(event: AppSyncResolverEvent<{ buildingId: string }>) {
   const { buildingId } = event.arguments;

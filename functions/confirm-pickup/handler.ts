@@ -91,7 +91,7 @@ const run = async (
     throw new ValidationError("Este paquete ya fue entregado.");
   }
   if (pkg.status === PackageStatus.DEVUELTO) {
-    throw new ValidationError("Package was returned");
+    throw new ValidationError("Este paquete ya no está en caseta.");
   }
 
   // ─── Validate proof of pickup ────────────────────────────────────────

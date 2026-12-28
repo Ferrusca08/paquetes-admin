@@ -38,7 +38,7 @@ export function SelectField({
   const [custom, setCustom] = useState('');
   const sheetKb = useSheetKeyboard();
 
-  // A value that came from OCR/dictation but isn't in the list still shows up.
+  // A value that came from OCR but isn't in the list still shows up.
   const list = value && !options.some((o) => norm(o) === norm(value)) ? [value, ...options] : options;
 
   const pick = (v: string) => {

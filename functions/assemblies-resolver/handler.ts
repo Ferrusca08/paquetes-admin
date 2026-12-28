@@ -161,7 +161,7 @@ async function currentResident(event: AppSyncResolverEvent<any>): Promise<Reside
   const buildingId = claim(event, "custom:buildingId");
   const residentId = claim(event, "custom:residentId");
   if (!callerGroups(event).includes("residentes") || !buildingId || !residentId) {
-    throw new UnauthorizedError("requires a resident account linked to a unit");
+    throw new UnauthorizedError("Tu cuenta no está vinculada a un departamento.");
   }
   const { Item } = await docClient.send(
     new GetCommand({ TableName: TABLE_NAME, Key: { PK: PK.building(buildingId), SK: SK.resident(residentId) } }),
@@ -406,17 +406,17 @@ async function getAssemblyResults(event: AppSyncResolverEvent<any>, buildingId: 
 // ─── Admin: assemblies ──────────────────────────────────────
 
 function normalizeAgenda(raw: any[]): AgendaItem[] {
-  if (!Array.isArray(raw) || raw.length === 0) throw new ValidationError("agenda needs at least one item");
-  if (raw.length > 30) throw new ValidationError("agenda: max 30 items");
+  if (!Array.isArray(raw) || raw.length === 0) throw new ValidationError("Agrega al menos un punto a la orden del día.");
+  if (raw.length > 30) throw new ValidationError("La orden del día admite hasta 30 puntos.");
   return raw.map((it, idx) => {
     const title = String(it?.title || "").trim();
-    if (title.length < 3) throw new ValidationError(`agenda item ${idx + 1}: title is required`);
+    if (title.length < 3) throw new ValidationError(`Punto ${idx + 1}: escribe el título.`);
     const labels: string[] = (Array.isArray(it.options) && it.options.length ? it.options : DEFAULT_OPTIONS)
       .map((l: unknown) => String(l).trim())
       .filter(Boolean);
-    if (labels.length < 2 || labels.length > 10) throw new ValidationError(`agenda item ${idx + 1}: 2–10 options`);
+    if (labels.length < 2 || labels.length > 10) throw new ValidationError(`Punto ${idx + 1}: pon entre 2 y 10 opciones.`);
     if (new Set(labels.map((l) => l.toLowerCase())).size !== labels.length) {
-      throw new ValidationError(`agenda item ${idx + 1}: duplicate options`);
+      throw new ValidationError(`Punto ${idx + 1}: hay opciones repetidas.`);
     }
     return {
       id: it.id && /^[\w-]{1,40}$/.test(it.id) ? it.id : generateId(),
@@ -431,15 +431,15 @@ function normalizeAgenda(raw: any[]): AgendaItem[] {
 function validQuorum(q: unknown, type: AssemblyType): number {
   if (q === undefined || q === null) return type === "EXTRAORDINARIA" ? 75 : 50;
   const n = Number(q);
-  if (!Number.isFinite(n) || n < 0 || n > 100) throw new ValidationError("quorumRequired must be 0–100");
+  if (!Number.isFinite(n) || n < 0 || n > 100) throw new ValidationError("El quórum debe estar entre 0 y 100.");
   return n;
 }
 
 async function createAssembly(event: AppSyncResolverEvent<any>, input: any) {
   if (!input?.buildingId) throw new ValidationError("buildingId is required");
   const title = String(input.title || "").trim();
-  if (title.length < 3) throw new ValidationError("title is required");
-  if (!input.scheduledAt || isNaN(Date.parse(input.scheduledAt))) throw new ValidationError("scheduledAt is required");
+  if (title.length < 3) throw new ValidationError("Escribe el título.");
+  if (!input.scheduledAt || isNaN(Date.parse(input.scheduledAt))) throw new ValidationError("Elige la fecha y la hora.");
   const type: AssemblyType = input.type === "EXTRAORDINARIA" ? "EXTRAORDINARIA" : "ORDINARIA";
   const ts = now();
   const id = generateId();
@@ -667,7 +667,7 @@ async function setUnitOwnership(buildingId: string, items: { unitId: string; own
   for (const it of items) {
     if (!units.has(it.unitId)) throw new NotFoundError("Unit", it.unitId);
     if (it.ownershipPct !== null && (!Number.isFinite(it.ownershipPct) || it.ownershipPct < 0 || it.ownershipPct > 100)) {
-      throw new ValidationError("ownershipPct must be 0–100");
+      throw new ValidationError("El indiviso debe estar entre 0 y 100.");
     }
   }
   for (const it of items) {

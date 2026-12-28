@@ -9,14 +9,17 @@
     "prebuild": "npm run clean",
     "test:isolation": "node --test --test-concurrency=1 tests/isolation.test.mjs",
     "test:modules": "node --test --test-concurrency=1 tests/modules.test.mjs",
-    "test:guardrails": "esbuild tests/assistant-guardrails.test.ts --bundle --platform=node --format=esm --log-level=warning --outfile=.test-build/guardrails.test.mjs && node --test .test-build/guardrails.test.mjs",
+    "test:guardrails": "esbuild tests/assistant-guardrails.test.ts --bundle --platform=node --format=esm --external:@aws-sdk/* --log-level=warning --outfile=.test-build/guardrails.test.mjs && node --test .test-build/guardrails.test.mjs",
     "test:alexa": "esbuild tests/alexa.test.ts --bundle --platform=node --format=esm --external:@aws-sdk/* --log-level=warning --outfile=.test-build/alexa.test.mjs && node --test .test-build/alexa.test.mjs",
+    "test:accounts": "esbuild tests/import-accounts.test.ts --bundle --platform=node --format=esm --external:@aws-sdk/* --log-level=warning --outfile=.test-build/import-accounts.test.mjs && TABLE_NAME=t USER_POOL_ID=p AWS_REGION=us-east-2 node --test .test-build/import-accounts.test.mjs",
+    "test:import": "node --test --test-concurrency=1 tests/import.test.mjs",
     "test:console": "node --test --test-concurrency=1 tests/console.test.mjs"
   },
   "devDependencies": {
     "@aws-sdk/client-cognito-identity-provider": "^3.1189.0",
     "@aws-sdk/client-cost-explorer": "^3.1196.0",
     "@aws-sdk/client-lambda": "^3.1194.0",
+    "@aws-sdk/client-ssm": "^3.1197.0",
     "@smithy/smithy-client": "^4.15.2",
     "@types/aws-lambda": "^8.10.145",
     "@types/node": "^22.0.0",

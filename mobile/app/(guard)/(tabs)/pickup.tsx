@@ -41,6 +41,7 @@ import { ACTION_BAR_SPACE, ActionBar, BigAction, Done, More, type DoneInfo } fro
 import { PageHeader, Button, Badge, PressableScale, Field, haptic, KeyboardAwareScrollView } from '../../../components/ui';
 import { SignaturePad } from '../../../components/SignaturePad';
 import { SelectField } from '../../../components/SelectField';
+import { unitKeyboard } from '../../../lib/residents';
 import { uploadToS3 } from '../../../lib/upload';
 import { fonts, colors, spacing, fontSize, radius } from '../../../lib/theme';
 
@@ -79,6 +80,11 @@ function matchUnitsLocally(all: UnitPickup[], query: string, skip: Set<string>):
     .replace(/\b(TORRE|DEPTO|DEPARTAMENTO|DEP|DPTO|EDIFICIO|NUMERO|NO)\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  // "Torre A" + "PH-2" or "101-A": compare the whole thing before splitting it.
+  const whole = all.filter((u) => normTxt(`${u.towerName ?? ''} ${u.unitNumber ?? ''}`) === normTxt(query));
+  if (whole.length) {
+    return whole.map((u) => ({ ...u, packages: u.packages.filter((p) => !skip.has(p.id)) })).filter((u) => u.packages.length > 0);
+  }
   const tokens = q.split(' ');
   let unitIdx = -1;
   for (let i = tokens.length - 1; i >= 0; i--) if (/\d/.test(tokens[i])) { unitIdx = i; break; }
@@ -143,6 +149,7 @@ export default function PickupScreen() {
   const [unit, setUnit] = useState('');
   const [towers, setTowers] = useState<string[]>([]);
   const [searching, setSearching] = useState(false);
+  const [unitKb, setUnitKb] = useState<'default' | 'number-pad'>('number-pad');
   const [units, setUnits] = useState<UnitPickup[] | null>(null);
 
   // Delivered in the last 15 days for the searched unit + the one being viewed.
@@ -178,6 +185,10 @@ export default function PickupScreen() {
   const [evidenceKey, setEvidenceKey] = useState<string | null>(null);
   const [uploadingEvidence, setUploadingEvidence] = useState(false);
   const [confirming, setConfirming] = useState(false);
+
+  useEffect(() => {
+    if (user?.buildingId) cacheGet<{ unitNumber?: string }[]>(`residents_${user.buildingId}`).then((c) => c && setUnitKb(unitKeyboard(c.data.map((r) => r.unitNumber))));
+  }, [user?.buildingId]);
 
   // Building towers for the dropdown (cached for offline use).
   useEffect(() => {
@@ -296,6 +307,10 @@ export default function PickupScreen() {
     if (c.length < 4) return;
     setSearching(true);
     setCodePkg(null);
+    // The photo and the name belong to the previous package.
+    setEvidenceUri(null);
+    setEvidenceKey(null);
+    setCodeReceiver('');
     try {
       const r = (await client.graphql({ query: verifyPickupCode, variables: { code: c } })) as {
         data: { verifyPickupCode: Pkg | null };
@@ -617,7 +632,7 @@ export default function PickupScreen() {
                 value={unit}
                 onChangeText={(t) => { setUnit(t.toUpperCase()); setUnits(null); setDelivered(null); }}
                 placeholder="Ej. 1003"
-        keyboardType="number-pad"
+                keyboardType={unitKb}
                 placeholderTextColor={colors.gray400}
                 returnKeyType="search"
                 onSubmitEditing={() => search()}

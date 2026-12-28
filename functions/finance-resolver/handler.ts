@@ -40,6 +40,7 @@ import type {
 import { ChargeStatus, ChargeType, PaymentMethod } from "../shared/types.js";
 import { NotFoundError, UnauthorizedError, ValidationError } from "../shared/errors.js";
 import { authorize, inModule, caller, canAdmin, requireResidentCaller, type Policy } from "../shared/authz.js";
+import { listBuildingResidents } from "../shared/accounts.js";
 import { generateId, now, generateSpeiReference } from "../shared/utils.js";
 
 import { withErrorLog } from "../shared/errlog.js";
@@ -59,6 +60,7 @@ const POLICY: Policy = inModule("FINANCE", {
   generateMonthlyCharges: "admin",
   registerPayment: "admin",
   applyLateFees: "admin",
+  setUnitFees: "admin",
   setChargeStatus: "admin",
   listCharges: "admin",
   listPayments: "admin",
@@ -122,6 +124,8 @@ const run = async (event: AppSyncResolverEvent): Promise<unknown> => {
       return registerPayment(args.input as RegisterPaymentInput, callerSub(event));
     case "applyLateFees":
       return applyLateFees(args.buildingId as string);
+    case "setUnitFees":
+      return setUnitFees(args.buildingId as string, args.items as UnitFeeInput[]);
     case "setChargeStatus":
       return setChargeStatus(args.input as SetChargeStatusInput, callerSub(event));
     case "listCharges": {
@@ -144,7 +148,7 @@ const run = async (event: AppSyncResolverEvent): Promise<unknown> => {
     case "getUnitBalance": {
       const c = caller(event);
       if (!(await canAdmin(c, args.buildingId as string))) await requireOwnUnit(event, args.unitId as string);
-      return getUnitBalance(args.buildingId as string, args.unitId as string);
+      return withFee(await getUnitBalance(args.buildingId as string, args.unitId as string));
     }
     case "listBalances":
       return listBalances(args.buildingId as string);
@@ -175,7 +179,14 @@ async function getFinanceConfig(buildingId: string): Promise<FinanceConfigItem |
 }
 
 async function setFinanceConfig(input: SetFinanceConfigInput, _caller: string): Promise<FinanceConfigItem> {
+  const between = (v: number | undefined | null, max: number) => v == null || (Number.isFinite(v) && v >= 0 && v <= max);
+  if (!(input.monthlyFee > 0) || input.monthlyFee > 1_000_000) throw new ValidationError("La cuota general no es válida.");
+  if (!between(input.gracePeriodDays, 90)) throw new ValidationError("Los días de gracia deben estar entre 0 y 90.");
+  if (!between(input.lateFeePercent, 100)) throw new ValidationError("El recargo debe estar entre 0 y 100%.");
+  const clabe = input.bankClabe?.replace(/\s/g, "");
+  if (clabe && !/^\d{18}$/.test(clabe)) throw new ValidationError("La CLABE debe tener 18 dígitos.");
   const timestamp = now();
+  const previous = await getFinanceConfig(input.buildingId);
   const item: FinanceConfigItem = {
     PK: PK.building(input.buildingId),
     SK: SK.financeConfig,
@@ -185,9 +196,9 @@ async function setFinanceConfig(input: SetFinanceConfigInput, _caller: string): 
     gracePeriodDays: input.gracePeriodDays ?? 10,
     lateFeePercent: input.lateFeePercent ?? 5,
     bankName: input.bankName,
-    bankClabe: input.bankClabe,
+    bankClabe: clabe || undefined,
     bankHolder: input.bankHolder,
-    createdAt: timestamp,
+    createdAt: previous?.createdAt ?? timestamp,
     updatedAt: timestamp,
   };
   await docClient.send(new PutCommand({ TableName: TABLE_NAME, Item: item }));
@@ -196,10 +207,19 @@ async function setFinanceConfig(input: SetFinanceConfigInput, _caller: string): 
 
 // ─── Charges ────────────────────────────────────────────────
 
-async function createCharge(input: CreateChargeInput): Promise<ChargeItem> {
-  const unitInfo = await getUnitInfo(input.buildingId, input.unitId);
-  const id = generateId();
+type UnitInfo = { towerName: string; unitNumber: string; residentName: string };
+
+/**
+ * `credit`: money the unit already had in its favor, applied to this charge.
+ * `id`: fixed id, so the same charge can't be created twice.
+ */
+async function createCharge(input: CreateChargeInput, opts: { credit?: number; id?: string; info?: UnitInfo } = {}): Promise<ChargeItem> {
+  if (!(input.amount > 0)) throw new ValidationError("El monto debe ser mayor a cero.");
+  const unitInfo = opts.info ?? (await getUnitInfo(input.buildingId, input.unitId));
+  const id = opts.id ?? generateId();
+  const credit = opts.credit ?? 0;
   const timestamp = now();
+  const covered = round2(Math.min(Math.max(0, credit), input.amount));
 
   const item: ChargeItem = {
     PK: PK.building(input.buildingId),
@@ -214,18 +234,19 @@ async function createCharge(input: CreateChargeInput): Promise<ChargeItem> {
     unitNumber: unitInfo.unitNumber,
     residentName: unitInfo.residentName,
     type: input.type,
-    status: ChargeStatus.PENDING,
+    status: covered <= 0 ? ChargeStatus.PENDING : covered >= input.amount ? ChargeStatus.PAID : ChargeStatus.PARTIAL,
     description: input.description,
     amount: input.amount,
     lateFee: 0,
     totalDue: input.amount,
     period: input.period,
     dueDate: input.dueDate,
-    paidAmount: 0,
+    paidAmount: covered,
+    ...(covered > 0 ? { paidAt: timestamp } : {}),
     createdAt: timestamp,
   };
 
-  await docClient.send(new PutCommand({ TableName: TABLE_NAME, Item: item }));
+  await docClient.send(new PutCommand({ TableName: TABLE_NAME, Item: item, ConditionExpression: "attribute_not_exists(PK)" }));
   await updateBalance(input.buildingId, input.unitId, input.amount, unitInfo);
   return item;
 }
@@ -235,55 +256,55 @@ async function generateMonthlyCharges(input: GenerateMonthlyChargesInput): Promi
   if (!config) throw new NotFoundError("FinanceConfig", input.buildingId);
 
   const units = await getAllUnits(input.buildingId);
+  // A negative balance is money in favor not tied to any charge. Use it here;
+  // otherwise whoever paid in advance shows as owing and gets a late fee.
+  const balances = await getAllBalances(input.buildingId);
+  const credit = new Map(balances.map((b) => [b.unitId, Math.max(0, -b.balance)]));
+  const charged = new Set((await getPeriodCharges(input.buildingId, input.period)).filter((c) => c.type === ChargeType.MONTHLY).map((c) => c.unitId));
+  const residentOf = new Map<string, string>();
+  for (const r of await listBuildingResidents(input.buildingId)) if (!residentOf.has(r.unitId)) residentOf.set(r.unitId, r.fullName);
+
   let count = 0;
-
-  for (const unit of units) {
-    const existing = await findCharge(input.buildingId, unit.id, input.period, "MONTHLY");
-    if (existing) continue;
-
-    await createCharge({
-      buildingId: input.buildingId,
-      unitId: unit.id,
-      type: ChargeType.MONTHLY,
-      description: `Cuota de mantenimiento ${input.period}`,
-      amount: config.monthlyFee,
-      dueDate: input.dueDate,
-      period: input.period,
-    });
-    count++;
-  }
+  const createFor = async (unit: UnitItem) => {
+    const amount = unit.monthlyFee ?? config.monthlyFee;
+    if (!(amount > 0) || charged.has(unit.id)) return;
+    try {
+      await createCharge(
+        {
+          buildingId: input.buildingId,
+          unitId: unit.id,
+          type: ChargeType.MONTHLY,
+          description: `Cuota de mantenimiento ${input.period}`,
+          amount,
+          dueDate: input.dueDate,
+          period: input.period,
+        },
+        {
+          credit: credit.get(unit.id),
+          id: `monthly-${input.period}-${unit.id}`,
+          info: { towerName: unit.towerName ?? "", unitNumber: unit.number, residentName: residentOf.get(unit.id) ?? "Sin residente" },
+        },
+      );
+      count++;
+    } catch (e) {
+      // Two people generated the same month at once: the first one counts.
+      if ((e as { name?: string }).name !== "ConditionalCheckFailedException") throw e;
+    }
+  };
+  // In groups: one by one, a building of 200+ apartments ran out of time halfway.
+  for (let i = 0; i < units.length; i += 15) await Promise.all(units.slice(i, i + 15).map(createFor));
   return count;
-}
-
-async function findCharge(
-  buildingId: string,
-  unitId: string,
-  period: string,
-  type: string
-): Promise<ChargeItem | undefined> {
-  const { Items } = await docClient.send(
-    new QueryCommand({
-      TableName: TABLE_NAME,
-      IndexName: GSI_NAMES.GSI1,
-      KeyConditionExpression: "gsi1pk = :pk AND begins_with(gsi1sk, :sk)",
-      ExpressionAttributeValues: {
-        ":pk": `UNIT#${unitId}`,
-        ":sk": `CHG#${period}`,
-      },
-    })
-  );
-  return (Items as ChargeItem[] | undefined)?.find((c) => c.type === type);
 }
 
 // ─── Payments ───────────────────────────────────────────────
 
 async function registerPayment(input: RegisterPaymentInput, registeredBy: string): Promise<PaymentItem> {
-  if (input.amount <= 0) throw new ValidationError("Amount must be positive");
+  if (!(input.amount > 0)) throw new ValidationError("El monto debe ser mayor a cero.");
 
   const unitInfo = await getUnitInfo(input.buildingId, input.unitId);
   const id = generateId();
   const timestamp = now();
-  const period = timestamp.slice(0, 7); // YYYY-MM
+  const period = mxToday().slice(0, 7); // the month in Mexico, not in UTC
 
   const item: PaymentItem = {
     PK: PK.building(input.buildingId),
@@ -308,45 +329,84 @@ async function registerPayment(input: RegisterPaymentInput, registeredBy: string
 
   await docClient.send(new PutCommand({ TableName: TABLE_NAME, Item: item }));
 
-  if (input.chargeId) {
-    await applyPaymentToCharge(input.buildingId, input.chargeId, input.amount, timestamp);
-  }
+  await settleCharges(input.buildingId, input.unitId, input.amount, input.chargeId, timestamp);
 
   await updateBalance(input.buildingId, input.unitId, -input.amount, unitInfo, timestamp);
   return item;
 }
 
-async function applyPaymentToCharge(
-  buildingId: string,
-  chargeId: string,
-  amount: number,
-  paidAt: string
-): Promise<void> {
-  const { Attributes } = await docClient.send(
-    new UpdateCommand({
-      TableName: TABLE_NAME,
-      Key: { PK: PK.building(buildingId), SK: SK.charge(chargeId) },
-      UpdateExpression: "SET paidAmount = paidAmount + :amt, paidAt = :at, #s = if_not_exists(#s, :pending)",
-      ExpressionAttributeNames: { "#s": "status" },
-      ExpressionAttributeValues: { ":amt": amount, ":at": paidAt, ":pending": ChargeStatus.PENDING },
-      ReturnValues: "ALL_NEW",
-    })
-  );
-  if (!Attributes) return;
-  const charge = Attributes as ChargeItem;
-  const newStatus =
-    charge.paidAmount >= charge.totalDue ? ChargeStatus.PAID : ChargeStatus.PARTIAL;
-  if (charge.status !== newStatus) {
-    await docClient.send(
-      new UpdateCommand({
-        TableName: TABLE_NAME,
-        Key: { PK: PK.building(buildingId), SK: SK.charge(chargeId) },
-        UpdateExpression: "SET #s = :s",
-        ExpressionAttributeNames: { "#s": "status" },
-        ExpressionAttributeValues: { ":s": newStatus },
-      })
-    );
+/**
+ * Applies a payment to what the unit owes: first the charge it was meant for,
+ * then the oldest ones. Whatever is left stays as money in favor (the balance
+ * goes negative). Without this, someone who paid two months at once kept one
+ * month open and got a late fee.
+ */
+async function settleCharges(buildingId: string, unitId: string, amount: number, firstId: string | undefined, paidAt: string) {
+  const open = (await allUnitCharges(unitId)).filter((c) => c.buildingId === buildingId && isOpen(c));
+  open.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const ids = [...new Set([...(firstId ? [firstId] : []), ...open.map((c) => c.id)])];
+  let left = round2(amount);
+  for (const id of ids) {
+    if (left <= 0) break;
+    left = round2(left - (await payCharge(buildingId, unitId, id, left, paidAt)));
   }
+}
+
+const isOpen = (c: ChargeItem) => c.status !== ChargeStatus.PAID && c.status !== ChargeStatus.WAIVED && c.totalDue - (c.paidAmount || 0) > 0;
+
+/** Pays up to `available` of one charge and returns how much it took. */
+async function payCharge(buildingId: string, unitId: string, chargeId: string, available: number, paidAt: string): Promise<number> {
+  const Key = { PK: PK.building(buildingId), SK: SK.charge(chargeId) };
+  for (let tries = 0; tries < 4; tries++) {
+    const { Item } = await docClient.send(new GetCommand({ TableName: TABLE_NAME, Key, ConsistentRead: true }));
+    const c = Item as ChargeItem | undefined;
+    if (!c || c.unitId !== unitId || !isOpen(c)) return 0;
+    const paid = c.paidAmount || 0;
+    const take = round2(Math.min(available, c.totalDue - paid));
+    const total = round2(paid + take);
+    try {
+      await docClient.send(
+        new UpdateCommand({
+          TableName: TABLE_NAME,
+          Key,
+          UpdateExpression: "SET paidAmount = :p, paidAt = :at, #s = :s",
+          // Someone else paid or changed it meanwhile → read it again.
+          ConditionExpression: "paidAmount = :was AND totalDue = :due",
+          ExpressionAttributeNames: { "#s": "status" },
+          ExpressionAttributeValues: {
+            ":p": total, ":at": paidAt, ":was": c.paidAmount, ":due": c.totalDue,
+            ":s": total >= c.totalDue ? ChargeStatus.PAID : ChargeStatus.PARTIAL,
+          },
+        })
+      );
+      return take;
+    } catch (e) {
+      if ((e as { name?: string }).name !== "ConditionalCheckFailedException") throw e;
+    }
+  }
+  throw new ValidationError("El cargo cambió mientras se registraba el pago. Intenta de nuevo.");
+}
+
+async function allUnitCharges(unitId: string): Promise<ChargeItem[]> {
+  const out: ChargeItem[] = [];
+  let nextToken: string | undefined;
+  do {
+    const r = await listUnitCharges(unitId, 200, nextToken);
+    out.push(...r.items);
+    nextToken = r.nextToken;
+  } while (nextToken);
+  return out;
+}
+
+async function getPeriodCharges(buildingId: string, period: string): Promise<ChargeItem[]> {
+  const out: ChargeItem[] = [];
+  let nextToken: string | undefined;
+  do {
+    const r = await listCharges({ buildingId, period, limit: 1000, nextToken });
+    out.push(...r.items);
+    nextToken = r.nextToken;
+  } while (nextToken);
+  return out;
 }
 
 // ─── Late Fees ──────────────────────────────────────────────
@@ -355,13 +415,14 @@ async function applyLateFees(buildingId: string): Promise<number> {
   const config = await getFinanceConfig(buildingId);
   if (!config) throw new NotFoundError("FinanceConfig", buildingId);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = mxToday();
   const charges = await getAllPendingCharges(buildingId);
   let count = 0;
 
   for (const charge of charges) {
     if (charge.status !== ChargeStatus.PENDING && charge.status !== ChargeStatus.PARTIAL) continue;
     if (charge.lateFee > 0) continue; // already applied
+    if (charge.openingBalance) continue; // the previous system already applied its own
 
     const due = new Date(charge.dueDate);
     const grace = new Date(due);
@@ -457,7 +518,7 @@ async function getUnitBalance(buildingId: string, unitId: string): Promise<UnitB
   return Item as UnitBalanceItem;
 }
 
-async function listBalances(buildingId: string) {
+async function getAllBalances(buildingId: string): Promise<UnitBalanceItem[]> {
   const balances: UnitBalanceItem[] = [];
   let lastKey: Record<string, unknown> | undefined;
   do {
@@ -472,6 +533,11 @@ async function listBalances(buildingId: string) {
     if (Items) balances.push(...(Items as UnitBalanceItem[]));
     lastKey = LastEvaluatedKey as Record<string, unknown> | undefined;
   } while (lastKey);
+  return balances;
+}
+
+async function listBalances(buildingId: string) {
+  const balances = await getAllBalances(buildingId);
 
   // Standing per unit, from its open charges.
   const grace = (await getFinanceConfig(buildingId))?.gracePeriodDays ?? 0;
@@ -492,6 +558,51 @@ async function listBalances(buildingId: string) {
       return { ...b, standing, overdueAmount: round2(o?.overdue ?? 0), openCharges: o?.count ?? 0 };
     }),
   };
+}
+
+// ─── Fee per apartment ──────────────────────────────────────
+
+interface UnitFeeInput {
+  unitId: string;
+  /** null = back to the building's general fee. */
+  monthlyFee?: number | null;
+}
+
+async function setUnitFees(buildingId: string, items: UnitFeeInput[]): Promise<number> {
+  if (!items?.length || items.length > 100) throw new ValidationError("Envía entre 1 y 100 departamentos.");
+  for (const i of items) {
+    if (i.monthlyFee != null && !(Number.isFinite(i.monthlyFee) && i.monthlyFee >= 0 && i.monthlyFee <= 1_000_000)) {
+      throw new ValidationError("La cuota no es válida.");
+    }
+  }
+  for (const i of items) {
+    const clear = i.monthlyFee == null;
+    await docClient
+      .send(
+        new UpdateCommand({
+          TableName: TABLE_NAME,
+          Key: { PK: PK.building(buildingId), SK: SK.unit(i.unitId) },
+          UpdateExpression: clear ? "REMOVE monthlyFee" : "SET monthlyFee = :f",
+          ConditionExpression: "attribute_exists(PK)",
+          ...(clear ? {} : { ExpressionAttributeValues: { ":f": round2(i.monthlyFee!) } }),
+        })
+      )
+      .catch((e) => {
+        if ((e as { name?: string }).name === "ConditionalCheckFailedException") throw new NotFoundError("Unit", i.unitId);
+        throw e;
+      });
+  }
+  return items.length;
+}
+
+/** Adds what this apartment pays each month (its own fee, or the general one). */
+async function withFee(b: UnitBalanceItem | null) {
+  if (!b) return b;
+  const [unit, config] = await Promise.all([
+    docClient.send(new GetCommand({ TableName: TABLE_NAME, Key: { PK: PK.building(b.buildingId), SK: SK.unit(b.unitId) } })),
+    getFinanceConfig(b.buildingId),
+  ]);
+  return { ...b, monthlyFee: (unit.Item as UnitItem | undefined)?.monthlyFee ?? config?.monthlyFee ?? null };
 }
 
 // ─── Charge status (manual) ─────────────────────────────────
@@ -777,7 +888,7 @@ async function listUnitPayments(
 // ─── Finance Summary ────────────────────────────────────────
 
 async function getFinanceSummary(buildingId: string, period: string) {
-  const { items: charges } = await listCharges({ buildingId, period, limit: 1000 });
+  const charges = await getPeriodCharges(buildingId, period);
   const grace = (await getFinanceConfig(buildingId))?.gracePeriodDays ?? 0;
 
   let totalCharged = 0;
@@ -884,11 +995,11 @@ async function createPaymentReceipt(event: AppSyncResolverEvent, input: CreatePa
   const key = input.uploadKey || "";
   const ext = key.split(".").pop()?.toLowerCase() || "";
   if (!key.startsWith(receiptPrefix(buildingId, residentId)) || key.includes("..") || !RECEIPT_EXT[ext]) {
-    throw new ValidationError("Invalid uploadKey");
+    throw new ValidationError("No reconocemos la foto del comprobante. Súbela de nuevo.");
   }
   const amount = Math.round(Number(input.amount) * 100) / 100;
   if (!(amount > 0) || amount > 1_000_000) throw new ValidationError("El monto no es válido.");
-  if (!YMD.test(input.paidDate || "")) throw new ValidationError("paidDate must be YYYY-MM-DD");
+  if (!YMD.test(input.paidDate || "")) throw new ValidationError("La fecha de pago no es válida.");
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(new Date());
   if (input.paidDate > today) throw new ValidationError("La fecha de pago no puede ser futura.");
   const method = input.method === PaymentMethod.DEPOSIT ? PaymentMethod.DEPOSIT : PaymentMethod.SPEI;
@@ -1062,8 +1173,7 @@ async function reviewPaymentReceipt(input: ReviewPaymentReceiptInput, reviewer: 
 
 /** Oldest unpaid charge of a unit, so an approved receipt settles it. */
 async function oldestOpenChargeId(unitId: string): Promise<string | undefined> {
-  const { items } = await listUnitCharges(unitId, 100);
-  return items
+  return (await allUnitCharges(unitId))
     .filter((c) => c.status === ChargeStatus.PENDING || c.status === ChargeStatus.OVERDUE || c.status === ChargeStatus.PARTIAL)
     .sort((x, y) => x.dueDate.localeCompare(y.dueDate))[0]?.id;
 }

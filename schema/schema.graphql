@@ -71,6 +71,8 @@ type Unit {
   towerId: ID!
   number: String!
   towerName: String
+  # This apartment's own fee (administrators only). Null = the general fee.
+  monthlyFee: Float
   createdAt: AWSDateTime!
 }
 
@@ -104,7 +106,7 @@ type Resident {
   # People who live with this resident (added by the resident in the app).
   # Used to match package labels addressed to them.
   householdNames: [String!]
-  # PUSH (gets notifications) | ACCOUNT (signed in, no push) | INVITED (never signed in) | NONE (no email)
+  # PUSH (gets notifications) | ACCOUNT (signed in, no push) | INVITED (never signed in) | CREATED (invitation not sent yet) | NONE (no email)
   appStatus: String
   createdAt: AWSDateTime!
 }
@@ -193,10 +195,11 @@ type Package {
   noticeVia: String
   noticeAt: AWSDateTime
   noticeBy: String
-  # Forgotten-package escalation: RECORDATORIO (3+ días) | ADMINISTRACION (15+) | POR_DEVOLVER (30+)
+  # How long it has waited: RECORDATORIO (3+ días) | ADMINISTRACION (15+)
   escalationStage: String
   reminderCount: Int
   lastReminderAt: AWSDateTime
+  # Legacy, no longer written (older app/panel versions still ask for them).
   returnedAt: AWSDateTime
   returnedByName: String
   returnReason: String
@@ -207,13 +210,13 @@ type Package {
   expiresAt: AWSDateTime
 }
 
-# A package waiting 3+ days, with its escalation stage.
+# A package waiting 3+ days.
 type ForgottenPackage {
   package: Package!
   daysWaiting: Int!
-  # RECORDATORIO | ADMINISTRACION | POR_DEVOLVER
+  # RECORDATORIO (3+) | ADMINISTRACION (15+)
   stage: String!
-  # YYYY-MM-DD (Mexico City): the day it becomes "por devolver".
+  # Legacy: packages are no longer returned (older app/panel versions ask for it).
   returnDate: String!
   reminderCount: Int!
   lastReminderAt: AWSDateTime
@@ -613,6 +616,8 @@ type Charge {
   statusChangedAt: AWSDateTime
   # Days past the due date + grace period while unpaid (0 = en tiempo).
   daysOverdue: Int
+  # Debt brought from the previous system: no automatic late fee.
+  openingBalance: Boolean
 }
 
 type Payment {
@@ -646,6 +651,8 @@ type UnitBalance {
   standing: String
   overdueAmount: Float
   openCharges: Int
+  # What the apartment pays each month (getUnitBalance only).
+  monthlyFee: Float
 }
 
 type ChargeConnection {
@@ -1085,6 +1092,58 @@ input SetFinanceConfigInput {
   bankHolder: String
 }
 
+input UnitFeeInput {
+  unitId: ID!
+  monthlyFee: Float
+}
+
+input ImportUnitsInput {
+  buildingId: ID!
+  # Date of the balances in the previous system (YYYY-MM-DD).
+  balanceDate: String!
+  # General fee, only if the building has no finance settings yet.
+  defaultFee: Float
+  units: [ImportUnitInput!]!
+}
+
+input ImportUnitInput {
+  tower: String!
+  number: String!
+  monthlyFee: Float
+  # Positive = owes, negative = in favor.
+  balance: Float
+  residents: [ImportResidentInput!]
+}
+
+input ImportResidentInput {
+  fullName: String!
+  phone: String
+  email: String
+}
+
+type ImportUnitsResult {
+  towers: Int!
+  units: Int!
+  residents: Int!
+  accounts: Int!
+  owed: Float!
+  inFavor: Float!
+  warnings: [ImportWarning!]!
+}
+
+type ImportWarning {
+  unit: String!
+  message: String!
+}
+
+type InvitationBatch {
+  sent: Int!
+  failed: Int!
+  pending: Int!
+  # Cognito's daily email limit was reached: continue tomorrow.
+  limitReached: Boolean!
+}
+
 input CreateChargeInput {
   buildingId: ID!
   unitId: ID!
@@ -1483,6 +1542,8 @@ type TenantDetail {
   openTickets: Int!
   lastErrorAt: AWSDateTime
   month: String!
+  # Accounts created by an import whose invitation has not been sent.
+  pendingInvites: Int!
   history: [UsageMonth!]!
   errors: [ErrorLog!]!
   tickets: [SupportTicket!]!
@@ -1707,7 +1768,6 @@ type Mutation {
   # Resident: the shared slip stops working (the old link/QR is rejected).
   revokePackagePickupShare(buildingId: ID!, packageId: ID!): Boolean!
   markPackageNoticed(buildingId: ID!, packageIds: [ID!]!, via: String!): Boolean!
-  markPackageReturned(buildingId: ID!, packageId: ID!, reason: String): Package!
 
   # --- OCR ---
   processLabel(input: ProcessLabelInput!): OCRResult!
@@ -1722,6 +1782,11 @@ type Mutation {
   updateBuilding(input: UpdateBuildingInput!): Building!
   deleteBuilding(id: ID!): ID!
   setBuildingPlan(input: SetBuildingPlanInput!): Building!               # superadmin
+  # Moving in from another system: towers, apartments, residents, fees and opening
+  # balances. Up to 20 apartments per call; repeating a call changes nothing.  # superadmin
+  importUnits(input: ImportUnitsInput!): ImportUnitsResult!
+  # Emails the accounts created by importUnits, up to 25 per call.  # superadmin
+  sendPendingInvitations(buildingId: ID!, limit: Int): InvitationBatch!
 
   createTower(input: CreateTowerInput!): Tower!
   deleteTower(buildingId: ID!, towerId: ID!): ID!
@@ -1788,6 +1853,8 @@ type Mutation {
   generateMonthlyCharges(input: GenerateMonthlyChargesInput!): Int!
   registerPayment(input: RegisterPaymentInput!): Payment!
   applyLateFees(buildingId: ID!): Int!
+  # Fee of each apartment; monthlyFee null = back to the general fee. Returns how many changed.
+  setUnitFees(buildingId: ID!, items: [UnitFeeInput!]!): Int!
   getReceiptUploadUrl(fileExtension: String!): ReceiptUpload!
   createPaymentReceipt(input: CreatePaymentReceiptInput!): PaymentReceipt!
   reviewPaymentReceipt(input: ReviewPaymentReceiptInput!): PaymentReceipt!
@@ -1827,5 +1894,5 @@ type Subscription {
     @aws_subscribe(mutations: ["confirmPickup"])
 
   onMyPackageUpdated(residentId: ID!): Package
-    @aws_subscribe(mutations: ["registerPackage", "confirmPickup", "markPackageReturned"])
+    @aws_subscribe(mutations: ["registerPackage", "confirmPickup"])
 }

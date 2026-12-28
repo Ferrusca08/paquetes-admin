@@ -387,8 +387,10 @@ export function Field({
 }
 
 export function Segmented<T extends string>({ options, value, onChange }: { options: { value: T; label: string; count?: number }[]; value: T; onChange: (v: T) => void }) {
+  // Four options don't fit in equal parts on a small phone: each takes what its text needs.
+  const tight = options.length > 3;
   return (
-    <View style={styles.seg} accessibilityRole="tablist">
+    <View style={[styles.seg, tight && { gap: 0 }]} accessibilityRole="tablist">
       {options.map((o) => {
         const on = o.value === value;
         return (
@@ -398,11 +400,11 @@ export function Segmented<T extends string>({ options, value, onChange }: { opti
               if (!on) haptic('select');
               onChange(o.value);
             }}
-            style={[styles.segBtn, on && styles.segOn]}
+            style={[styles.segBtn, tight && styles.segTight, on && styles.segOn]}
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
           >
-            <Text style={[styles.segText, on && styles.segTextOn]} numberOfLines={1}>{o.label}</Text>
+            <Text style={[styles.segText, tight && { fontSize: fontSize.sm }, on && styles.segTextOn]} numberOfLines={1}>{o.label}</Text>
             {o.count != null && o.count > 0 ? (
               <View style={[styles.segCount, on && { backgroundColor: colors.primary }]}>
                 <Text style={[styles.segCountText, on && { color: colors.white }]}>{o.count}</Text>
@@ -782,6 +784,7 @@ const styles = StyleSheet.create({
 
   seg: { flexDirection: 'row', backgroundColor: colors.gray100, borderRadius: radius.md, padding: 4, gap: 4 },
   segBtn: { flex: 1, minHeight: 44, borderRadius: 9, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, paddingHorizontal: 8 },
+  segTight: { flexGrow: 1, flexShrink: 1, flexBasis: 'auto', paddingHorizontal: 6, gap: 4 },
   segOn: { backgroundColor: colors.white, ...shadow.card },
   segText: { fontSize: fontSize.sm + 1, fontWeight: '600', color: colors.gray500 },
   segTextOn: { color: colors.text },

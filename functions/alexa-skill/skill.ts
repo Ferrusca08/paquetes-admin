@@ -134,7 +134,7 @@ async function book(intent: any, who: Identity, me: Me, s: Session, deps: Deps) 
   const listed = await deps.tool(who, me, "amenidades", {});
   const bad = errorOf(listed);
   if (bad) return answer(bad, s);
-  const all = ((listed.result as Amenity[]) ?? []).filter((a) => a.estado !== "OUT_OF_SERVICE");
+  const all = ((listed.result as Amenity[]) ?? []).filter((a) => a.estado !== "OUT_OF_SERVICE" && a.estado !== "fuera de servicio");
   if (!all.length) return answer("Tu edificio todavía no tiene amenidades para reservar.", s);
   const names = () => joinEs(all.slice(0, 6).map((a) => clean(a.nombre)));
 

@@ -4,7 +4,7 @@
  * opens the list (with the reason for any record the server rejected).
  */
 import { useState } from 'react';
-import { View, Text, StyleSheet, Modal, Pressable, ScrollView, ActivityIndicator } from 'react-native';
+import { Alert, View, Text, StyleSheet, Modal, Pressable, ScrollView, ActivityIndicator } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { useOffline, syncNow, discardJob, type Job } from '../lib/offline';
@@ -80,7 +80,7 @@ export function OfflineBanner() {
                     </Text>
                   </View>
                   {j.failed && (
-                    <Pressable onPress={() => discardJob(j.id)} hitSlop={8} style={styles.discard} accessibilityRole="button" accessibilityLabel="Descartar">
+                    <Pressable onPress={() => Alert.alert('¿Descartar este registro?', `${JOB_UI[j.kind].title} · ${j.label}. No se enviará y no se puede recuperar.`, [{ text: 'Conservar', style: 'cancel' }, { text: 'Descartar', style: 'destructive', onPress: () => discardJob(j.id) }])} hitSlop={8} style={styles.discard} accessibilityRole="button" accessibilityLabel="Descartar">
                       <Feather name="x" size={18} color={colors.gray500} />
                     </Pressable>
                   )}

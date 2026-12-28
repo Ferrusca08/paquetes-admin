@@ -170,7 +170,6 @@ locals {
     "Query-listForgottenPackages"       = { type = "Query", field = "listForgottenPackages" }
     "Mutation-markPackageNoticed"       = { type = "Mutation", field = "markPackageNoticed" }
     # Mutations
-    "Mutation-markPackageReturned"   = { type = "Mutation", field = "markPackageReturned" }
     "Mutation-parsePackageDictation" = { type = "Mutation", field = "parsePackageDictation" }
   }
 
@@ -184,19 +183,22 @@ locals {
     "Query-listResidents"   = { type = "Query", field = "listResidents" }
     "Query-searchResidents" = { type = "Query", field = "searchResidents" }
     # Mutations
-    "Mutation-createBuilding"    = { type = "Mutation", field = "createBuilding" }
-    "Mutation-updateBuilding"    = { type = "Mutation", field = "updateBuilding" }
-    "Mutation-deleteBuilding"    = { type = "Mutation", field = "deleteBuilding" }
-    "Mutation-setBuildingPlan"   = { type = "Mutation", field = "setBuildingPlan" }
-    "Mutation-createTower"       = { type = "Mutation", field = "createTower" }
-    "Mutation-deleteTower"       = { type = "Mutation", field = "deleteTower" }
-    "Mutation-createUnit"        = { type = "Mutation", field = "createUnit" }
-    "Mutation-deleteUnit"        = { type = "Mutation", field = "deleteUnit" }
-    "Mutation-createResident"    = { type = "Mutation", field = "createResident" }
-    "Mutation-updateResident"    = { type = "Mutation", field = "updateResident" }
-    "Mutation-deleteResident"    = { type = "Mutation", field = "deleteResident" }
-    "Mutation-resendInvitation"  = { type = "Mutation", field = "resendInvitation" }
-    "Mutation-registerPushToken" = { type = "Mutation", field = "registerPushToken" }
+    "Mutation-createBuilding"  = { type = "Mutation", field = "createBuilding" }
+    "Mutation-updateBuilding"  = { type = "Mutation", field = "updateBuilding" }
+    "Mutation-deleteBuilding"  = { type = "Mutation", field = "deleteBuilding" }
+    "Mutation-setBuildingPlan" = { type = "Mutation", field = "setBuildingPlan" }
+    # Moving a condominium in from another system (UrbantIA console)
+    "Mutation-importUnits"            = { type = "Mutation", field = "importUnits" }
+    "Mutation-sendPendingInvitations" = { type = "Mutation", field = "sendPendingInvitations" }
+    "Mutation-createTower"            = { type = "Mutation", field = "createTower" }
+    "Mutation-deleteTower"            = { type = "Mutation", field = "deleteTower" }
+    "Mutation-createUnit"             = { type = "Mutation", field = "createUnit" }
+    "Mutation-deleteUnit"             = { type = "Mutation", field = "deleteUnit" }
+    "Mutation-createResident"         = { type = "Mutation", field = "createResident" }
+    "Mutation-updateResident"         = { type = "Mutation", field = "updateResident" }
+    "Mutation-deleteResident"         = { type = "Mutation", field = "deleteResident" }
+    "Mutation-resendInvitation"       = { type = "Mutation", field = "resendInvitation" }
+    "Mutation-registerPushToken"      = { type = "Mutation", field = "registerPushToken" }
     # Guards (Cognito-only staff users)
     "Query-listGuards"               = { type = "Query", field = "listGuards" }
     "Query-listGuardNames"           = { type = "Query", field = "listGuardNames" }
@@ -332,6 +334,7 @@ locals {
     "Mutation-createPaymentReceipt"   = { type = "Mutation", field = "createPaymentReceipt" }
     "Mutation-reviewPaymentReceipt"   = { type = "Mutation", field = "reviewPaymentReceipt" }
     "Mutation-setChargeStatus"        = { type = "Mutation", field = "setChargeStatus" }
+    "Mutation-setUnitFees"            = { type = "Mutation", field = "setUnitFees" }
   }
 }
 

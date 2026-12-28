@@ -21,13 +21,16 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "UrbantIA necesita acceso a la cámara para tomar fotos de etiquetas y evidencia de entrega."
+          "cameraPermission": "UrbantIA necesita acceso a la cámara para tomar fotos de etiquetas y evidencia de entrega.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "UrbantIA necesita acceso a tus fotos para adjuntar evidencias y comprobantes de pago."
+          "photosPermission": "UrbantIA necesita acceso a tus fotos para adjuntar evidencias y comprobantes de pago.",
+          "microphonePermission": false
         }
       ],
       [
@@ -40,16 +43,6 @@
         }
       ],
       "expo-status-bar",
-      [
-        "expo-speech-recognition",
-        {
-          "microphonePermission": "UrbantIA necesita el micrófono para dictar los datos de los paquetes.",
-          "speechRecognitionPermission": "UrbantIA usa el reconocimiento de voz para llenar el registro de paquetes por dictado.",
-          "androidSpeechServicePackages": [
-            "com.google.android.googlequicksearchbox"
-          ]
-        }
-      ],
       "expo-font",
       "expo-sharing"
     ]

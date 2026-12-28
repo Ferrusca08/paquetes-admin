@@ -12,7 +12,7 @@ const PACKAGE_FIELDS = /* GraphQL */ `
   pickupCode registeredBy receivedByName deliveredBy deliveredByName deliveredAt
   notifiedAt noticeVia noticeAt residentReachable createdAt updatedAt expiresAt
   shareToken sharedPickerName
-  escalationStage reminderCount returnedAt returnedByName returnReason
+  escalationStage reminderCount
 `;
 
 // Same as PACKAGE_FIELDS but WITHOUT pickupCode — the pickup code must only
@@ -24,10 +24,17 @@ const GUARD_PACKAGE_FIELDS = /* GraphQL */ `
   labelPhotoKey evidencePhotoKey
   registeredBy receivedByName deliveredBy deliveredByName deliveredAt
   notifiedAt createdAt updatedAt expiresAt
-  escalationStage reminderCount returnedAt returnedByName returnReason
+  escalationStage reminderCount
 `;
 
 // ─── Queries ─────────────────────────────────────────────────
+
+/** Only what the caseta home counts. */
+export const countPackagesByStatus = /* GraphQL */ `
+  query CountPackagesByStatus($buildingId: ID!, $status: PackageStatus!, $limit: Int) {
+    listPackagesByStatus(buildingId: $buildingId, status: $status, limit: $limit) { items { id createdAt deliveredAt } }
+  }
+`;
 
 export const listPackagesByStatus = /* GraphQL */ `
   query ListPackagesByStatus(
@@ -93,8 +100,9 @@ export const listTowers = /* GraphQL */ `
 `;
 
 export const listResidents = /* GraphQL */ `
-  query ListResidents($buildingId: ID!, $limit: Int) {
-    listResidents(buildingId: $buildingId, limit: $limit) {
+  query ListResidents($buildingId: ID!, $limit: Int, $nextToken: String) {
+    listResidents(buildingId: $buildingId, limit: $limit, nextToken: $nextToken) {
+      nextToken
       items {
         id buildingId towerId unitId
         fullName phone email towerName unitNumber householdNames createdAt
@@ -230,14 +238,6 @@ export const listGuardNames = /* GraphQL */ `
   }
 `;
 
-export const markPackageReturned = /* GraphQL */ `
-  mutation MarkPackageReturned($buildingId: ID!, $packageId: ID!, $reason: String) {
-    markPackageReturned(buildingId: $buildingId, packageId: $packageId, reason: $reason) {
-      ${GUARD_PACKAGE_FIELDS}
-    }
-  }
-`;
-
 export const getUploadUrl = /* GraphQL */ `
   mutation GetUploadUrl($input: GetUploadUrlInput!) {
     getUploadUrl(input: $input) {
@@ -249,16 +249,6 @@ export const getUploadUrl = /* GraphQL */ `
 export const processLabel = /* GraphQL */ `
   mutation ProcessLabel($input: ProcessLabelInput!) {
     processLabel(input: $input) {
-      suggestedName suggestedTowerName suggestedUnitNumber
-      suggestedTrackingNumber suggestedCarrier nameCandidates rawText confidence
-    }
-  }
-`;
-
-// Voice dictation → structured package fields (Claude on Bedrock).
-export const parsePackageDictation = /* GraphQL */ `
-  mutation ParsePackageDictation($buildingId: ID!, $text: String!) {
-    parsePackageDictation(buildingId: $buildingId, text: $text) {
       suggestedName suggestedTowerName suggestedUnitNumber
       suggestedTrackingNumber suggestedCarrier nameCandidates rawText confidence
     }
@@ -737,7 +727,7 @@ export const listForgottenPackages = /* GraphQL */ `
   query ListForgottenPackages($buildingId: ID!) {
     listForgottenPackages(buildingId: $buildingId) {
       package { id unitId residentId residentName recipientName towerName unitNumber carrier trackingNumber createdAt }
-      daysWaiting stage returnDate reminderCount lastReminderAt residentPhone residentHasApp
+      daysWaiting stage reminderCount lastReminderAt residentPhone residentHasApp
     }
   }
 `;

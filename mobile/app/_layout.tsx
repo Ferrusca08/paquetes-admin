@@ -13,7 +13,8 @@ import {
   appSignOut,
   saveAdminBuilding,
 } from '../lib/hooks/useAuth';
-import { setupPushNotifications } from '../lib/notifications';
+import { removePushToken, setupPushNotifications } from '../lib/notifications';
+import { useNotificationOpen } from '../lib/openNotification';
 import { installGlobalErrorHandler, setErrorContext } from '../lib/errors';
 
 installGlobalErrorHandler();
@@ -44,6 +45,7 @@ export default function RootLayout() {
   };
 
   const signOut = async () => {
+    if (user?.role === 'RESIDENT' && user.residentId && user.buildingId) await removePushToken(user.residentId, user.buildingId);
     await appSignOut();
     setUser(null);
   };
@@ -82,6 +84,8 @@ export default function RootLayout() {
     });
     return () => unsubscribe();
   }, []);
+
+  useNotificationOpen(user, !isLoading && segments[0] === '(resident)');
 
   // Failures reported to UrbantIA carry the building and the screen.
   useEffect(() => {

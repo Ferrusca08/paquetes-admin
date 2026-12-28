@@ -13,6 +13,7 @@
  * so retrying after a dropped connection never creates a duplicate.
  */
 import { getOnDutyName } from './onDuty';
+import { isFault } from './errors';
 import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
@@ -157,9 +158,10 @@ function dropPhoto(uri?: string) {
 
 // ─── Public API ─────────────────────────────────────────────────────────────
 
-export async function enqueueRegister(job: Omit<RegisterJob, 'kind' | 'id' | 'createdAt' | 'attempts'>) {
+/** `id`: pass the one already used online, if the connection dropped halfway (avoids duplicates). */
+export async function enqueueRegister(job: Omit<RegisterJob, 'kind' | 'id' | 'createdAt' | 'attempts'> & { id?: string }) {
   await load();
-  const id = uuid();
+  const id = job.id ?? uuid();
   queue.push({
     staffName: getOnDutyName(),
     ...job,
@@ -186,9 +188,9 @@ export async function enqueuePickup(job: Omit<PickupJob, 'kind' | 'id' | 'create
  */
 type NewJob<T> = T extends unknown ? Omit<T, 'id' | 'createdAt' | 'attempts'> : never;
 
-export async function enqueueVisit(job: NewJob<VisitJob>) {
+export async function enqueueVisit(job: NewJob<VisitJob>, id: string = uuid()) {
   await load();
-  queue.push({ staffName: getOnDutyName(), ...job, id: uuid(), createdAt: new Date().toISOString(), attempts: 0 } as Job);
+  queue.push({ staffName: getOnDutyName(), ...job, id, createdAt: new Date().toISOString(), attempts: 0 } as Job);
   await persist();
   syncNow();
 }
@@ -284,6 +286,8 @@ export async function syncNow() {
       } catch (e: any) {
         j.attempts += 1;
         if (isNetworkError(e)) break; // still offline: stop, retry later
+        // The server itself failed (not a rejection): try again later, a few times.
+        if (isFault(e) && j.attempts < 5) { await persist(); continue; }
         j.failed = String(e?.errors?.[0]?.message ?? e?.message ?? 'Error').replace(/^.*?:\s*(?=[A-ZÁÉÍÓÚ])/, '');
       }
       await persist();

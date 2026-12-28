@@ -241,6 +241,7 @@ async function consoleTenant(event: AppSyncResolverEvent<{ buildingId: string; m
   return {
     ...(await summary(b, current)),
     month,
+    pendingInvites: (await countPrefix(buildingId, "RES#", "invitePending")).withField,
     history,
     errors: (await errorsPage(buildingId, 25)).items,
     tickets: await ticketsOf(buildingId),

@@ -5,9 +5,8 @@
  * picked up (see shared/forgotten.ts):
  *
  *   day 3+   push reminder to the resident, every REMIND_EVERY_DAYS days
- *   day 15+  the reminder says when the package will be returned ("último aviso");
- *            the package appears in the admin panel / guard home as forgotten
- *   day 30+  final notice: the guard is asked to return it to the carrier
+ *   day 15+  the package appears in the admin panel / guard home as "más de
+ *            15 días en caseta"; the resident keeps getting reminders
  *
  * Each package records reminderCount / lastReminderAt / escalationStage so a
  * resident is never nagged daily and the panel can show what was done.
@@ -19,11 +18,12 @@
 import { ScanCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { SNSClient, PublishCommand } from "@aws-sdk/client-sns";
 import { docClient } from "../shared/dynamo-client.js";
-import { TABLE_NAME } from "../shared/constants.js";
+import { TABLE_NAME, PACKAGE_TTL_DAYS } from "../shared/constants.js";
 import type { PackageItem } from "../shared/types.js";
 import { PackageStatus } from "../shared/types.js";
-import { FIRST_REMINDER_DAYS, daysWaiting, forgottenStage, reminderDue, returnDate } from "../shared/forgotten.js";
+import { FIRST_REMINDER_DAYS, daysWaiting, forgottenStage, reminderDue } from "../shared/forgotten.js";
 
+import { ttlEpoch } from "../shared/utils.js";
 import { buildingStatus } from "../shared/modules.js";
 
 const sns = new SNSClient({});
@@ -58,13 +58,28 @@ export const handler = async (): Promise<void> => {
   let reminded = 0;
   let escalated = 0;
   for (const pkg of pending) {
+    // A package still in the booth must never expire from the table.
+    if ((pkg.ttl ?? Infinity) < Math.floor(now / 1000) + 30 * 86400) {
+      await docClient
+        .send(
+          new UpdateCommand({
+            TableName: TABLE_NAME,
+            Key: { PK: pkg.PK, SK: pkg.SK },
+            UpdateExpression: "SET #ttl = :ttl",
+            ConditionExpression: "attribute_exists(PK)",
+            ExpressionAttributeNames: { "#ttl": "ttl" },
+            ExpressionAttributeValues: { ":ttl": ttlEpoch(PACKAGE_TTL_DAYS) },
+          }),
+        )
+        .catch((err) => console.error(`[reminder] could not extend ${pkg.id}:`, err));
+    }
     // Suspended buildings get no reminders until UrbantIA reactivates them.
     if ((await buildingStatus(pkg.buildingId)) === "SUSPENDED") continue;
     const days = daysWaiting(pkg.createdAt, now);
     const stage = forgottenStage(days);
     const due = reminderDue(days, pkg.lastReminderAt, now);
     const stageChanged = stage !== (pkg.escalationStage ?? "NINGUNO");
-    // Reaching the 15- or 30-day stage always notifies ("último aviso" / final notice).
+    // Reaching 15 days always notifies.
     const notify = due || (stageChanged && stage !== "RECORDATORIO");
     if (!notify && !stageChanged) continue;
 
@@ -84,7 +99,6 @@ export const handler = async (): Promise<void> => {
               unitNumber: pkg.unitNumber,
               daysWaiting: days,
               stage,
-              returnDate: returnDate(pkg.createdAt),
             }),
           }),
         );
@@ -106,7 +120,7 @@ export const handler = async (): Promise<void> => {
             stageChanged ? "escalatedAt = :ts" : "",
             notify ? "lastReminderAt = :ts, reminderCount = if_not_exists(reminderCount, :zero) + :one" : "",
           ].filter(Boolean).join(", "),
-          // Picked up / returned meanwhile → leave it alone.
+          // Picked up meanwhile → leave it alone.
           ConditionExpression: "#st IN (:recibido, :notificado)",
           ExpressionAttributeNames: { "#st": "status" },
           ExpressionAttributeValues: {

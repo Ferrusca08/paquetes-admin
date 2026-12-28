@@ -20,8 +20,6 @@ import {
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import {
-  CognitoIdentityProviderClient,
-  AdminCreateUserCommand,
   AdminAddUserToGroupCommand,
   ListUsersInGroupCommand,
   AdminDeleteUserCommand,
@@ -68,16 +66,12 @@ import { NotFoundError, ValidationError } from "../shared/errors.js";
 import { generateId, now, normalizeName } from "../shared/utils.js";
 import { MODULES, planOf, isModule, forgetPlan, type BuildingPlan } from "../shared/modules.js";
 
+import { unlinkResident } from "../shared/alexa-links.js";
 import { withErrorLog } from "../shared/errlog.js";
+import { changeLoginEmail, cognito, GROUP_GUARDS, GROUP_RESIDENTS, USER_POOL_ID, inviteResident, provisionUser, residentLogin } from "./users.js";
+import { importUnits, sendPendingInvitations, type ImportUnitsInput } from "./import.js";
 const s3 = new S3Client({});
 const sns = new SNSClient({});
-
-// ─── Cognito (user provisioning) ────────────────────────────────────────────
-const REGION = process.env.AWS_REGION || "us-east-1";
-const USER_POOL_ID = process.env.USER_POOL_ID || "";
-const GROUP_RESIDENTS = "residentes";
-const GROUP_GUARDS = "guardias";
-const cognito = new CognitoIdentityProviderClient({ region: REGION });
 
 // Who may call each field (deny by default — see shared/authz.ts).
 export const POLICY: Policy = {
@@ -133,52 +127,9 @@ export const POLICY: Policy = {
   createBuilding: "superadmin",
   setBuildingPlan: { rule: "superadmin" },
   deleteBuilding: "superadmin",
+  importUnits: "superadmin",
+  sendPendingInvitations: "superadmin",
 };
-
-/**
- * Creates a Cognito login and assigns it to a group. Returns the user's sub.
- * Sends an invitation email with a temporary password (COGNITO_DEFAULT email).
- */
-async function provisionUser(opts: {
-  email: string;
-  phone?: string | null;
-  fullName: string;
-  group: string;
-  attributes?: Record<string, string | undefined>;
-}): Promise<string> {
-  if (!USER_POOL_ID) {
-    throw new Error("USER_POOL_ID is not configured");
-  }
-  const userAttributes: { Name: string; Value: string }[] = [
-    { Name: "email", Value: opts.email },
-    { Name: "email_verified", Value: "true" },
-    { Name: "name", Value: opts.fullName },
-  ];
-  // phone_number must be E.164 (e.g. +5215512345678) or Cognito rejects it.
-  if (opts.phone && /^\+\d{8,15}$/.test(opts.phone)) {
-    userAttributes.push({ Name: "phone_number", Value: opts.phone });
-  }
-  for (const [k, v] of Object.entries(opts.attributes || {})) {
-    if (v) userAttributes.push({ Name: k, Value: v });
-  }
-  const created = await cognito.send(
-    new AdminCreateUserCommand({
-      UserPoolId: USER_POOL_ID,
-      Username: opts.email,
-      UserAttributes: userAttributes,
-      DesiredDeliveryMediums: ["EMAIL"],
-    }),
-  );
-  await cognito.send(
-    new AdminAddUserToGroupCommand({
-      UserPoolId: USER_POOL_ID,
-      Username: opts.email,
-      GroupName: opts.group,
-    }),
-  );
-  const sub = created.User?.Attributes?.find((a) => a.Name === "sub")?.Value;
-  return sub || opts.email;
-}
 
 const run = async (event: AppSyncResolverEvent<any>) => {
   const field = event.info.fieldName;
@@ -223,6 +174,12 @@ const run = async (event: AppSyncResolverEvent<any>) => {
       return deleteBuilding(event);
     case "setBuildingPlan":
       return setBuildingPlan(event);
+    case "importUnits":
+      return importUnits((event.arguments as { input: ImportUnitsInput }).input);
+    case "sendPendingInvitations": {
+      const a = event.arguments as { buildingId: string; limit?: number };
+      return sendPendingInvitations(a.buildingId, a.limit);
+    }
 
     // ─── Tower Mutations ─────────────────────────────────────────────
     case "createTower":
@@ -634,6 +591,16 @@ async function deleteTower(
   event: AppSyncResolverEvent<{ buildingId: string; towerId: string }>,
 ) {
   const { buildingId, towerId } = event.arguments;
+  const units = await docClient.send(
+    new QueryCommand({
+      TableName: TABLE_NAME,
+      IndexName: GSI_NAMES.GSI1,
+      KeyConditionExpression: "gsi1pk = :pk AND begins_with(gsi1sk, :sk)",
+      ExpressionAttributeValues: { ":pk": `TWR#${towerId}`, ":sk": "UNIT#" },
+      Limit: 1,
+    }),
+  );
+  if (units.Items?.length) throw new ValidationError("La torre todavía tiene departamentos.");
   await docClient.send(
     new DeleteCommand({
       TableName: TABLE_NAME,
@@ -656,6 +623,9 @@ async function listUnits(
   }>,
 ) {
   const { buildingId, towerId, limit = 100, nextToken } = event.arguments;
+  // What each apartment pays is for the administration only.
+  const c = caller(event);
+  const fees = c.isAdmin || c.isSuperAdmin;
 
   // If towerId is provided, query GSI1 for units in that tower
   if (towerId) {
@@ -678,6 +648,7 @@ async function listUnits(
       items: (result.Items as UnitItem[]).map((u) => ({
         id: u.id, buildingId: u.buildingId, towerId: u.towerId, number: u.number,
         towerName: u.towerName, createdAt: u.createdAt,
+        ...(fees ? { monthlyFee: u.monthlyFee ?? null } : {}),
       })),
       nextToken: result.LastEvaluatedKey
         ? Buffer.from(JSON.stringify(result.LastEvaluatedKey)).toString("base64url")
@@ -705,6 +676,7 @@ async function listUnits(
     items: (result.Items as UnitItem[]).map((u) => ({
       id: u.id, buildingId: u.buildingId, towerId: u.towerId, number: u.number,
       towerName: u.towerName, createdAt: u.createdAt,
+        ...(fees ? { monthlyFee: u.monthlyFee ?? null } : {}),
     })),
     nextToken: result.LastEvaluatedKey
       ? Buffer.from(JSON.stringify(result.LastEvaluatedKey)).toString("base64url")
@@ -751,6 +723,11 @@ async function deleteUnit(
   event: AppSyncResolverEvent<{ buildingId: string; unitId: string }>,
 ) {
   const { buildingId, unitId } = event.arguments;
+  if ((await listBuildingResidents(buildingId)).some((r) => r.unitId === unitId)) {
+    throw new ValidationError("El departamento todavía tiene residentes.");
+  }
+  const bal = await docClient.send(new GetCommand({ TableName: TABLE_NAME, Key: { PK: PK.building(buildingId), SK: SK.balance(unitId) } }));
+  if (bal.Item?.balance) throw new ValidationError("El departamento todavía tiene saldo.");
   await docClient.send(
     new DeleteCommand({
       TableName: TABLE_NAME,
@@ -793,10 +770,13 @@ async function listResidents(
       householdNames: household.get(r.id) ?? [],
       // PUSH: gets notifications · ACCOUNT: signed in but no push (sees the
       // code only if they open the app) · INVITED: invitation sent, never
-      // signed in (packages are handed over with a signature) · NONE: no email.
+      // signed in (packages are handed over with a signature) · CREATED: account
+      // ready, invitation not sent yet · NONE: no email.
       ...(active
         ? {
-            appStatus: r.pushToken
+            appStatus: r.invitePending
+              ? "CREATED"
+              : r.pushToken
               ? "PUSH"
               : isActiveIn(active, r)
                 ? "ACCOUNT"
@@ -1003,6 +983,7 @@ async function deleteMyAccount(event: AppSyncResolverEvent<any>) {
       ExpressionAttributeValues: { ":t": now() },
     }),
   );
+  await unlinkResident(me.id);
   try {
     await cognito.send(new AdminDeleteUserCommand({ UserPoolId: USER_POOL_ID, Username: username }));
   } catch (e: any) {
@@ -1330,9 +1311,23 @@ async function updateResident(
     updates.push("phone = :phone");
     values[":phone"] = input.phone;
   }
+  let clearInvite = false;
   if (input.email !== undefined) {
-    updates.push("email = :email");
-    values[":email"] = input.email;
+    const email = (input.email || "").trim().toLowerCase() || null;
+    const current = (
+      await docClient.send(
+        new GetCommand({ TableName: TABLE_NAME, Key: { PK: PK.building(input.buildingId), SK: SK.resident(input.id) } }),
+      )
+    ).Item as ResidentItem | undefined;
+    if (!current) throw new NotFoundError("Resident", input.id);
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new ValidationError("Escribe un correo válido.");
+    if (email !== ((current.email || "").toLowerCase() || null)) {
+      const invite = await changeLoginEmail(current, email);
+      if (invite) { updates.push("invitePending = :inv"); values[":inv"] = true; }
+      else clearInvite = !email;
+      updates.push("email = :email");
+      values[":email"] = email;
+    }
   }
 
   if (updates.length === 0) {
@@ -1351,7 +1346,7 @@ async function updateResident(
     new UpdateCommand({
       TableName: TABLE_NAME,
       Key: { PK: PK.building(input.buildingId), SK: SK.resident(input.id) },
-      UpdateExpression: `SET ${updates.join(", ")}`,
+      UpdateExpression: `SET ${updates.join(", ")}${clearInvite ? " REMOVE invitePending, cognitoUserId" : ""}`,
       ExpressionAttributeValues: values,
       ...(Object.keys(names).length > 0 ? { ExpressionAttributeNames: names } : {}),
       ConditionExpression: "attribute_exists(PK)",
@@ -1374,35 +1369,7 @@ async function resendInvitation(event: AppSyncResolverEvent<{ buildingId: string
   const r = got.Item as ResidentItem | undefined;
   if (!r) throw new NotFoundError("Resident", residentId);
   if (!r.email) throw new ValidationError("El residente no tiene correo. Agrégalo para enviarle la invitación.");
-  try {
-    const u = await cognito.send(new AdminGetUserCommand({ UserPoolId: USER_POOL_ID, Username: r.email }));
-    if (u.UserStatus === "CONFIRMED") throw new ValidationError("Este residente ya activó su cuenta.");
-    await cognito.send(
-      new AdminCreateUserCommand({
-        UserPoolId: USER_POOL_ID,
-        Username: r.email,
-        MessageAction: "RESEND",
-        DesiredDeliveryMediums: ["EMAIL"],
-      }),
-    );
-  } catch (e: any) {
-    if (e?.name !== "UserNotFoundException") throw e;
-    const sub = await provisionUser({
-      email: r.email,
-      phone: r.phone,
-      fullName: r.fullName,
-      group: GROUP_RESIDENTS,
-      attributes: { "custom:buildingId": buildingId, "custom:residentId": r.id },
-    });
-    await docClient.send(
-      new UpdateCommand({
-        TableName: TABLE_NAME,
-        Key: { PK: PK.building(buildingId), SK: SK.resident(r.id) },
-        UpdateExpression: "SET cognitoUserId = :s",
-        ExpressionAttributeValues: { ":s": sub },
-      }),
-    );
-  }
+  await inviteResident(r);
   return true;
 }
 
@@ -1410,13 +1377,49 @@ async function deleteResident(
   event: AppSyncResolverEvent<{ buildingId: string; residentId: string }>,
 ) {
   const { buildingId, residentId } = event.arguments;
-  await docClient.send(
-    new DeleteCommand({
+  const Key = { PK: PK.building(buildingId), SK: SK.resident(residentId) };
+  const r = (await docClient.send(new GetCommand({ TableName: TABLE_NAME, Key }))).Item as ResidentItem | undefined;
+  if (!r) return residentId;
+  // First the login: whoever moved out must not keep seeing the building.
+  const login = await residentLogin(r);
+  if (login) await cognito.send(new AdminDeleteUserCommand({ UserPoolId: USER_POOL_ID, Username: login.username }));
+  await unlinkResident(residentId);
+  const passes = await docClient.send(
+    new QueryCommand({
       TableName: TABLE_NAME,
-      Key: { PK: PK.building(buildingId), SK: SK.resident(residentId) },
+      IndexName: GSI_NAMES.GSI1,
+      KeyConditionExpression: "gsi1pk = :pk AND begins_with(gsi1sk, :sk)",
+      ExpressionAttributeValues: { ":pk": `RES#${residentId}`, ":sk": "PASS#" },
     }),
   );
+  const members = (await listBuildingMembers(buildingId)).filter((m) => m.residentId === residentId);
+  await Promise.all([
+    ...((passes.Items || []) as { PK: string; SK: string }[]).map((p) =>
+      docClient.send(
+        new UpdateCommand({
+          TableName: TABLE_NAME, Key: { PK: p.PK, SK: p.SK },
+          UpdateExpression: "SET #s = :r", ExpressionAttributeNames: { "#s": "status" }, ExpressionAttributeValues: { ":r": "REVOKED" },
+        }),
+      ),
+    ),
+    ...members.map((m) => docClient.send(new DeleteCommand({ TableName: TABLE_NAME, Key: { PK: m.PK, SK: m.SK } }))),
+  ]);
+  await docClient.send(new DeleteCommand({ TableName: TABLE_NAME, Key }));
   return residentId;
+}
+
+async function clearPushToken(buildingId: string, residentId: string, only?: string) {
+  await docClient
+    .send(
+      new UpdateCommand({
+        TableName: TABLE_NAME,
+        Key: { PK: PK.building(buildingId), SK: SK.resident(residentId) },
+        UpdateExpression: "REMOVE pushToken",
+        ConditionExpression: only ? "pushToken = :t" : "attribute_exists(PK)",
+        ...(only ? { ExpressionAttributeValues: { ":t": only } } : {}),
+      }),
+    )
+    .catch((e) => { if (e?.name !== "ConditionalCheckFailedException") throw e; });
 }
 
 async function registerPushToken(
@@ -1424,7 +1427,17 @@ async function registerPushToken(
 ) {
   // The token says who is registering; client-sent ids are ignored.
   const { residentId, buildingId } = requireResidentCaller(event);
-  const { pushToken } = event.arguments;
+  const pushToken = (event.arguments.pushToken || "").trim();
+  if (pushToken) {
+    // The phone changed hands: only the person signed in now gets its notices
+    // (they carry the pickup code).
+    const previous = (await listBuildingResidents(buildingId)).filter((r) => r.pushToken === pushToken && r.id !== residentId);
+    await Promise.all(previous.map((r) => clearPushToken(buildingId, r.id, pushToken)));
+  } else {
+    // Signing out.
+    await clearPushToken(buildingId, residentId);
+    return true;
+  }
   await docClient.send(
     new UpdateCommand({
       TableName: TABLE_NAME,
@@ -1489,8 +1502,8 @@ async function createAnnouncement(
   event: AppSyncResolverEvent<{ input: { buildingId: string; title: string; body: string } }>,
 ) {
   const { input } = event.arguments;
-  if (!input.title?.trim()) throw new ValidationError("title is required");
-  if (!input.body?.trim()) throw new ValidationError("body is required");
+  if (!input.title?.trim()) throw new ValidationError("Escribe un título.");
+  if (!input.body?.trim()) throw new ValidationError("Escribe el mensaje.");
 
   const id = generateId();
   const ts = now();
@@ -1601,7 +1614,7 @@ async function createReport(
   }>,
 ) {
   const { input } = event.arguments;
-  if (!input.description?.trim()) throw new ValidationError("description is required");
+  if (!input.description?.trim()) throw new ValidationError("Describe el problema.");
   if (input.description.trim().length > 2000) throw new ValidationError("La descripción es demasiado larga.");
 
   // A resident can only report as themselves: take the ids from the token, not the client.
@@ -1614,7 +1627,7 @@ async function createReport(
   for (const key of photoKeys) {
     const ext = key.split(".").pop()?.toLowerCase() || "";
     if (!key.startsWith(reportPhotoPrefix(buildingId, residentId)) || key.includes("..") || !REPORT_IMG[ext]) {
-      throw new ValidationError("Invalid photoKey");
+      throw new ValidationError("No reconocemos una de las fotos. Súbela de nuevo.");
     }
     let size = 0;
     try {
@@ -1753,10 +1766,10 @@ async function createDocument(
   event: AppSyncResolverEvent<{ input: { buildingId: string; title: string; fileExtension: string } }>,
 ) {
   const { input } = event.arguments;
-  if (!input.title?.trim()) throw new ValidationError("title is required");
+  if (!input.title?.trim()) throw new ValidationError("Escribe un título.");
   const ext = input.fileExtension.toLowerCase().replace(".", "");
   if (!ALLOWED_DOC_EXT.has(ext)) {
-    throw new ValidationError(`Invalid file type: ${ext}. Allowed: ${[...ALLOWED_DOC_EXT].join(", ")}`);
+    throw new ValidationError(`No se aceptan archivos ${ext}. Usa: ${[...ALLOWED_DOC_EXT].join(", ")}.`);
   }
 
   const id = generateId();

@@ -18,13 +18,14 @@ type Resident = {
   email: string | null;
   towerName: string | null;
   unitNumber: string | null;
-  appStatus: 'PUSH' | 'ACCOUNT' | 'INVITED' | 'NONE' | null;
+  appStatus: 'PUSH' | 'ACCOUNT' | 'INVITED' | 'CREATED' | 'NONE' | null;
 };
 
 const APP: Record<string, { label: string; color: string; bg: string }> = {
   PUSH: { label: 'Usa la app', color: '#0B6B36', bg: colors.successLight },
   ACCOUNT: { label: 'Cuenta activa', color: '#0B6B36', bg: colors.successLight },
   INVITED: { label: 'Invitado, sin entrar', color: colors.warning, bg: colors.warningLight },
+  CREATED: { label: 'Falta invitar', color: colors.warning, bg: colors.warningLight },
   NONE: { label: 'Sin correo', color: colors.gray600, bg: colors.gray100 },
 };
 const FILTERS = [
@@ -34,7 +35,7 @@ const FILTERS = [
   { key: 'NONE', label: 'Sin correo' },
 ] as const;
 type Filter = (typeof FILTERS)[number]['key'];
-const bucket = (r: Resident): Filter => (r.appStatus === 'PUSH' || r.appStatus === 'ACCOUNT' ? 'ACTIVE' : r.appStatus === 'INVITED' ? 'INVITED' : 'NONE');
+const bucket = (r: Resident): Filter => (r.appStatus === 'PUSH' || r.appStatus === 'ACCOUNT' ? 'ACTIVE' : r.appStatus === 'INVITED' || r.appStatus === 'CREATED' ? 'INVITED' : 'NONE');
 
 export default function AdminResidents() {
   return (
@@ -167,13 +168,13 @@ function Residents() {
                   </View>
                 </View>
                 <View style={styles.actions}>
-                  {r.appStatus === 'INVITED' ? (
+                  {r.appStatus === 'INVITED' || r.appStatus === 'CREATED' ? (
                     <Pressable
                       onPress={() => resend(r)}
                       disabled={sending === r.id}
                       style={({ pressed }) => [styles.action, pressed && { opacity: 0.7 }]}
                       accessibilityRole="button"
-                      accessibilityLabel={`Reenviar invitación a ${r.fullName}`}
+                      accessibilityLabel={`${r.appStatus === 'CREATED' ? 'Enviar' : 'Reenviar'} invitación a ${r.fullName}`}
                     >
                       <Feather name={sending === r.id ? 'loader' : 'send'} size={17} color={colors.primary} />
                     </Pressable>

@@ -12,6 +12,8 @@ import { track } from "../shared/usage.js";
 import { logError } from "../shared/errlog.js";
 import { docClient } from "../shared/dynamo-client.js";
 import { TABLE_NAME, PK, SK } from "../shared/constants.js";
+import { alexaUsersOf } from "../shared/alexa-links.js";
+import { sendAlexaNotice } from "./alexa.js";
 import type { ResidentItem } from "../shared/types.js";
 
 const SMS_ENABLED = (process.env.SMS_ENABLED ?? "true") === "true";
@@ -59,19 +61,8 @@ interface PackageReminderEvent {
   towerName?: string;
   unitNumber?: string;
   daysWaiting: number;
-  /** Forgotten-package escalation stage (shared/forgotten.ts). */
-  stage?: "RECORDATORIO" | "ADMINISTRACION" | "POR_DEVOLVER";
-  /** YYYY-MM-DD from which the package is returned to the carrier. */
-  returnDate?: string;
-}
-
-interface PackageReturnedEvent {
-  type: "PACKAGE_RETURNED";
-  buildingId: string;
-  residentId: string;
-  packageId: string;
-  carrier?: string;
-  reason?: string;
+  /** How long it has waited (shared/forgotten.ts). */
+  stage?: "RECORDATORIO" | "ADMINISTRACION";
 }
 
 interface AnnouncementEvent {
@@ -96,7 +87,6 @@ type NotificationEvent =
   | PackageRegisteredEvent
   | VisitCheckinEvent
   | PackageReminderEvent
-  | PackageReturnedEvent
   | AnnouncementEvent;
 
 export const handler = async (event: SNSEvent): Promise<void> => {
@@ -124,9 +114,6 @@ export const handler = async (event: SNSEvent): Promise<void> => {
         break;
       case "PACKAGE_DELIVERED":
         await processDelivered(payload);
-        break;
-      case "PACKAGE_RETURNED":
-        await processReturned(payload);
         break;
       default:
         console.warn("[notify] Unknown message type:", (payload as { type?: string }).type);
@@ -217,12 +204,6 @@ async function processAnnouncement(a: AnnouncementEvent): Promise<void> {
   console.log(`[notify] announcement pushed to ${sent} resident(s)`);
 }
 
-const MONTHS_ES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-const fmtYmd = (ymd: string) => {
-  const [, m, d] = ymd.split("-").map(Number);
-  return `${d} de ${MONTHS_ES[m - 1]}`;
-};
-
 async function processReminder(r: PackageReminderEvent): Promise<void> {
   const resident = await getResident(r.buildingId, r.residentId);
   if (!resident?.pushToken) {
@@ -234,12 +215,9 @@ async function processReminder(r: PackageReminderEvent): Promise<void> {
   const what = r.carrier ? `Tu paquete de ${r.carrier}` : "Tu paquete";
   let title = "📦 Paquete sin retirar";
   let body = `${what} está en caseta desde hace ${days}${loc ? ` (${loc})` : ""}. Pásalo a recoger.`;
-  if (r.stage === "ADMINISTRACION" && r.returnDate) {
-    title = "⏳ Último aviso: paquete sin recoger";
-    body = `${what} lleva ${days} en caseta. Si no lo recoges antes del ${fmtYmd(r.returnDate)}, se devolverá al remitente.`;
-  } else if (r.stage === "POR_DEVOLVER") {
-    title = "⚠️ Tu paquete se va a devolver";
-    body = `${what} lleva ${days} sin recogerse y se devolverá al remitente. Si aún lo quieres, recógelo hoy en caseta.`;
+  if (r.stage === "ADMINISTRACION") {
+    title = "⏳ Tu paquete sigue en caseta";
+    body = `${what} lleva ${days} en caseta${loc ? ` (${loc})` : ""}. Pasa a recogerlo cuanto antes.`;
   }
   await sendExpoPush({
     token: resident.pushToken,
@@ -251,21 +229,18 @@ async function processReminder(r: PackageReminderEvent): Promise<void> {
   });
 }
 
-async function processReturned(d: PackageReturnedEvent): Promise<void> {
-  const resident = await getResident(d.buildingId, d.residentId);
-  if (!resident?.pushToken) {
-    console.log(`[notify] No push token for resident ${d.residentId} — skipping returned notice`);
-    return;
+/** A plus for whoever turned it on; the phone stays the main notice. */
+async function noticeOnAlexa(pkg: PackageRegisteredEvent): Promise<void> {
+  try {
+    const userIds = (await alexaUsersOf(pkg.residentId)).filter((u) => u.subscribed).map((u) => u.userId);
+    if (!userIds.length) return;
+    const b = await docClient.send(new GetCommand({ TableName: TABLE_NAME, Key: { PK: PK.building(pkg.buildingId), SK: SK.meta } }));
+    const n = await sendAlexaNotice({ userIds, from: `caseta ${b.Item?.name ?? ""}`.trim().slice(0, 60), referenceId: `pkg-${pkg.packageId}` });
+    console.log(`[notify] Alexa: ${n} of ${userIds.length}`);
+  } catch (err: any) {
+    console.error("[notify] Alexa failed:", err);
+    await logError({ buildingId: pkg.buildingId, source: "server", where: "notify.alexa", code: err?.name || "Error", message: String(err?.message || err) });
   }
-  const what = d.carrier ? `Tu paquete de ${d.carrier}` : "Tu paquete";
-  await sendExpoPush({
-    token: resident.pushToken,
-    title: "↩️ Paquete devuelto",
-    body: `${what} se devolvió al remitente${d.reason ? ` (${d.reason})` : ""}. Si fue un error, avisa a la administración.`,
-    packageId: d.packageId,
-    buildingId: d.buildingId,
-    residentId: d.residentId,
-  });
 }
 
 async function processNotification(pkg: PackageRegisteredEvent): Promise<void> {
@@ -309,6 +284,8 @@ async function processNotification(pkg: PackageRegisteredEvent): Promise<void> {
   } else {
     console.log(`[notify] No push token for resident ${pkg.residentId} — skipping push`);
   }
+
+  await noticeOnAlexa(pkg);
 
   // ── SMS (Amazon SNS) ─────────────────────────────────────────────────────
   if (SMS_ENABLED && resident.phone) {

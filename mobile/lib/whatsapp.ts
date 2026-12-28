@@ -43,8 +43,6 @@ export function packageMessage(o: {
   carriers: string[];
   unitLabel?: string | null;
   daysWaiting?: number;
-  /** Escalated package: "hoy" or a date like "20 dic" → return warning. */
-  returnBy?: string | null;
 }) {
   const n = o.carriers.length;
   const counts = new Map<string, number>();
@@ -54,11 +52,6 @@ export function packageMessage(o: {
   return [
     greeting(o.residentName, o.buildingName),
     `${n === 1 ? 'Tienes un paquete' : `Tienes ${n} paquetes`} (${what}) esperándote en caseta${waiting}${o.unitLabel ? ` para ${o.unitLabel}` : ''}.`,
-    ...(o.returnBy
-      ? [o.returnBy === 'hoy'
-          ? '⚠️ Ya cumplió 30 días: si no pasas hoy, se devolverá a la paquetería.'
-          : `⚠️ Si no lo recoges antes del ${o.returnBy}, se devolverá a la paquetería.`]
-      : []),
     'Puedes recogerlo con una identificación. ¡Gracias!',
   ].join('\n\n');
 }

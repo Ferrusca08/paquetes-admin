@@ -50,9 +50,28 @@ Necesitas una cuenta gratuita en <https://developer.amazon.com/alexa/console/ask
 7. **Frases.** Interaction Model → JSON Editor → pega `es-MX.json` → Save → Build.
 8. **Prueba.** En la pestaña Test elige Development. En la app de Alexa, busca la skill en *Tus skills → Desarrollo*, actívala e inicia sesión con una cuenta de residente.
 
+## Avisos de paquetes
+
+Cuando la caseta registra un paquete, Alexa suena y muestra la luz amarilla. A
+"¿qué notificaciones tengo?" responde que hay un mensaje nuevo de la caseta; los
+detalles se piden con "abre mi condominio". Amazon solo permite textos fijos, y
+el código de retiro no se manda porque cualquiera en casa podría oírlo.
+
+1. Inicia sesión en Amazon, una sola vez: `npx ask-cli@2 configure`. Cuando
+   pregunte si quieres vincular una cuenta de AWS, responde que no.
+2. `AWS_PROFILE=... node alexa/activar-avisos.mjs`. Agrega el permiso y los
+   eventos a la skill, y guarda sus credenciales cifradas en AWS (SSM) sin
+   mostrarlas.
+3. En la app de Alexa: *Más → Skills y juegos → Tus skills → Desarrollo → Mi
+   condominio → Configuración*, activa las notificaciones.
+4. Di "Alexa, abre mi condominio" una vez, para relacionar el Echo con tu cuenta.
+5. Registra un paquete para tu departamento desde la caseta.
+
+Al publicar la skill, cambia `ALEXA_EVENTS_STAGE` a `production` en
+`infra/modules/notifications/main.tf`.
+
 ## Antes de publicarla
 
 - La página de inicio de sesión es la genérica de Cognito, en inglés: falta ponerle la marca y el español.
 - Amazon pide aviso de privacidad y términos de uso en una URL pública.
 - "Mi condominio" es un nombre genérico. Para usar "UrbantIA", Amazon pide demostrar que la marca es tuya (un nombre de una sola palabra solo se acepta así).
-- Avisar cuando llega un paquete necesita otra pieza (Proactive Events) y el permiso de cada residente.

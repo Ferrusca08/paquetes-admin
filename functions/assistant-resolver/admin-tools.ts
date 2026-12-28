@@ -63,7 +63,7 @@ export const ADMIN_TOOL_SPECS = [
     },
   },
   { toolSpec: { name: "comprobantes_por_revisar", description: "Comprobantes de pago que subieron los residentes y esperan revisión.", inputSchema: obj() } },
-  { toolSpec: { name: "paquetes", description: "Paquetes en caseta: total pendiente y los que llevan más días sin recoger.", inputSchema: obj() } },
+  { toolSpec: { name: "paquetes", description: "Paquetes en caseta: total pendiente y los que llevan más de 15 días en caseta.", inputSchema: obj() } },
   {
     toolSpec: {
       name: "incidencias",
@@ -189,17 +189,17 @@ export async function runAdminTool(
         invokeAs(event, "packages-resolver", "listForgottenPackages", { buildingId: B }),
       ]);
       const units = snap.ok ? items(snap.data) : [];
-      const forgotten = (old.ok ? items(old.data) : []).sort((a, b) => b.daysWaiting - a.daysWaiting);
+      const overdue = (old.ok ? items(old.data) : []).filter((f) => f.stage === "ADMINISTRACION").sort((a, b) => b.daysWaiting - a.daysWaiting);
       return {
         result: {
           paquetes_en_caseta: units.reduce((n, u) => n + (u.packages?.length || 0), 0),
           departamentos_con_paquetes: units.length,
-          rezagados: forgotten.slice(0, MAX_ROWS).map((f) => ({
+          mas_de_15_dias: overdue.slice(0, MAX_ROWS).map((f) => ({
             departamento: unit(f.package), residente: f.package?.residentName || null, paqueteria: f.package?.carrier || null,
-            dias_esperando: f.daysWaiting, etapa: f.stage, recordatorios: f.reminderCount, devolucion: f.returnDate,
+            dias_esperando: f.daysWaiting, recordatorios: f.reminderCount,
             residente_tiene_app: f.residentHasApp,
           })),
-          total_rezagados: forgotten.length,
+          total_mas_de_15_dias: overdue.length,
         },
       };
     }

@@ -79,6 +79,13 @@ export async function setupPushNotifications(
   }
 }
 
+/** Signing out: this phone stops getting the resident's notices (they carry the pickup code). */
+export async function removePushToken(residentId: string, buildingId: string): Promise<void> {
+  const off = generateClient().graphql({ query: registerPushToken, variables: { residentId, buildingId, pushToken: '' } }) as Promise<unknown>;
+  // Without internet it must not block signing out.
+  await Promise.race([off, new Promise((ok) => setTimeout(ok, 3000))]).catch(() => undefined);
+}
+
 function isPhysicalDevice(): boolean {
   // expo-device is the proper way, but to avoid adding a dependency
   // we check a runtime heuristic that works for Expo Go + bare workflow

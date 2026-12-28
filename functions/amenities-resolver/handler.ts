@@ -219,11 +219,11 @@ async function listAmenities(event: AppSyncResolverEvent<{ buildingId: string }>
 
 async function createAmenity(event: AppSyncResolverEvent<{ input: CreateAmenityInput }>) {
   const { input } = event.arguments;
-  if (!input.name?.trim()) throw new ValidationError("name is required");
-  if (!(input.capacity >= 1)) throw new ValidationError("capacity must be >= 1");
-  if (!(input.slotMinutes >= 5)) throw new ValidationError("slotMinutes must be >= 5");
+  if (!input.name?.trim()) throw new ValidationError("Escribe el nombre.");
+  if (!(input.capacity >= 1)) throw new ValidationError("El cupo debe ser de al menos 1.");
+  if (!(input.slotMinutes >= 5)) throw new ValidationError("Cada turno debe durar al menos 5 minutos.");
   if (toMin(input.closeTime) <= toMin(input.openTime))
-    throw new ValidationError("closeTime must be after openTime");
+    throw new ValidationError("La hora de cierre debe ser después de la de apertura.");
 
   const id = generateId();
   const ts = now();

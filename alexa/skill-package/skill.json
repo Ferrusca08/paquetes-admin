@@ -33,6 +33,32 @@
           "uri": "REEMPLAZAR_CON_EL_ARN_DE_LA_FUNCION"
         }
       }
+    },
+    "permissions": [
+      {
+        "name": "alexa::devices:all:notifications:write"
+      }
+    ],
+    "events": {
+      "endpoint": {
+        "uri": "REEMPLAZAR_CON_EL_ARN_DE_LA_FUNCION"
+      },
+      "publications": [
+        {
+          "eventName": "AMAZON.MessageAlert.Activated"
+        }
+      ],
+      "subscriptions": [
+        {
+          "eventName": "SKILL_PROACTIVE_SUBSCRIPTION_CHANGED"
+        },
+        {
+          "eventName": "SKILL_ACCOUNT_LINKED"
+        },
+        {
+          "eventName": "SKILL_DISABLED"
+        }
+      ]
     }
   }
 }

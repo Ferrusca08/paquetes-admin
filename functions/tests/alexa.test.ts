@@ -3,6 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { handleAlexa, type Deps } from "../alexa-skill/skill.ts";
+import { handleSkillEvent, isSkillEvent, linkIdentity } from "../alexa-skill/events.ts";
+import { messageAlert } from "../send-notification/alexa.ts";
 import { matchAmenities, pesos, pickSlot, sayBalance, sayDay, sayPackages, sayRange, sayTime } from "../alexa-skill/speech.ts";
 
 const TODAY = "2026-12-25"; // viernes
@@ -161,4 +163,35 @@ test("the voice model matches the code", () => {
   const slots = m.languageModel.intents.find((i: any) => i.name === "ReservarIntent").slots.map((s: any) => s.name);
   assert.deepEqual(slots, ["amenidad", "fecha", "hora"]);
   for (const i of m.languageModel.intents) for (const s of i.samples) assert.match(s, /^[a-záéíóúñü{} ]+$/, s);
+});
+
+test("notices: turning them on, linking the account and disabling the skill", async () => {
+  const did: any[] = [];
+  const resident = { sub: "s", username: "u", groups: ["residentes"], claims: { "custom:buildingId": "B", "custom:residentId": "R" } };
+  const deps = {
+    identify: async (t?: string | null) => (t === "ok" ? resident : null),
+    link: async (...a: any[]) => { did.push(["link", ...a]); },
+    subscribe: async (...a: any[]) => { did.push(["subscribe", ...a]); },
+    unlink: async (...a: any[]) => { did.push(["unlink", ...a]); },
+  };
+  const ev = (type: string, body?: any) => ({ context: { System: { user: { userId: "U1" } } }, request: { type: `AlexaSkillEvent.${type}`, timestamp: "2026-12-26T10:00:00Z", body } });
+  assert.equal(isSkillEvent(ev("SkillDisabled")), true);
+  assert.equal(isSkillEvent({ request: { type: "LaunchRequest" } }), false);
+  await handleSkillEvent(ev("ProactiveSubscriptionChanged", { subscriptions: [{ eventName: "AMAZON.MessageAlert.Activated" }] }), deps);
+  await handleSkillEvent(ev("ProactiveSubscriptionChanged", { subscriptions: [] }), deps);
+  await handleSkillEvent(ev("SkillAccountLinked", { accessToken: "ok" }), deps);
+  await handleSkillEvent(ev("SkillAccountLinked", { accessToken: "malo" }), deps);
+  await handleSkillEvent(ev("SkillDisabled"), deps);
+  await linkIdentity("U1", { ...resident, groups: ["guardias"] }, deps);
+  assert.deepEqual(did, [
+    ["subscribe", "U1", true, "2026-12-26T10:00:00.000Z"], ["subscribe", "U1", false, "2026-12-26T10:00:00.000Z"],
+    ["link", "U1", "B", "R"], ["unlink", "U1"],
+  ]);
+});
+
+test("notices go to one person and never carry the pickup code", () => {
+  const m = messageAlert({ userId: "U1", from: "caseta Tres Lagos", referenceId: "pkg-1", now: Date.parse("2026-12-26T10:00:00Z") });
+  assert.deepEqual(m.relevantAudience, { type: "Unicast", payload: { user: "U1" } });
+  assert.equal(m.expiryTime, "2026-12-27T09:00:00.000Z");
+  assert.deepEqual(m.event.payload, { state: { status: "UNREAD", freshness: "NEW" }, messageGroup: { creator: { name: "caseta Tres Lagos" }, count: 1 } });
 });

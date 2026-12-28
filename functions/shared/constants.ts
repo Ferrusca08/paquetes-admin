@@ -159,5 +159,9 @@ export const GSI_NAMES = {
 
 // ─── Package Expiration ──────────────────────────────────────────────────
 
-/** Default TTL for packages: 30 days after creation */
-export const PACKAGE_TTL_DAYS = 30;
+/**
+ * Packages are kept 180 days, like their photos and signatures (S3 lifecycle).
+ * The daily job extends the ones still waiting, so a package never vanishes
+ * from the system while it is in the booth.
+ */
+export const PACKAGE_TTL_DAYS = 180;

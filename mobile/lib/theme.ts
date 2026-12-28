@@ -110,6 +110,5 @@ export const statusConfig = {
   RECIBIDO: { color: colors.primary, bg: colors.primaryLight, label: 'Recibido', icon: 'inbox' },
   NOTIFICADO: { color: colors.warning, bg: colors.warningLight, label: 'Notificado', icon: 'bell' },
   ENTREGADO: { color: colors.success, bg: colors.successLight, label: 'Entregado', icon: 'check-circle' },
-  DEVUELTO: { color: colors.gray600, bg: colors.gray100, label: 'Devuelto', icon: 'corner-up-left' },
   EXPIRADO: { color: colors.error, bg: colors.errorLight, label: 'Expirado', icon: 'alert-circle' },
 } as const;

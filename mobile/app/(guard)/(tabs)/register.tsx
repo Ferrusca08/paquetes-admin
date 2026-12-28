@@ -18,19 +18,17 @@ import { generateClient } from 'aws-amplify/api';
 import { useAuth } from '../../../lib/hooks/useAuth';
 import { getOnDutyName } from '../../../lib/onDuty';
 import {
-  listResidents,
   getUploadUrl,
   processLabel,
   registerPackage,
   markPackageNoticed,
-  parsePackageDictation,
 } from '../../../lib/graphql/operations';
 import { router, useLocalSearchParams } from 'expo-router';
 import { PageHeader, KeyboardAwareScrollView, PressableScale, haptic } from '../../../components/ui';
 import { ACTION_BAR_SPACE, ActionBar, Done, More, type DoneInfo } from '../../../components/flow';
-import { DictationCard } from '../../../components/DictationCard';
 import { SelectField } from '../../../components/SelectField';
-import { useOffline, isOnline, enqueueRegister, cacheGet, cacheSet } from '../../../lib/offline';
+import { useOffline, isOnline, enqueueRegister, cacheGet, cacheSet, uuid } from '../../../lib/offline';
+import { fetchAllResidents, unitKeyboard } from '../../../lib/residents';
 import { colors, fonts, spacing, fontSize, radius } from '../../../lib/theme';
 import { uploadToS3 } from '../../../lib/upload';
 import { hasWhatsApp, openWhatsApp, packageMessage } from '../../../lib/whatsapp';
@@ -202,10 +200,9 @@ export default function RegisterPackageScreen() {
 
   const [submitting, setSubmitting] = useState(false);
 
-  // The screen asks one thing at a time: first the label (photo, voice or by
+  // The screen asks one thing at a time: first the label (photo or by
   // hand), then a review where everything read is already filled in.
   const [byHand, setByHand] = useState(false);
-  const [voiceOpen, setVoiceOpen] = useState(false);
   const [editDest, setEditDest] = useState(false);
   const [done, setDone] = useState<DoneInfo | null>(null);
 
@@ -213,10 +210,9 @@ export default function RegisterPackageScreen() {
   const [barcodeOpen, setBarcodeOpen] = useState(false);
   const [camPerm, requestCamPerm] = useCameraPermissions();
 
-  // Voice dictation. Fields filled by dictation are not overwritten by a later
-  // label OCR (the guard said them explicitly).
-  const [dictating, setDictating] = useState(false);
-  const dictated = useRef({ carrier: false, tracking: false, recipient: false, resident: false });
+  // What the guard typed (or scanned from the barcode) before the photo. The
+  // photo only fills in the rest: it never overwrites these.
+  const own = useRef({ dest: false, tracking: false, recipient: false, carrier: false });
   const scrollRef = useRef<ComponentRef<typeof KeyboardAwareScrollView>>(null);
 
   // ─── Resident search ──────────────────────────────────────
@@ -235,11 +231,7 @@ export default function RegisterPackageScreen() {
     const key = `residents_${user.buildingId}`;
     if (isOnline()) {
       try {
-        const result = await client.graphql({
-          query: listResidents,
-          variables: { buildingId: user.buildingId, limit: 500 },
-        });
-        const items = (result as { data: { listResidents: { items: Resident[] } } }).data.listResidents.items;
+        const items = await fetchAllResidents<Resident>(user.buildingId);
         cacheSet(key, items);
         setAllResidents(items);
         return items;
@@ -308,9 +300,8 @@ export default function RegisterPackageScreen() {
     async (ocr: OCRResult): Promise<'selected' | 'ambiguous' | 'none'> => {
       if (!user?.buildingId) return 'none';
       try {
-        // ⚠️ MVP SHORTCUT — does not scale. Fetches every resident (capped at 500)
-        // and scores client-side: O(N) per scan, and residents beyond 500 are
-        // silently truncated → missed matches. Commercial phase: add a GSI on
+        // ⚠️ MVP SHORTCUT — does not scale. Fetches every resident and scores
+        // client-side: O(N) per scan. Commercial phase: add a GSI on
         // residents by unit (BLDG#<id>#U#<unit>) and a server-side resolver
         // (matchResidentByLabel) that queries only the candidate units. Migrate
         // before any building exceeds ~400 residents. See project memory.
@@ -370,7 +361,7 @@ export default function RegisterPackageScreen() {
         const pickResident = (s: (typeof scored)[number]) => {
           selectResident(s.r);
           // Addressed to a household member → show their name as the recipient.
-          if (s.member && s.nameHits >= 2 && !dictated.current.recipient) {
+          if (s.member && s.nameHits >= 2 && !own.current.recipient) {
             setRecipientName(s.member);
           }
         };
@@ -430,17 +421,23 @@ export default function RegisterPackageScreen() {
 
     const uri = result.assets[0].uri;
     setPhotoUri(uri);
-    // New photo = new package → clear what the guard didn't dictate.
-    const d = dictated.current;
-    if (!d.resident) {
+    const o = own.current;
+    if (byHand && !photoUri) {
+      o.dest = !!selectedResident || !!unit.trim();
+      o.tracking = !!trackingNumber.trim();
+      o.recipient = !!recipientName.trim();
+      o.carrier = !!carrier.trim();
+    }
+    // Clear what an earlier photo filled in.
+    if (!o.dest) {
       setSelectedResident(null);
       setResidents([]);
       setTower('');
       setUnit('');
     }
-    if (!d.tracking) setTrackingNumber('');
-    if (!d.recipient) setRecipientName('');
-    if (!d.carrier) setCarrier('');
+    if (!o.tracking) setTrackingNumber('');
+    if (!o.recipient) setRecipientName('');
+    if (!o.carrier) setCarrier('');
     // Offline: keep the photo on the phone; it is uploaded when the record syncs.
     if (!isOnline()) {
       setPhotoKey(null);
@@ -481,30 +478,28 @@ export default function RegisterPackageScreen() {
       });
       const ocr = (ocrRes as { data: { processLabel: OCRResult } }).data.processLabel;
 
-      // Auto-fill package fields from OCR (dictated values win).
-      const d = dictated.current;
-      if (ocr.suggestedCarrier && !d.carrier) setCarrier(ocr.suggestedCarrier);
-      if (ocr.suggestedTrackingNumber && !d.tracking) setTrackingNumber(ocr.suggestedTrackingNumber);
-      if (ocr.suggestedName && !d.recipient) setRecipientName(ocr.suggestedName);
+      // Auto-fill package fields from OCR.
+      const o = own.current;
+      if (ocr.suggestedCarrier && !o.carrier) setCarrier(ocr.suggestedCarrier);
+      if (ocr.suggestedTrackingNumber && !o.tracking) setTrackingNumber(ocr.suggestedTrackingNumber);
+      if (ocr.suggestedName && !o.recipient) setRecipientName(ocr.suggestedName);
 
-      // Resident already chosen by dictation → keep it.
-      if (!d.resident) {
-        // 1) Torre + depto read from the label and that unit exists → done.
-        const t = matchTower(ocr.suggestedTowerName);
-        const u = (ocr.suggestedUnitNumber ?? '').toUpperCase();
-        const unitExists = !!t && !!u && allResidents.some((r) => norm(r.towerName) === norm(t) && norm(r.unitNumber) === norm(u));
-        if (unitExists) {
-          setTower(t);
-          setUnit(u);
-        } else {
-          // 2) Fallback: score every resident against the raw label text + name.
-          const result = await resolveResident(ocr);
-          if (result === 'none') {
-            if (t) setTower(t);
-            if (u) setUnit(u);
-          } else if (result === 'ambiguous') {
-            Alert.alert('Confirma el departamento', 'La etiqueta no es clara. Elige el departamento correcto de la lista.');
-          }
+      if (o.dest) return;
+      // 1) Torre + depto read from the label and that unit exists → done.
+      const t = matchTower(ocr.suggestedTowerName);
+      const u = (ocr.suggestedUnitNumber ?? '').toUpperCase();
+      const unitExists = !!t && !!u && allResidents.some((r) => norm(r.towerName) === norm(t) && norm(r.unitNumber) === norm(u));
+      if (unitExists) {
+        setTower(t);
+        setUnit(u);
+      } else {
+        // 2) Fallback: score every resident against the raw label text + name.
+        const result = await resolveResident(ocr);
+        if (result === 'none') {
+          if (t) setTower(t);
+          if (u) setUnit(u);
+        } else if (result === 'ambiguous') {
+          Alert.alert('Confirma el departamento', 'La etiqueta no es clara. Elige el departamento correcto de la lista.');
         }
       }
     } catch (e: any) {
@@ -530,52 +525,6 @@ export default function RegisterPackageScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.camera]);
 
-  // ─── Voice dictation ──────────────────────────────────────
-
-  const handleDictation = async (text: string) => {
-    if (!user?.buildingId) {
-      Alert.alert('Sin edificio asignado', 'Tu usuario no tiene un edificio asignado.');
-      return;
-    }
-    if (!isOnline()) {
-      Alert.alert('Sin conexión', 'El dictado necesita internet. Llena los datos a mano; el registro se enviará después.');
-      return;
-    }
-    setDictating(true);
-    try {
-      const res = await client.graphql({
-        query: parsePackageDictation,
-        variables: { buildingId: user.buildingId, text },
-      });
-      const r = (res as { data: { parsePackageDictation: OCRResult } }).data.parsePackageDictation;
-      const d = dictated.current;
-      if (r.suggestedCarrier) { setCarrier(r.suggestedCarrier); d.carrier = true; }
-      if (r.suggestedTrackingNumber) { setTrackingNumber(r.suggestedTrackingNumber); d.tracking = true; }
-      if (r.suggestedName) { setRecipientName(r.suggestedName); d.recipient = true; }
-
-      setVoiceOpen(false);
-      setByHand(true);
-      const hasTarget = !!(r.suggestedUnitNumber || r.suggestedTowerName || r.suggestedName);
-      if (!hasTarget) {
-        Alert.alert('Sin departamento', 'No entendí a qué departamento va. Menciona torre y departamento, ej. "Dublin 1003".');
-        return;
-      }
-      setSelectedResident(null);
-      const match = await resolveResident(r);
-      if (match === 'selected') {
-        d.resident = true;
-      } else if (match === 'ambiguous') {
-        Alert.alert('Confirma el departamento', 'Elige el departamento correcto de la lista.');
-      } else {
-        Alert.alert('Departamento no encontrado', 'No encontré ese departamento. Escríbelo, ej. "Dublin 1003".');
-      }
-    } catch {
-      Alert.alert('Dictado', 'No se pudo interpretar el dictado. Intenta de nuevo o llena los campos a mano.');
-    } finally {
-      setDictating(false);
-    }
-  };
-
   // ─── Barcode → tracking number ────────────────────────────
 
   const openBarcode = async () => {
@@ -591,7 +540,7 @@ export default function RegisterPackageScreen() {
 
   const applyTracking = (tracking: string, detectedCarrier?: string) => {
     setTrackingNumber(tracking);
-    dictated.current.tracking = true; // a later label OCR won't overwrite it
+    own.current.tracking = true;
     if (detectedCarrier && !carrier.trim()) setCarrier(detectedCarrier);
   };
 
@@ -650,6 +599,8 @@ export default function RegisterPackageScreen() {
     if (!user?.buildingId) return;
 
     setSubmitting(true);
+    // Same id online and in the queue: if the signal drops after the server got it, it isn't registered twice.
+    const clientId = uuid();
     try {
       // Shared caseta phone: whoever is on duty received it.
       const receivedBy = getOnDutyName()?.trim();
@@ -669,6 +620,7 @@ export default function RegisterPackageScreen() {
       const saveOffline = async () => {
         await enqueueRegister({
           input,
+          id: clientId,
           photoUri: photoUri ?? undefined,
           label: `${carrier || 'Paquete'} · ${[selectedResident.towerName, selectedResident.unitNumber].filter(Boolean).join(' ')}`,
         });
@@ -687,7 +639,7 @@ export default function RegisterPackageScreen() {
       try {
         result = await client.graphql({
           query: registerPackage,
-          variables: { input: { ...input, labelPhotoKey: photoKey } },
+          variables: { input: { ...input, clientId, labelPhotoKey: photoKey } },
         });
       } catch (e: any) {
         // Connection dropped while sending → queue instead of losing it.
@@ -764,7 +716,7 @@ export default function RegisterPackageScreen() {
     setRecipientName('');
     setPackageType('CAJA');
     setPackageDescription('');
-    dictated.current = { carrier: false, tracking: false, recipient: false, resident: false };
+    own.current = { dest: false, tracking: false, recipient: false, carrier: false };
   };
 
   // ─── Render ───────────────────────────────────────────────
@@ -784,19 +736,10 @@ export default function RegisterPackageScreen() {
             <Text style={styles.camText}>Tomar foto de la etiqueta</Text>
           </PressableScale>
 
-          <View style={styles.altRow}>
-            {online ? (
-              <View style={{ flex: 1 }}><PressableScale onPress={() => setVoiceOpen((v) => !v)} style={[styles.alt, voiceOpen && styles.altOn]} accessibilityRole="button" accessibilityState={{ expanded: voiceOpen }}>
-                <Feather name="mic" size={22} color={colors.primary} />
-                <Text style={styles.altText}>Dictar</Text>
-              </PressableScale></View>
-            ) : null}
-            <View style={{ flex: 1 }}><PressableScale onPress={() => { haptic('select'); setByHand(true); setEditDest(true); }} style={styles.alt} accessibilityRole="button">
-              <Feather name="edit-3" size={22} color={colors.primary} />
-              <Text style={styles.altText}>Escribir</Text>
-            </PressableScale></View>
-          </View>
-          {voiceOpen && online ? <View style={{ marginTop: spacing.md }}><DictationCard onSubmit={handleDictation} busy={dictating} /></View> : null}
+          <PressableScale onPress={() => { haptic('select'); setByHand(true); setEditDest(true); }} style={styles.alt} accessibilityRole="button">
+            <Feather name="edit-3" size={22} color={colors.primary} />
+            <Text style={styles.altText}>Escribir los datos</Text>
+          </PressableScale>
         </KeyboardAwareScrollView>
         <Done info={done} onClose={() => setDone(null)} />
       </View>
@@ -891,7 +834,7 @@ export default function RegisterPackageScreen() {
                     <SelectField
                       value={tower}
                       options={towers}
-                      onChange={(t) => { setTower(t); setSelectedResident(null); setResidents([]); dictated.current.resident = false; }}
+                      onChange={(t) => { setTower(t); setSelectedResident(null); setResidents([]); }}
                       title="Elige la torre"
                       placeholder="Elegir"
                       accessibilityLabel="Torre"
@@ -902,10 +845,10 @@ export default function RegisterPackageScreen() {
                     <TextInput
                       style={styles.input}
                       value={unit}
-                      onChangeText={(t) => { setUnit(t.toUpperCase()); setSelectedResident(null); setResidents([]); dictated.current.resident = false; }}
+                      onChangeText={(t) => { setUnit(t.toUpperCase()); setSelectedResident(null); setResidents([]); }}
                       onBlur={() => { if (unitResidents.length) setEditDest(false); }}
                       placeholder="1003"
-                      keyboardType="number-pad"
+                      keyboardType={unitKeyboard(allResidents.map((r) => r.unitNumber))}
                       placeholderTextColor={colors.gray400}
                       autoCapitalize="characters"
                       autoCorrect={false}
@@ -1049,9 +992,7 @@ const styles = StyleSheet.create({
   c2: { right: 24, top: 24, borderRightWidth: 4, borderTopWidth: 4, borderTopRightRadius: 14 },
   c3: { left: 24, bottom: 24, borderLeftWidth: 4, borderBottomWidth: 4, borderBottomLeftRadius: 14 },
   c4: { right: 24, bottom: 24, borderRightWidth: 4, borderBottomWidth: 4, borderBottomRightRadius: 14 },
-  altRow: { flexDirection: 'row', gap: 10, marginTop: spacing.md },
-  alt: { minHeight: 64, borderRadius: radius.lg, backgroundColor: colors.white, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, borderWidth: 1.5, borderColor: colors.white },
-  altOn: { borderColor: colors.primary },
+  alt: { marginTop: spacing.md, minHeight: 64, borderRadius: radius.lg, backgroundColor: colors.white, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
   altText: { fontSize: 16, fontWeight: '700', color: colors.text },
 
   restart: { minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' },

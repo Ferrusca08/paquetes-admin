@@ -111,6 +111,24 @@ const ARTICLE = /\bart(?:iculo|\.)\s*(\d+)/g;
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 
 const num = (s: string) => Number(s.replace(/,/g, ""));
+// How people (and the model) write an hour: "9:00 p. m.", "8 pm", "a las 5", "8 de la noche".
+const HOUR = /\b([01]?\d|2[0-3])(?::([0-5]\d))?\s*(?:(a|p)\.?\s?m\b|(?:hrs?|horas)\b|de\s+la\s+(ma[ñn]ana|tarde|noche))|\ba\s+las?\s+([01]?\d|2[0-3])(?::([0-5]\d))?/gi;
+
+/** Minutes after midnight an hour may mean. Without am/pm, "a las 5" can be either. */
+function clockReadings(h: number, m: number, half?: string): number[] {
+  const t = h * 60 + m;
+  if (h > 12 || h === 0) return [t];
+  const am = (h % 12) * 60 + m;
+  if (half === "a") return [am];
+  if (half === "p") return [am + 720];
+  return [am, am + 720];
+}
+/** "a" | "p" | undefined, from what follows the hour. */
+function halfOf(after: string): string | undefined {
+  const m = after.match(/^\s*(?:(a|p)\.?\s?m\b|(?:de|en|por)\s+la\s+(ma[ñn]ana|tarde|noche))/i);
+  if (!m) return undefined;
+  return m[1]?.toLowerCase() ?? (/^ma/i.test(m[2]) ? "a" : "p");
+}
 const near = (a: number, b: number) => Math.abs(a - b) < 0.01;
 
 /** Facts extracted once from everything the model saw. */
@@ -134,6 +152,11 @@ export function buildSources(parts: string[]): Sources {
   }
   const times = new Set<number>();
   for (const m of all.matchAll(TIME)) times.add(Number(m[1]) * 60 + Number(m[2]));
+  for (const m of all.matchAll(HOUR)) {
+    const h = Number(m[1] ?? m[5]), min = Number(m[2] ?? m[6] ?? 0);
+    const half = m[3]?.toLowerCase() ?? (m[4] ? (/^ma/i.test(m[4]) ? "a" : "p") : halfOf(all.slice(m.index! + m[0].length)));
+    for (const t of clockReadings(h, min, half)) times.add(t);
+  }
   const articles = new Set<string>();
   for (const m of normalizeLoose(all).matchAll(ARTICLE)) articles.add(m[1]);
   return { compact: all.replace(/[\s().\-+]/g, ""), lower, numbers: [...numbers], times, articles };
@@ -156,9 +179,25 @@ function amountGrounded(v: number, src: Sources): boolean {
   return false;
 }
 
-export function checkGrounding(answer: string, src: Sources): string[] {
+const WEEKDAYS = ["domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado"];
+const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const DAY_DATE = new RegExp(`\\b(${WEEKDAYS.join("|")})\\s+(\\d{1,2})\\s+de\\s+(${MONTHS.join("|")})(?:\\s+(?:de|del)\\s+(\\d{4}))?`, "g");
+
+/** "martes 4 de enero" when that day is a Monday. Uses the year closest to today. */
+function wrongWeekday(text: string, now: Date): boolean {
+  for (const m of normalizeLoose(text).replace(/[*,]/g, "").matchAll(DAY_DATE)) {
+    const y = now.getUTCFullYear(), month = MONTHS.indexOf(m[3]), day = Number(m[2]);
+    const dates = (m[4] ? [Number(m[4])] : [y - 1, y, y + 1]).map((yy) => new Date(Date.UTC(yy, month, day)));
+    const d = dates.sort((a, b) => Math.abs(+a - +now) - Math.abs(+b - +now))[0];
+    if (d.getUTCDay() !== WEEKDAYS.indexOf(m[1])) return true;
+  }
+  return false;
+}
+
+export function checkGrounding(answer: string, src: Sources, now = new Date()): string[] {
   const missing: string[] = [];
   const text = answer.replace(/\[dato protegido\]/g, "");
+  if (wrongWeekday(text, now)) missing.push("fecha");
 
   for (const m of text.matchAll(LONG_NUMBER)) {
     const digits = m[0].replace(/\D/g, "");
@@ -176,7 +215,8 @@ export function checkGrounding(answer: string, src: Sources): string[] {
     if (!src.numbers.some((n) => near(n, Number(m[1])))) missing.push("porcentaje");
   }
   for (const m of text.matchAll(TIME)) {
-    if (!src.times.has(Number(m[1]) * 60 + Number(m[2]))) missing.push("hora");
+    const half = halfOf(text.slice(m.index! + m[0].length));
+    if (!clockReadings(Number(m[1]), Number(m[2]), half).some((t) => src.times.has(t))) missing.push("hora");
   }
   for (const m of normalizeLoose(text).matchAll(ARTICLE)) {
     if (!src.articles.has(m[1])) missing.push("articulo");
@@ -189,3 +229,12 @@ export function checkGrounding(answer: string, src: Sources): string[] {
 
 export const UNGROUNDED_REPLY =
   "No encontré ese dato en la información del condominio. Te sugiero preguntar a la administración; ya les avisé que falta.";
+
+/** The tools did answer, but the reply could not be verified: not a gap in the building's information. */
+export const UNVERIFIED_REPLY =
+  "No pude armar una respuesta confiable con esos datos. Intenta preguntarlo de otra forma o revísalo en la sección correspondiente de la app.";
+
+/** Asks the model to rewrite an answer that had facts nobody gave it. */
+export const rewriteNote = (missing: string[]) =>
+  `[Sistema] Tu respuesta anterior no se envió: incluye datos que no aparecen en la información (${[...new Set(missing.map((m) => m.split(":")[0]))].join(", ")}). ` +
+  "Escríbela de nuevo usando solo datos copiados tal cual de los resultados y documentos, con las horas en formato de 24 horas. Si un dato no está, omítelo. No menciones esta corrección.";

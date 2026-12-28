@@ -13,9 +13,33 @@ export class AppError extends Error {
   }
 }
 
+/** What people read when something is missing; the id stays in the server log. */
+const NOT_FOUND: Record<string, string> = {
+  Action: "Esa acción ya no está disponible.",
+  Amenity: "No encontramos esa amenidad.",
+  Assembly: "No encontramos esa asamblea.",
+  Building: "No encontramos el edificio.",
+  BuildingAdmin: "No encontramos a ese administrador.",
+  Charge: "No encontramos ese cargo.",
+  Conversation: "No encontramos esa conversación.",
+  Document: "No encontramos ese documento.",
+  FinanceConfig: "Falta configurar la cuota y los datos de cobro del edificio.",
+  Guard: "No encontramos a ese guardia.",
+  HouseholdMember: "No encontramos a esa persona.",
+  Maintenance: "No encontramos ese mantenimiento.",
+  Package: "No encontramos ese paquete.",
+  Reservation: "No encontramos esa reserva.",
+  Resident: "No encontramos a ese residente.",
+  Ticket: "No encontramos ese reporte.",
+  Unit: "No encontramos ese departamento.",
+  Visit: "No encontramos esa visita.",
+  VisitPass: "No encontramos ese pase.",
+};
+
 export class NotFoundError extends AppError {
   constructor(entity: string, id: string) {
-    super(`${entity} not found: ${id}`, "NOT_FOUND", 404);
+    super(NOT_FOUND[entity] ?? "No encontramos lo que buscas.", "NOT_FOUND", 404);
+    console.warn(`${entity} not found: ${id}`);
     this.name = "NotFoundError";
   }
 }

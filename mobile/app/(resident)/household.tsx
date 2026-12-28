@@ -1,7 +1,7 @@
 /**
  * Resident — "Mi hogar": people who live in the unit (partner, family,
- * roommate…). Their names are used when the guard scans a package label (OCR)
- * or dictates it, so a package addressed to them is matched to this resident
+ * roommate…). Their names are used when the guard scans a package label (OCR),
+ * so a package addressed to them is matched to this resident
  * and the notification arrives here.
  */
 import { useCallback, useState } from 'react';

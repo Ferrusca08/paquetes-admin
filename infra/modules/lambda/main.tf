@@ -35,10 +35,13 @@ locals {
       description = "Generates presigned S3 upload URLs"
     }
     packages-resolver = {
-      description = "Multi-resolver for package queries, markPackageReturned and dictation parsing"
+      description = "Multi-resolver for package queries and dictation parsing"
     }
     admin-resolver = {
       description = "Multi-resolver for admin CRUD operations"
+      # importUnits creates up to 20 apartments and their logins per call.
+      timeout = 28
+      memory  = 512
     }
     process-label = {
       description = "OCR label processing with AWS Textract"
@@ -54,6 +57,9 @@ locals {
     }
     finance-resolver = {
       description = "Multi-resolver for finance: charges, payments, balances, SPEI references"
+      # Generating a month creates one charge per apartment.
+      timeout = 28
+      memory  = 512
     }
     assemblies-resolver = {
       description = "Multi-resolver for digital assemblies: convocation, attendance, weighted voting"

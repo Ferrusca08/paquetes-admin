@@ -170,6 +170,7 @@ export default function VisitPassesScreen() {
   const insets = useSafeAreaInsets();
   const sheetKb = useSheetKeyboard();
   const [passes, setPasses] = useState<Pass[] | null>(null);
+  const [failed, setFailed] = useState(false);
   const [tab, setTab] = useState<'active' | 'past'>('active');
   const [refreshing, setRefreshing] = useState(false);
 
@@ -198,7 +199,8 @@ export default function VisitPassesScreen() {
       const label = i === 0 ? 'Hoy' : i === 1 ? 'Mañana' : WEEKDAYS[d.getDay()];
       return { offset: i, label, sub: `${d.getDate()} ${MONTHS[d.getMonth()]}` };
     });
-  }, []);
+    // Recomputed when the form opens: the app may have stayed open since yesterday.
+  }, [formOpen]);
 
   const load = useCallback(async () => {
     try {
@@ -206,7 +208,9 @@ export default function VisitPassesScreen() {
         data: { listMyVisitPasses: { items: Pass[] } };
       };
       setPasses(r.data.listMyVisitPasses.items || []);
+      setFailed(false);
     } catch {
+      setFailed(true);
       setPasses((prev) => prev ?? []);
     }
   }, []);
@@ -373,6 +377,8 @@ export default function VisitPassesScreen() {
       >
         {passes === null ? (
           <SkeletonList rows={3} />
+        ) : failed && all.length === 0 ? (
+          <EmptyState icon="wifi-off" title="No pudimos cargar tus pases" text="Revisa tu conexión e intenta de nuevo." action="Reintentar" onAction={onRefresh} />
         ) : list.length === 0 ? (
           tab === 'active' ? (
             <EmptyState

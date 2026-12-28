@@ -36,6 +36,36 @@ resource "aws_iam_role_policy" "sns_publish" {
 }
 
 # -----------------------------------------------------------------------------
+# Alexa notices
+# -----------------------------------------------------------------------------
+# Credentials for Alexa notices (Proactive Events). Terraform only creates the
+# slot; the value is entered by hand and never reaches the state or the repo.
+resource "aws_ssm_parameter" "alexa_events" {
+  name        = "/${var.project}/${var.environment}/alexa-events"
+  description = "JSON {clientId, clientSecret} from the Alexa skill's Permissions page"
+  type        = "SecureString"
+  value       = "PENDIENTE"
+
+  lifecycle {
+    ignore_changes = [value]
+  }
+}
+
+resource "aws_iam_role_policy" "alexa_events" {
+  name = "${var.project}-${var.environment}-lambda-alexa-events"
+  role = element(split("/", var.lambda_role_arn), 1)
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["ssm:GetParameter"]
+      Resource = aws_ssm_parameter.alexa_events.arn
+    }]
+  })
+}
+
+# -----------------------------------------------------------------------------
 # send-notification Lambda
 # -----------------------------------------------------------------------------
 data "archive_file" "send_notification" {
@@ -62,7 +92,10 @@ resource "aws_lambda_function" "send_notification" {
       TABLE_NAME = var.dynamodb_table_name
       # SMS disabled for now — push notifications only. Flip to "true" once the
       # AWS account is enabled for SMS (out of sandbox + origination identity).
-      SMS_ENABLED                         = "false"
+      SMS_ENABLED        = "false"
+      ALEXA_EVENTS_PARAM = aws_ssm_parameter.alexa_events.name
+      # "production" once the skill is published; until then only testers get notices.
+      ALEXA_EVENTS_STAGE                  = "development"
       AWS_NODEJS_CONNECTION_REUSE_ENABLED = "1"
     }
   }

@@ -8,10 +8,11 @@ import {
   Alert,
 } from 'react-native';
 import { useLocalSearchParams, useNavigation } from 'expo-router';
+import { useAuth } from '../../lib/hooks/useAuth';
 import { generateClient } from 'aws-amplify/api';
 import { getPackage } from '../../lib/graphql/operations';
 import { colors, spacing, fontSize, radius, statusConfig } from '../../lib/theme';
-import { Button } from '../../components/ui';
+import { Button, EmptyState } from '../../components/ui';
 import { PickupShareSheet } from '../../components/PickupShareSheet';
 
 type Package = {
@@ -31,8 +32,6 @@ type Package = {
   buildingId: string;
   shareToken?: string | null;
   sharedPickerName?: string | null;
-  returnedAt?: string | null;
-  returnReason?: string | null;
 };
 
 const DAY = 86_400_000;
@@ -40,11 +39,16 @@ const DAY = 86_400_000;
 const client = generateClient();
 
 export default function PackageDetailScreen() {
-  const { id, buildingId } = useLocalSearchParams<{ id: string; buildingId: string }>();
+  const params = useLocalSearchParams<{ id: string; buildingId?: string }>();
+  const { user } = useAuth();
+  const id = params.id;
+  const buildingId = params.buildingId || user?.buildingId;
   const navigation = useNavigation();
   const [pkg, setPkg] = useState<Package | null>(null);
   const [loading, setLoading] = useState(true);
   const [sharing, setSharing] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     navigation.setOptions({ title: 'Detalle de paquete', headerShown: true });
@@ -52,6 +56,8 @@ export default function PackageDetailScreen() {
 
   useEffect(() => {
     if (!id || !buildingId) return;
+    setLoading(true);
+    setFailed(false);
     (
       client.graphql({
         query: getPackage,
@@ -60,12 +66,11 @@ export default function PackageDetailScreen() {
     )
       .then((result) => {
         const p = result.data.getPackage;
-        if (!p) Alert.alert('Error', 'Paquete no encontrado');
-        else setPkg(p);
+        if (p) setPkg(p);
       })
-      .catch(() => Alert.alert('Error', 'No se pudo cargar el paquete'))
+      .catch(() => setFailed(true))
       .finally(() => setLoading(false));
-  }, [id, buildingId]);
+  }, [id, buildingId, attempt]);
 
   if (loading) {
     return (
@@ -78,7 +83,11 @@ export default function PackageDetailScreen() {
   if (!pkg) {
     return (
       <View style={styles.center}>
-        <Text style={styles.errorText}>Paquete no encontrado</Text>
+        {failed ? (
+          <EmptyState icon="wifi-off" title="No pudimos cargar tu paquete" text="Revisa tu conexión e intenta de nuevo." action="Reintentar" onAction={() => setAttempt((n) => n + 1)} />
+        ) : (
+          <EmptyState icon="package" title="No encontramos este paquete" text="Puede que ya no esté en el historial. Revisa la pestaña Paquetes." />
+        )}
       </View>
     );
   }
@@ -86,9 +95,7 @@ export default function PackageDetailScreen() {
   const cfg = statusConfig[pkg.status] ?? statusConfig.RECIBIDO;
   const isPending = pkg.status === 'RECIBIDO' || pkg.status === 'NOTIFICADO';
   const isDelivered = pkg.status === 'ENTREGADO';
-  // Forgotten-package escalation: from day 15 the resident sees the return date.
   const days = Math.floor((Date.now() - new Date(pkg.createdAt).getTime()) / DAY);
-  const returnOn = new Date(new Date(pkg.createdAt).getTime() + 30 * DAY).toLocaleDateString('es-MX', { day: 'numeric', month: 'long' });
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
@@ -102,24 +109,12 @@ export default function PackageDetailScreen() {
             })}
           </Text>
         )}
-        {pkg.status === 'DEVUELTO' && (
-          <Text style={[styles.statusDate, { color: cfg.color }]}>
-            Devuelto a la paquetería{pkg.returnedAt ? ` el ${new Date(pkg.returnedAt).toLocaleDateString('es-MX', { day: 'numeric', month: 'long' })}` : ''}
-            {pkg.returnReason ? ` · ${pkg.returnReason}` : ''}
-          </Text>
-        )}
       </View>
 
       {isPending && days >= 15 && (
-        <View style={[styles.returnWarn, days >= 30 && { backgroundColor: colors.errorLight, borderColor: colors.error }]}>
-          <Text style={[styles.returnWarnTitle, days >= 30 && { color: colors.error }]}>
-            {days >= 30 ? '⚠️ Este paquete se va a devolver' : `⏳ Lleva ${days} días en caseta`}
-          </Text>
-          <Text style={styles.returnWarnText}>
-            {days >= 30
-              ? 'Ya pasaron 30 días. Recógelo hoy o la caseta lo devolverá a la paquetería.'
-              : `Si no lo recoges antes del ${returnOn}, se devolverá al remitente.`}
-          </Text>
+        <View style={styles.waitWarn}>
+          <Text style={styles.waitWarnTitle}>⏳ Lleva {days} días en caseta</Text>
+          <Text style={styles.waitWarnText}>Pasa a recogerlo cuanto antes.</Text>
         </View>
       )}
 
@@ -208,7 +203,7 @@ const styles = StyleSheet.create({
   content: { paddingBottom: spacing.xxl },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: spacing.xl },
   errorText: { fontSize: fontSize.base, color: colors.error },
-  returnWarn: {
+  waitWarn: {
     margin: spacing.md,
     marginBottom: 0,
     padding: spacing.md,
@@ -218,8 +213,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.warningLight,
     gap: 4,
   },
-  returnWarnTitle: { fontSize: fontSize.base, fontWeight: '700', color: colors.warning },
-  returnWarnText: { fontSize: fontSize.sm, color: colors.text, lineHeight: 19 },
+  waitWarnTitle: { fontSize: fontSize.base, fontWeight: '700', color: colors.warning },
+  waitWarnText: { fontSize: fontSize.sm, color: colors.text, lineHeight: 19 },
   statusHeader: {
     padding: spacing.lg,
     alignItems: 'center',

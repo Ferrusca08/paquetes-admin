@@ -34,7 +34,7 @@ export const adminSetReportStatus = /* GraphQL */ `
 // ─── Finanzas ─────────────────────────────────────────────────
 
 const CHARGE_FIELDS = `id unitId towerName unitNumber residentName type status description amount lateFee
-  totalDue period dueDate paidAmount paidAt createdAt waivedAmount statusNote statusChangedAt daysOverdue`;
+  totalDue period dueDate paidAmount paidAt createdAt waivedAmount statusNote statusChangedAt daysOverdue openingBalance`;
 
 export const adminFinanceSummary = /* GraphQL */ `
   query AdminFinanceSummary($buildingId: ID!, $period: String!) {

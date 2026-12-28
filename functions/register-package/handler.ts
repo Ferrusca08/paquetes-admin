@@ -82,8 +82,9 @@ const run = async (
 
   // ─── Build the Package item ──────────────────────────────────────────
   // Offline sync sends its own id: retrying the same registration is a no-op.
-  const offline = !!input.clientId;
-  if (offline && !UUID.test(input.clientId!)) throw new ValidationError("clientId inválido");
+  const keyed = !!input.clientId; // idempotency key, also sent online
+  const offline = !!input.receivedAt;
+  if (keyed && !UUID.test(input.clientId!)) throw new ValidationError("clientId inválido");
   const packageId = input.clientId || generateId();
   const createdAt = (offline && arrivalTime(input.receivedAt)) || now();
   const pickupCode = generatePickupCode();
@@ -139,7 +140,7 @@ const run = async (
       }),
     );
   } catch (e: any) {
-    if (offline && e?.name === "ConditionalCheckFailedException") {
+    if (keyed && e?.name === "ConditionalCheckFailedException") {
       // Already synced on an earlier attempt → return it, don't notify again.
       const prev = (
         await docClient.send(

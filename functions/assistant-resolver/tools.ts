@@ -61,6 +61,16 @@ export function todayLocal(d = new Date()): string {
 /** YYYY-MM-DD of a timestamp in Mexico City time (not UTC). */
 export const localDate = (iso?: string | null) => (iso ? todayLocal(new Date(iso)) : null);
 
+const addDays = (ymd: string, n: number) => new Date(Date.parse(`${ymd.slice(0, 10)}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+
+/** "hoy", "ayer", "hace 14 días": small models get this subtraction wrong. */
+export function agoText(iso?: string | null, today = todayLocal()): string | null {
+  const d = localDate(iso);
+  if (!d) return null;
+  const n = Math.round((Date.parse(today) - Date.parse(d)) / 86_400_000);
+  return n <= 0 ? "hoy" : n === 1 ? "ayer" : `hace ${n} días`;
+}
+
 // ─── Tool specs (Bedrock Converse format) ───────────────────────────────────
 
 export const obj = (properties: Record<string, unknown> = {}, required: string[] = []) => ({
@@ -72,14 +82,14 @@ export const TOOL_SPECS = [
   { toolSpec: { name: "mi_estado_de_cuenta", description: "Saldo, situación (al corriente / con adeudo), cargos recientes del departamento y datos bancarios para pagar la cuota.", inputSchema: obj() } },
   { toolSpec: { name: "avisos", description: "Avisos recientes publicados por la administración.", inputSchema: obj() } },
   { toolSpec: { name: "horarios_de_servicios", description: "Horarios de servicios del condominio (basura, jardinería, mantenimiento, etc.).", inputSchema: obj() } },
-  { toolSpec: { name: "amenidades", description: "Lista de amenidades (salón, asador, alberca...) con id, horario, días, aforo y duración de cada turno.", inputSchema: obj() } },
+  { toolSpec: { name: "amenidades", description: "Lista de amenidades (salón, asador, alberca...) con horario, días que abren, turnos y cuántas reservas caben por turno.", inputSchema: obj() } },
   {
     toolSpec: {
       name: "disponibilidad_amenidad",
-      description: "Turnos libres de una amenidad en una fecha. Usa el id que devuelve 'amenidades'.",
+      description: "Turnos libres de una amenidad en una fecha.",
       inputSchema: obj(
-        { amenityId: { type: "string" }, fecha: { type: "string", description: "YYYY-MM-DD" } },
-        ["amenityId", "fecha"],
+        { amenidad: { type: "string", description: "Nombre de la amenidad, como lo dijo el residente (ej. «salón de fiestas»)" }, fecha: { type: "string", description: "YYYY-MM-DD" } },
+        ["amenidad", "fecha"],
       ),
     },
   },
@@ -91,12 +101,12 @@ export const TOOL_SPECS = [
       description: "Propone reservar una amenidad. NO reserva: el residente debe confirmar en la tarjeta. Verifica antes la disponibilidad.",
       inputSchema: obj(
         {
-          amenityId: { type: "string" },
+          amenidad: { type: "string", description: "Nombre de la amenidad" },
           fecha: { type: "string", description: "YYYY-MM-DD" },
-          horaInicio: { type: "string", description: "HH:MM, uno de los turnos disponibles" },
+          horaInicio: { type: "string", description: "HH:MM en 24 horas, tal como la pidió el residente; se toma el turno que la contiene" },
           invitados: { type: "integer" },
         },
-        ["amenityId", "fecha", "horaInicio"],
+        ["amenidad", "fecha", "horaInicio"],
       ),
     },
   },
@@ -172,6 +182,64 @@ export interface ToolOutcome {
   gap?: string;
 }
 
+const DAY_NAMES = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+/** Monday first: "viernes, sábado y domingo". */
+export function dayList(days?: unknown[]): string {
+  const d = [...new Set((days || []).map(Number))].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map((n) => DAY_NAMES[n]);
+  return d.length === 7 ? "todos los días" : d.length > 1 ? `${d.slice(0, -1).join(", ")} y ${d.at(-1)}` : d[0] || "sin días definidos";
+}
+const plain = (x: unknown) => String(x ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+/** Every slot of a day, as the reservations resolver cuts them. */
+export function slotsOf(a: { openTime: string; closeTime: string; slotMinutes: number }): string[] {
+  const min = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  const hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  const out: string[] = [];
+  const step = Number(a.slotMinutes);
+  if (!(step > 0)) return out;
+  for (let s = min(a.openTime); s + step <= min(a.closeTime); s += step) out.push(`${hm(s)} a ${hm(s + step)}`);
+  return out;
+}
+
+/** The amenity the resident means, by name ("el salón") or id. The model is never trusted with ids. */
+export function findAmenity(all: any[], ref: unknown): { amenity?: any; error?: string } {
+  const byId = all.find((a) => a.id === ref);
+  if (byId) return { amenity: byId };
+  const names = all.map((a) => a.name).join(", ");
+  const words = plain(ref).split(" ").filter((w) => w.length > 2 && !["del", "las", "los", "una", "area"].includes(w));
+  const score = (a: any) => { const n = plain(a.name).split(" "); return words.filter((w) => n.some((x) => x === w || (w.length > 3 && x.startsWith(w.replace(/e?s$/, ""))))).length; };
+  const exact = all.filter((a) => plain(a.name) === plain(ref));
+  if (exact.length === 1) return { amenity: exact[0] };
+  const best = Math.max(0, ...all.map(score));
+  const hits = best ? all.filter((a) => score(a) === best) : [];
+  if (hits.length === 1) return { amenity: hits[0] };
+  if (hits.length > 1) return { error: `Hay varias parecidas: ${hits.map((a) => a.name).join(", ")}. Pregunta cuál.` };
+  return { error: names ? `No existe esa amenidad. Las que hay son: ${names}.` : "El edificio no tiene amenidades registradas." };
+}
+
+/**
+ * The person named a weekday and the model picked a date that falls on another:
+ * returns what to tell it. Null when it matches or the message is not that clear.
+ */
+export function weekdayMismatch(question: string, fecha: unknown, today = todayLocal()): string | null {
+  if (typeof fecha !== "string" || !YMD.test(fecha)) return null;
+  const q = plain(question).replace(/\b(en|por|de) la manana\b/g, "");
+  if (/\b(hoy|manana|pasado)\b/.test(q)) return null;
+  const said = DAY_NAMES.map(plain).flatMap((d, i) => (new RegExp(`\\b${d}s?\\b`).test(q) ? [i] : []));
+  const dow = (ymd: string) => new Date(`${ymd}T12:00:00Z`).getUTCDay();
+  if (!said.length || said.includes(dow(fecha))) return null;
+  const next = said.map((d) => addDays(today, (d - dow(today) + 7) % 7));
+  return `La persona pidió ${said.map((d) => DAY_NAMES[d]).join(" o ")}, pero ${fecha} es ${DAY_NAMES[dow(fecha)]}. Usa ${next.join(" o ")}.`;
+}
+
+async function amenityFor(event: AppSyncResolverEvent<any>, buildingId: string, ref: unknown) {
+  const r = await invokeAs(event, "amenities-resolver", "listAmenities", { buildingId });
+  if (!r.ok) return { error: r.message };
+  const f = findAmenity((r.data?.items || []) as any[], ref);
+  if (f.amenity && f.amenity.status === "OUT_OF_SERVICE") return { error: `${f.amenity.name} está fuera de servicio por ahora.` };
+  return f;
+}
+
 /** Runs one tool. Errors come back as data so the model can explain them. */
 export async function runTool(
   event: AppSyncResolverEvent<any>,
@@ -190,10 +258,10 @@ export async function runTool(
       return {
         result: {
           esperando_en_caseta: pending.map((p) => ({
-            paqueteria: p.carrier || null, para: p.recipientName || p.residentName, llego: localDate(p.createdAt),
+            paqueteria: p.carrier || null, para: p.recipientName || p.residentName, llego: localDate(p.createdAt), hace: agoText(p.createdAt),
           })),
           entregados_recientes: delivered.map((p) => ({
-            paqueteria: p.carrier || null, entregado: localDate(p.deliveredAt), recogio: p.pickedUpByName || null,
+            paqueteria: p.carrier || null, entregado: localDate(p.deliveredAt), hace: agoText(p.deliveredAt), recogio: p.pickedUpByName || null,
           })),
           nota: "El código de retiro está en la pestaña Paquetes de la app; no lo compartas por aquí.",
         },
@@ -216,11 +284,11 @@ export async function runTool(
           cargos: chg.ok
             ? ((chg.data?.items || []) as any[]).map((x) => ({
                 periodo: x.period, concepto: x.description, total: x.totalDue ?? x.amount, pagado: x.paidAmount ?? 0,
-                estatus: x.status, vence: x.dueDate, dias_de_atraso: x.daysOverdue ?? 0,
+                estatus: x.status, vence: x.dueDate, ...(x.openingBalance ? { nota: "saldo del sistema anterior; no genera recargo automático" } : c && x.dueDate ? { sin_recargo_hasta: addDays(x.dueDate, Number(c.gracePeriodDays) || 0) } : {}), dias_de_atraso: x.daysOverdue ?? 0,
               }))
             : [],
           como_pagar: c
-            ? { cuota_mensual: c.monthlyFee, banco: c.bankName, clabe: c.bankClabe, titular: c.bankHolder, dias_de_gracia: c.gracePeriodDays }
+            ? { cuota_mensual: b?.monthlyFee ?? c.monthlyFee, banco: c.bankName, clabe: c.bankClabe, titular: c.bankHolder }
             : null,
         },
       };
@@ -249,17 +317,23 @@ export async function runTool(
       return {
         result: ((r.data?.items || []) as any[]).map((a) => ({
           id: a.id, nombre: a.name, descripcion: a.description || null, abre: a.openTime, cierra: a.closeTime,
-          dias: a.days, aforo: a.capacity, minutos_por_turno: a.slotMinutes, estado: a.status,
+          dias: dayList(a.days),
+          reservas_por_turno: a.capacity, turnos: slotsOf(a), estado: a.status === "OUT_OF_SERVICE" ? "fuera de servicio" : "disponible",
         })),
-        // days: 0 = domingo … 6 = sábado
       };
     }
     case "disponibilidad_amenidad": {
       if (!YMD.test(input.fecha || "")) return { result: { error: "Fecha inválida, usa YYYY-MM-DD." } };
+      if (input.fecha < todayLocal()) return { result: { error: `Esa fecha ya pasó. Hoy es ${fmtDate(todayLocal())} (${todayLocal()}); vuelve a consultar con la fecha correcta.` } };
+      const { amenity, error } = await amenityFor(event, B, input.amenidad ?? input.amenityId);
+      if (!amenity) return { result: { error } };
       const r = await invokeAs(event, "amenities-resolver", "getAmenityAvailability", {
-        buildingId: B, amenityId: input.amenityId, date: input.fecha,
+        buildingId: B, amenityId: amenity.id, date: input.fecha,
       });
       if (!r.ok) return { result: { error: r.message } };
+      if (!(r.data || []).length) {
+        return { result: { error: `${amenity.name} no tiene turnos el ${fmtDate(input.fecha)}. Abre: ${dayList(amenity.days)}, de ${amenity.openTime} a ${amenity.closeTime}.` } };
+      }
       return {
         result: ((r.data || []) as any[]).map((s) => ({ inicio: s.startTime, fin: s.endTime, lugares_libres: s.available })),
       };
@@ -285,26 +359,28 @@ export async function runTool(
 
     // ── Proposals ──────────────────────────────────────────────────────────
     case "proponer_reserva": {
-      const { amenityId, fecha, horaInicio } = input;
+      const { fecha, horaInicio } = input;
       if (!YMD.test(fecha || "") || !HM.test(horaInicio || "")) {
         return { result: { error: "Fecha u hora inválidas (YYYY-MM-DD, HH:MM)." } };
       }
       if (fecha < todayLocal()) return { result: { error: "Esa fecha ya pasó." } };
-      const [list, slots] = await Promise.all([
-        invokeAs(event, "amenities-resolver", "listAmenities", { buildingId: B }),
-        invokeAs(event, "amenities-resolver", "getAmenityAvailability", { buildingId: B, amenityId, date: fecha }),
-      ]);
-      const amenity = list.ok ? ((list.data?.items || []) as any[]).find((a) => a.id === amenityId) : null;
-      if (!amenity) return { result: { error: "No encontré esa amenidad." } };
+      const { amenity, error } = await amenityFor(event, B, input.amenidad ?? input.amenityId);
+      if (!amenity) return { result: { error } };
+      const amenityId = amenity.id;
+      const slots = await invokeAs(event, "amenities-resolver", "getAmenityAvailability", { buildingId: B, amenityId, date: fecha });
       if (!slots.ok) return { result: { error: slots.message } };
-      const slot = ((slots.data || []) as any[]).find((s) => s.startTime === horaInicio);
-      if (!slot) return { result: { error: "Ese horario no es un turno de la amenidad.", turnos: (slots.data || []).map((s: any) => s.startTime) } };
-      if (slot.available < 1) return { result: { error: "Ese turno ya está lleno." } };
+      // "8 pm" inside the 18:00–21:00 slot means that slot; the card shows its hours.
+      const slot = ((slots.data || []) as any[]).find((s) => s.startTime <= horaInicio && horaInicio < s.endTime);
+      if (!slot) return { result: { error: "Ese horario no es un turno de la amenidad.", turnos_libres: (slots.data || []).filter((s: any) => s.available > 0).map((s: any) => `${s.startTime} a ${s.endTime}`) } };
+      if (slot.available < 1) {
+        const free = ((slots.data || []) as any[]).filter((s) => s.available > 0).map((s) => `${s.startTime} a ${s.endTime}`);
+        return { result: { error: `El turno de ${slot.startTime} a ${slot.endTime} ya está ocupado.`, turnos_libres: free } };
+      }
       const guests = Number.isInteger(input.invitados) && input.invitados > 0 ? input.invitados : undefined;
       const action = newAction("RESERVA",
         `Reservar ${amenity.name} el ${fmtDate(fecha)}, de ${slot.startTime} a ${slot.endTime}${guests ? ` (${guests} invitados)` : ""}`,
         "amenities-resolver", "createReservation",
-        { input: { buildingId: B, amenityId, residentId: me.residentId, date: fecha, startTime: horaInicio, ...(guests ? { guests } : {}) } });
+        { input: { buildingId: B, amenityId, residentId: me.residentId, date: fecha, startTime: slot.startTime, ...(guests ? { guests } : {}) } });
       return { result: { propuesta: action.summary, estado: "Esperando confirmación del residente" }, action };
     }
     case "proponer_cancelar_reserva": {

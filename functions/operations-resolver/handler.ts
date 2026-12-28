@@ -68,12 +68,12 @@ function checkTime(value: string | undefined, field: string, required = true): v
     if (required) throw new ValidationError(`${field} is required`);
     return;
   }
-  if (!HHMM.test(value)) throw new ValidationError(`${field} must be HH:MM`);
+  if (!HHMM.test(value)) throw new ValidationError("Escribe la hora como 08:00.");
 }
 function checkDays(days: number[]): number[] {
   const clean = [...new Set(days)].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort();
   if (clean.length === 0 || clean.length !== new Set(days).size)
-    throw new ValidationError("days must be a non-empty list of weekdays 0-6");
+    throw new ValidationError("Elige al menos un día.");
   return clean;
 }
 function checkEnum<T extends string>(value: string, allowed: Record<string, T>, field: string): T {
@@ -264,13 +264,13 @@ async function listServiceSchedules(event: AppSyncResolverEvent<Args>, buildingI
 }
 
 async function saveServiceSchedule(input: SaveServiceScheduleInput) {
-  if (!input.title?.trim()) throw new ValidationError("title is required");
+  if (!input.title?.trim()) throw new ValidationError("Escribe un título.");
   const category = checkEnum(input.category, ServiceCategory, "category");
   const days = checkDays(input.days ?? []);
   checkTime(input.startTime, "startTime");
   checkTime(input.endTime, "endTime", false);
   if (input.endTime && toMin(input.endTime) <= toMin(input.startTime))
-    throw new ValidationError("endTime must be after startTime");
+    throw new ValidationError("La hora final debe ser después de la inicial.");
 
   const existing = input.id
     ? await getItem<ServiceScheduleItem>(input.buildingId, SK.serviceSchedule(input.id), "ServiceSchedule", input.id)
@@ -315,7 +315,7 @@ async function getOnDuty(event: AppSyncResolverEvent<Args>, buildingId: string) 
 }
 
 async function saveShift(input: SaveShiftInput) {
-  if (!input.personName?.trim()) throw new ValidationError("personName is required");
+  if (!input.personName?.trim()) throw new ValidationError("Escribe el nombre de la persona.");
   const role = checkEnum(input.role, StaffRole, "role");
   const days = checkDays(input.days ?? []);
   checkTime(input.startTime, "startTime");
@@ -377,11 +377,11 @@ async function listMaintenance(
 }
 
 async function saveMaintenance(input: SaveMaintenanceInput) {
-  if (!input.title?.trim()) throw new ValidationError("title is required");
-  if (!YMD.test(input.scheduledDate ?? "")) throw new ValidationError("scheduledDate must be YYYY-MM-DD");
+  if (!input.title?.trim()) throw new ValidationError("Escribe un título.");
+  if (!YMD.test(input.scheduledDate ?? "")) throw new ValidationError("La fecha no es válida.");
   checkTime(input.scheduledTime, "scheduledTime", false);
   const priority = checkEnum(input.priority ?? MaintenancePriority.MEDIUM, MaintenancePriority, "priority");
-  if (input.cost != null && !(input.cost >= 0)) throw new ValidationError("cost must be >= 0");
+  if (input.cost != null && !(input.cost >= 0)) throw new ValidationError("El costo no es válido.");
 
   const existing = input.id
     ? await getItem<MaintenanceItem>(input.buildingId, SK.maintenance(input.id), "Maintenance", input.id)

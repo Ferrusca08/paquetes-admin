@@ -78,6 +78,10 @@ const fmtYmd = (s: string) => {
   const [y, m, d] = s.split('-').map(Number);
   return d ? `${d} de ${MONTHS[m - 1]}` : `${MONTHS[m - 1]} ${y}`;
 };
+const todayYmd = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(new Date());
+/** "Cuota de mantenimiento 2026-12" → "… diciembre 2026" */
+const nice = (t: string) => t.replace(/\b(\d{4})-(0[1-9]|1[0-2])$/, (_, y, m) => `${MONTHS[+m - 1]} ${y}`);
+const isOpen = (c: { status: string }) => c.status !== 'PAID' && c.status !== 'WAIVED';
 const methodLabel: Record<string, string> = { SPEI: 'Transferencia SPEI', CASH: 'Efectivo', CHECK: 'Cheque', DEPOSIT: 'Depósito', OTHER: 'Otro' };
 const receiptStatus: Record<string, { label: string; color: string; bg: string; icon: 'clock' | 'check' | 'x' }> = {
   PENDING: { label: 'En revisión', color: colors.warning, bg: colors.warningLight, icon: 'clock' },
@@ -89,6 +93,7 @@ const chargeStatus: Record<string, { label: string; color: string; bg: string }>
   PAID: { label: 'Pagado', color: colors.success, bg: colors.successLight },
   OVERDUE: { label: 'Vencido', color: '#C4262B', bg: colors.errorLight },
   PARTIAL: { label: 'Parcial', color: colors.primary, bg: colors.primaryLight },
+  WAIVED: { label: 'Condonado', color: colors.gray600, bg: colors.gray100 },
 };
 
 export default function FinanceScreen() {
@@ -111,6 +116,7 @@ export default function FinanceScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [copied, setCopied] = useState('');
+  const [failed, setFailed] = useState(false);
 
   const load = useCallback(async () => {
     if (!unitId || !buildingId) return;
@@ -123,10 +129,12 @@ export default function FinanceScreen() {
     ]);
     const [b, c, p, f, r] = res.map((x) => (x.status === 'fulfilled' ? (x.value as any)?.data : null));
     if (r) setReceipts(r.listMyPaymentReceipts.items);
-    setBalance(b?.getUnitBalance ?? null);
+    // Never show "al corriente" just because the balance could not be read.
+    setFailed(!b);
+    if (b) setBalance(b.getUnitBalance ?? null);
     if (c) setCharges(c.listUnitCharges.items);
     if (p) setPayments(p.listUnitPayments.items);
-    setConfig(f?.getFinanceConfig ?? null);
+    if (f) setConfig(f.getFinanceConfig ?? null);
   }, [unitId, buildingId]);
 
   useEffect(() => {
@@ -160,6 +168,14 @@ export default function FinanceScreen() {
     );
   }
 
+  if (!loading && failed && !balance) {
+    return (
+      <View style={[styles.flex, { justifyContent: 'center' }]}>
+        <EmptyState icon="wifi-off" title="No pudimos cargar tu estado de cuenta" text="Revisa tu conexión e intenta de nuevo." action="Reintentar" onAction={() => { setLoading(true); load().finally(() => setLoading(false)); }} />
+      </View>
+    );
+  }
+
   const owes = (balance?.balance ?? 0) > 0;
   const nextDue = charges
     .filter((c) => c.status === 'PENDING' || c.status === 'OVERDUE' || c.status === 'PARTIAL')
@@ -184,7 +200,7 @@ export default function FinanceScreen() {
               <Text style={styles.balanceAmount}>{balance ? money(Math.max(balance.balance, 0)) : '$0.00'}</Text>
               <Text style={styles.balanceSub}>
                 {owes && nextDue
-                  ? `${nextDue.status === 'OVERDUE' ? 'Venció' : 'Vence'} el ${fmtYmd(nextDue.dueDate)}`
+                  ? `${nextDue.dueDate < todayYmd() ? 'Venció' : 'Vence'} el ${fmtYmd(nextDue.dueDate)}`
                   : balance?.lastPaymentAt
                     ? `Último pago: ${new Date(balance.lastPaymentAt).toLocaleDateString('es-MX', { day: 'numeric', month: 'long' })}`
                     : 'Sin adeudos'}
@@ -248,7 +264,7 @@ export default function FinanceScreen() {
               value={tab}
               onChange={setTab}
               options={[
-                { value: 'charges', label: 'Cargos', count: charges.filter((c) => c.status !== 'PAID').length },
+                { value: 'charges', label: 'Cargos', count: charges.filter(isOpen).length },
                 { value: 'payments', label: 'Pagos' },
                 { value: 'receipts', label: 'Enviados', count: inReview },
               ]}
@@ -265,14 +281,15 @@ export default function FinanceScreen() {
               )
             ) : tab === 'charges' ? (
               charges.map((c, i) => {
-                const st = chargeStatus[c.status] ?? chargeStatus.PENDING;
+                const past = isOpen(c) && c.dueDate < todayYmd();
+                const st = (past && c.status === 'PENDING' ? chargeStatus.OVERDUE : chargeStatus[c.status]) ?? chargeStatus.PENDING;
                 return (
                   <FadeIn key={c.id} index={i}>
                     <Card>
                       <View style={styles.rowTop}>
                         <View style={{ flex: 1 }}>
-                          <Text style={styles.rowTitle}>{c.description}</Text>
-                          <Text style={styles.rowMeta}>Vence el {fmtYmd(c.dueDate)}</Text>
+                          <Text style={styles.rowTitle}>{nice(c.description)}</Text>
+                          <Text style={styles.rowMeta}>{past ? 'Venció' : isOpen(c) ? 'Vence' : 'Vencía'} el {fmtYmd(c.dueDate)}</Text>
                         </View>
                         <Text style={styles.rowAmount}>{money(c.totalDue)}</Text>
                       </View>

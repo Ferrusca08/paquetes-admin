@@ -20,7 +20,6 @@ import { generateClient } from 'aws-amplify/api';
 import { useAuth } from '../../../lib/hooks/useAuth';
 import {
   searchResidents,
-  listResidents,
   getUploadUrl,
   processLabel,
   checkInVisit,
@@ -49,6 +48,7 @@ import {
 } from '../../../lib/passes';
 import { hasWhatsApp, openWhatsApp, visitMessage } from '../../../lib/whatsapp';
 import { colors, fonts, spacing, fontSize, radius } from '../../../lib/theme';
+import { fetchAllResidents, unitKeyboard } from '../../../lib/residents';
 
 const BADGE_BASE_URL =
   process.env.EXPO_PUBLIC_BADGE_BASE_URL ??
@@ -250,23 +250,22 @@ export default function VisitsScreen() {
 
   // Every resident of the building (cached for offline use) → towers + units.
   useEffect(() => {
-    if (!user?.buildingId) return;
-    const key = `residents_${user.buildingId}`;
+    const building = user?.buildingId;
+    if (!building) return;
+    const key = `residents_${building}`;
     (async () => {
       const cached = (await cacheGet<Resident[]>(key))?.data;
       if (cached?.length) setAllResidents(cached);
       if (!isOnline()) return;
       try {
-        const r = (await client.graphql({ query: listResidents, variables: { buildingId: user.buildingId, limit: 500 } })) as {
-          data: { listResidents: { items: Resident[] } };
-        };
-        setAllResidents(r.data.listResidents.items);
-        cacheSet(key, r.data.listResidents.items);
+        const items = await fetchAllResidents<Resident>(building);
+        setAllResidents(items);
+        cacheSet(key, items);
       } catch {
         // keep the cached copy
       }
     })();
-  }, [user?.buildingId]);
+  }, [user?.buildingId, online]);
 
   const towers = useMemo(
     () => [...new Set(allResidents.map((r) => r.towerName).filter((t): t is string => !!t))].sort((a, b) => a.localeCompare(b)),
@@ -373,8 +372,10 @@ export default function VisitsScreen() {
     if (!user?.buildingId) return;
 
     setSubmitting(true);
+    // Same ids online and in the queue, so a dropped connection never records the visit twice.
+    const clientId = uuid();
+    const badgeToken = uuid();
     const checkInOffline = async () => {
-      const badgeToken = uuid();
       await enqueueVisit({
         kind: 'VISIT_CHECKIN',
         input: {
@@ -386,7 +387,7 @@ export default function VisitsScreen() {
           badgeToken,
         },
         label: `${visitorName.trim()} · ${[selected.towerName, selected.unitNumber].filter(Boolean).join(' ')}`,
-      });
+      }, clientId);
       setBadge({
         visitorName: visitorName.trim(),
         towerName: selected.towerName,
@@ -416,6 +417,8 @@ export default function VisitsScreen() {
             towerId: selected.towerId,
             unitId: selected.unitId,
             residentId: selected.id,
+            clientId,
+            badgeToken,
           },
         },
       });
@@ -423,7 +426,7 @@ export default function VisitsScreen() {
       setBadge({ ...v, hostName: selected.fullName, hostPhone: selected.phone });
     } catch (e) {
       if (isNetErr(e)) await checkInOffline(); // connection dropped: don't lose the visit
-      else Alert.alert('Error', 'No se pudo generar el gafete. Intenta de nuevo.');
+      else Alert.alert('No se pudo generar el gafete', (e as { errors?: { message: string }[] })?.errors?.[0]?.message ?? 'Intenta de nuevo.');
     } finally {
       setSubmitting(false);
     }
@@ -546,14 +549,14 @@ export default function VisitsScreen() {
     setScannedPass(p);
   };
 
-  const admitGroupOffline = async (p: ScannedPass, n: number) => {
+  const admitGroupOffline = async (p: ScannedPass, n: number, clientId = uuid()) => {
     if (localPassState(p) !== 'VALID') throw new Error('Este pase ya no es válido');
     if (p.maxUses != null && p.uses + n > p.maxUses) throw new Error(`Solo quedan ${Math.max(p.maxUses - p.uses, 0)} lugares en este pase`);
     await enqueueVisit({
       kind: 'GROUP_ADMIT',
       input: { token: p.passToken, guests: n, guestName: groupGuest.trim() || undefined },
       label: `${p.visitorName} · ${n} persona${n === 1 ? '' : 's'}`,
-    });
+    }, clientId);
     if (user?.buildingId) await markCachedUse(user.buildingId, p.passToken, n);
     return { ...p, uses: p.uses + n };
   };
@@ -578,10 +581,11 @@ export default function VisitsScreen() {
       }
       return;
     }
+    const clientId = uuid();
     try {
       const r = (await client.graphql({
         query: admitGroupPass,
-        variables: { token: scannedPass.passToken, guests: n, guestName: groupGuest.trim() || undefined },
+        variables: { clientId, token: scannedPass.passToken, guests: n, guestName: groupGuest.trim() || undefined },
       })) as { data: { admitGroupPass: ScannedPass } };
       const p = r.data.admitGroupPass;
       done({ ...scannedPass, ...p });
@@ -589,7 +593,7 @@ export default function VisitsScreen() {
     } catch (e) {
       if (isNetErr(e)) {
         try {
-          done({ ...(await admitGroupOffline(scannedPass, n)), offline: true });
+          done({ ...(await admitGroupOffline(scannedPass, n, clientId)), offline: true });
         } catch (e2: any) {
           Alert.alert('No se pudo registrar la entrada', e2?.message ?? 'Intenta de nuevo.');
         }
@@ -602,18 +606,17 @@ export default function VisitsScreen() {
     }
   };
 
-  const admitPassOffline = async (p: ScannedPass) => {
+  const admitPassOffline = async (p: ScannedPass, clientId = uuid(), badgeToken = uuid()) => {
     const st = localPassState(p);
     if (st !== 'VALID') {
       Alert.alert('No se pudo registrar la entrada', PASS_STATE_UI[st].reason ?? 'Este pase ya no es válido.');
       return;
     }
-    const badgeToken = uuid();
     await enqueueVisit({
       kind: 'VISIT_REDEEM',
       input: { token: p.passToken, badgeToken },
       label: `${p.visitorName} · ${[p.towerName, p.unitNumber].filter(Boolean).join(' ')}`,
-    });
+    }, clientId);
     if (user?.buildingId) await markCachedUse(user.buildingId, p.passToken);
     setScannedPass(null);
     setBadge({ visitorName: p.visitorName, towerName: p.towerName ?? undefined, unitNumber: p.unitNumber ?? undefined, badgeToken, viaPass: true, offline: true });
@@ -631,15 +634,17 @@ export default function VisitsScreen() {
       }
       return;
     }
+    const clientId = uuid();
+    const badgeToken = uuid();
     try {
-      const r = (await client.graphql({ query: redeemVisitPass, variables: { token: scannedPass.passToken } })) as {
+      const r = (await client.graphql({ query: redeemVisitPass, variables: { token: scannedPass.passToken, clientId, badgeToken } })) as {
         data: { redeemVisitPass: Badge };
       };
       setScannedPass(null);
       setBadge({ ...r.data.redeemVisitPass, viaPass: true });
       loadExpected();
     } catch (e) {
-      if (isNetErr(e)) await admitPassOffline(scannedPass);
+      if (isNetErr(e)) await admitPassOffline(scannedPass, clientId, badgeToken);
       else {
         const msg = (e as { errors?: { message: string }[] })?.errors?.[0]?.message;
         Alert.alert('No se pudo registrar la entrada', msg ?? 'Intenta de nuevo.');
@@ -874,7 +879,7 @@ export default function VisitsScreen() {
         value={unit}
         onChangeText={(t) => setUnit(t.toUpperCase())}
         placeholder="Ej. 1003"
-        keyboardType="number-pad"
+        keyboardType={unitKeyboard(allResidents.map((r) => r.unitNumber))}
         placeholderTextColor={colors.gray400}
         autoCapitalize="characters"
         autoCorrect={false}

@@ -7,7 +7,7 @@
  *   Comprobantes: payment receipts sent by residents, approve or reject.
  *   Export: CSV of charges, payments or balances through the share sheet.
  */
-import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { View, Text, StyleSheet, RefreshControl, Alert, Image, Pressable, TextInput, ScrollView } from 'react-native';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -72,6 +72,8 @@ type Summary = {
   unitsOverdue: number;
 };
 export type Charge = {
+  /** Debt from the previous system: never gets an automatic late fee. */
+  openingBalance?: boolean | null;
   id: string;
   unitId: string;
   towerName: string | null;
@@ -157,8 +159,12 @@ function Finance() {
     [],
   );
 
+  // Moving fast between months or buildings: only the last request counts.
+  const asked = useRef(0);
+  const [failed, setFailed] = useState(false);
   const loadPeriod = useCallback(async () => {
     if (!buildingId) return;
+    const mine = ++asked.current;
     const [s, c] = await Promise.allSettled([
       q(adminFinanceSummary, { buildingId, period }),
       (async () => {
@@ -172,6 +178,9 @@ function Finance() {
         return all;
       })(),
     ]);
+    if (mine !== asked.current) return;
+    // An error must not look like "no fees this month".
+    setFailed(c.status === 'rejected');
     setSummary(s.status === 'fulfilled' ? s.value.getFinanceSummary : null);
     setCharges(c.status === 'fulfilled' ? c.value.sort(byUnit) : []);
   }, [buildingId, period, q]);
@@ -183,7 +192,8 @@ function Finance() {
       q(adminListBalances, { buildingId }),
       q(adminListReceipts, { buildingId, status: 'PENDING' }),
     ]);
-    setConfig(cfg.status === 'fulfilled' ? cfg.value.getFinanceConfig : null);
+    if (cfg.status === 'fulfilled') setConfig(cfg.value.getFinanceConfig);
+    else setFailed(true);
     setBalances(b.status === 'fulfilled' ? b.value.listBalances.items : []);
     setReceipts(r.status === 'fulfilled' ? r.value.listPaymentReceipts.items : []);
   }, [buildingId, q]);
@@ -217,7 +227,7 @@ function Finance() {
             try {
               const d = await q(adminApplyLateFees, { buildingId });
               haptic('success');
-              Alert.alert('Listo', d.applyLateFees ? `Recargo aplicado a ${d.applyLateFees} cargo(s).` : 'No había cargos vencidos sin recargo.');
+              Alert.alert('Listo', d.applyLateFees ? `Recargo aplicado a ${d.applyLateFees} cargo${d.applyLateFees === 1 ? '' : 's'}.` : 'No había cargos vencidos sin recargo.');
               onRefresh();
             } catch (e) {
               Alert.alert('No se pudieron aplicar', errMsg(e));
@@ -257,7 +267,9 @@ function Finance() {
       >
         {(tab === 'summary' || tab === 'charges') && <PeriodStepper period={period} onChange={setPeriod} />}
 
-        {tab === 'summary' ? (
+        {failed && (tab === 'summary' || tab === 'charges') ? (
+          <EmptyState icon="wifi-off" title="No pudimos cargar las finanzas" text="Revisa tu conexión e intenta de nuevo." action="Reintentar" onAction={onRefresh} />
+        ) : tab === 'summary' ? (
           <SummaryTab
             summary={summary}
             config={config}
@@ -358,11 +370,11 @@ function SummaryTab({
       <EmptyState
         icon="settings"
         title="Finanzas sin configurar"
-        text="Define la cuota mensual, los días de gracia y el recargo desde el panel web para empezar a cobrar."
+        text="En el panel web, entra a Finanzas → Cuotas y define la cuota, los días de gracia y los datos del banco."
       />
     );
   }
-  const lateWithoutFee = charges.filter((c) => chargeBucket(c) === 'LATE' && !(c.lateFee ?? 0));
+  const lateWithoutFee = charges.filter((c) => chargeBucket(c) === 'LATE' && !(c.lateFee ?? 0) && !c.openingBalance);
   const s = summary;
   return (
     <>
@@ -370,7 +382,7 @@ function SummaryTab({
         <Card>
           <Text style={styles.cardTitle}>Sin cuotas en {periodLabel(period)}</Text>
           <Text style={styles.muted}>
-            Genera la cuota de {money(config.monthlyFee)} para cada departamento. Los residentes con app la verán en su estado de cuenta.
+            Genera la cuota de cada departamento (general: {money(config.monthlyFee)}). Los residentes con app la verán en su estado de cuenta.
           </Text>
           <Button title={`Generar cuotas de ${periodLabel(period)}`} icon="plus" onPress={onGenerate} style={{ marginTop: spacing.md }} />
         </Card>
@@ -378,7 +390,7 @@ function SummaryTab({
         <>
           <View style={styles.kpiGrid}>
             <KpiCard label="Cobrado" value={money(s.totalCollected)} icon="check-circle" color="#0B6B36" bg={colors.successLight} />
-            <KpiCard label="Por cobrar (en tiempo)" value={money(s.totalPending)} icon="clock" color={colors.primaryDark} bg={colors.primaryLight} />
+            <KpiCard label="Por cobrar" value={money(s.totalPending)} icon="clock" color={colors.primaryDark} bg={colors.primaryLight} />
             <KpiCard label="Vencido" value={money(s.totalOverdue)} icon="alert-circle" color="#C4262B" bg={colors.errorLight} />
             <KpiCard label="Condonado" value={money(s.totalWaived ?? 0)} icon="slash" color={colors.gray600} bg={colors.gray100} />
           </View>
@@ -388,7 +400,7 @@ function SummaryTab({
               <Text style={styles.big}>{s.unitsPaid}/{s.unitsTotal}</Text>
             </View>
             <Text style={styles.muted}>
-              Cuota {money(config.monthlyFee)} · {config.gracePeriodDays} días de gracia · recargo {config.lateFeePercent}%
+              Cuota general {money(config.monthlyFee)} · {config.gracePeriodDays} días de gracia · recargo {config.lateFeePercent}%
             </Text>
             <Button title="Ver cargos del mes" variant="secondary" icon="list" size="md" onPress={onShowCharges} style={{ marginTop: spacing.md }} />
           </Card>
@@ -397,7 +409,7 @@ function SummaryTab({
               <View style={styles.rowStart}>
                 <Feather name="alert-triangle" size={18} color={colors.warning} />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.cardTitle}>{lateWithoutFee.length} cargo(s) vencidos sin recargo</Text>
+                  <Text style={styles.cardTitle}>{lateWithoutFee.length === 1 ? '1 cargo vencido' : `${lateWithoutFee.length} cargos vencidos`} sin recargo</Text>
                   <Text style={styles.muted}>Pasaron la fecha límite más los {config.gracePeriodDays} días de gracia.</Text>
                 </View>
               </View>
@@ -864,7 +876,7 @@ function ReceiptSheet({ receipt, buildingId, onClose, onDone }: { receipt: Recei
       </View>
       <Text style={styles.label}>Monto a registrar</Text>
       <TextInput value={amount} onChangeText={setAmount} keyboardType="decimal-pad" style={styles.input} accessibilityLabel="Monto a registrar" />
-      <Text style={styles.hint}>Se aplica al cargo pendiente más antiguo del departamento.</Text>
+      <Text style={styles.hint}>Cubre primero el cargo más antiguo del departamento; lo que sobre pasa al siguiente o queda a favor.</Text>
       <Text style={styles.label}>Nota (obligatoria si rechazas)</Text>
       <TextInput
         value={note}
@@ -893,7 +905,7 @@ function GenerateSheet({ visible, buildingId, period, config, onClose, onDone }:
       })) as { data: { generateMonthlyCharges: number } };
       haptic('success');
       const n = r.data.generateMonthlyCharges;
-      Alert.alert('Cuotas generadas', n ? `Se crearon ${n} cuota(s) de ${periodLabel(period)}.` : `Todos los departamentos ya tenían su cuota de ${periodLabel(period)}.`);
+      Alert.alert('Cuotas generadas', n ? `${n === 1 ? 'Se creó 1 cuota' : `Se crearon ${n} cuotas`} de ${periodLabel(period)}.` : `Todos los departamentos ya tenían su cuota de ${periodLabel(period)}.`);
       onDone();
     } catch (e) {
       Alert.alert('No se pudieron generar', errMsg(e));
@@ -905,7 +917,7 @@ function GenerateSheet({ visible, buildingId, period, config, onClose, onDone }:
     <Sheet
       visible={visible}
       title={`Generar cuotas de ${periodLabel(period)}`}
-      subtitle={config ? `${money(config.monthlyFee)} por departamento. Los que ya tienen su cuota no se duplican.` : undefined}
+      subtitle={config ? `A cada departamento, su cuota (general: ${money(config.monthlyFee)}). Los que ya tienen su cuota no se duplican.` : undefined}
       onClose={onClose}
       footer={<Button title="Generar cuotas" icon="plus" onPress={run} loading={busy} disabled={!config} />}
     >

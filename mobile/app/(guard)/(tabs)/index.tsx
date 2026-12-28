@@ -14,7 +14,7 @@ import { generateClient } from 'aws-amplify/api';
 import { useAuth } from '../../../lib/hooks/useAuth';
 import { useModules } from '../../../lib/hooks/useModules';
 import { clearOnDuty, requestOnDutyPicker, shortName, useOnDuty } from '../../../lib/onDuty';
-import { getBuilding, listActiveVisits, listForgottenPackages, listPackagesByStatus, listPackagesToNotice, markPackageNoticed, markPackageReturned } from '../../../lib/graphql/operations';
+import { getBuilding, listActiveVisits, listForgottenPackages, countPackagesByStatus, listPackagesToNotice, markPackageNoticed } from '../../../lib/graphql/operations';
 import { colors, fonts, fontSize, radius, spacing, statusConfig } from '../../../lib/theme';
 import { BigAction } from '../../../components/flow';
 import { hasWhatsApp, openWhatsApp, packageMessage } from '../../../lib/whatsapp';
@@ -47,18 +47,14 @@ type Notice = {
   daysWaiting: number;
   reminder: boolean;
 };
-type Forgotten = {
+type LongWait = {
   package: { id: string; residentName: string; recipientName?: string | null; towerName?: string | null; unitNumber?: string | null; carrier?: string | null; trackingNumber?: string | null; createdAt: string };
   daysWaiting: number;
-  stage: 'RECORDATORIO' | 'ADMINISTRACION' | 'POR_DEVOLVER';
-  returnDate: string;
+  stage: 'RECORDATORIO' | 'ADMINISTRACION';
   reminderCount: number;
   residentPhone?: string | null;
   residentHasApp: boolean;
 };
-const fmtDay = (ymd: string) =>
-  new Date(`${ymd}T12:00:00`).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
-const RETURN_REASONS = ['Nadie lo recogió en 30 días', 'El residente lo rechazó', 'Domicilio equivocado'];
 type NoticeGroup = { unitId: string; label: string; name: string; phone?: string | null; ids: string[]; carriers: string[]; days: number; reminder: boolean };
 
 const client = generateClient();
@@ -77,13 +73,13 @@ export default function GuardHome() {
   const [refreshing, setRefreshing] = useState(false);
   const [notices, setNotices] = useState<NoticeGroup[]>([]);
   const [marking, setMarking] = useState<string | null>(null);
-  const [forgotten, setForgotten] = useState<Forgotten[]>([]);
+  const [longWait, setLongWait] = useState<LongWait[]>([]);
 
   const load = useCallback(async () => {
     const b = user?.buildingId;
     if (!b) return;
     const q = (status: string) =>
-      !pk ? Promise.resolve(null) : client.graphql({ query: listPackagesByStatus, variables: { buildingId: b, status, limit: 100 } }) as Promise<any>;
+      !pk ? Promise.resolve(null) : client.graphql({ query: countPackagesByStatus, variables: { buildingId: b, status, limit: 500 } }) as Promise<any>;
     const res = await Promise.allSettled([
       q('RECIBIDO'),
       q('NOTIFICADO'),
@@ -94,14 +90,14 @@ export default function GuardHome() {
       pk ? client.graphql({ query: listForgottenPackages, variables: { buildingId: b } }) : null,
     ]);
     const [r, n, e, v, bl, nt, fg] = res.map((x) => (x.status === 'fulfilled' ? (x.value as any)?.data : null));
-    const items: Pkg[] = [...(r?.listPackagesByStatus.items ?? []), ...(n?.listPackagesByStatus.items ?? [])];
-    setPending(items.sort((a, b2) => +new Date(b2.createdAt) - +new Date(a.createdAt)));
-    setDeliveredToday((e?.listPackagesByStatus.items ?? []).filter((p: Pkg) => isToday(p.deliveredAt)).length);
-    setVisitsInside(v ? v.listActiveVisits.items.length : null);
+    // Without connection keep the last numbers: a zero would say the booth is empty.
+    if (r && n) setPending([...r.listPackagesByStatus.items, ...n.listPackagesByStatus.items]);
+    if (e) setDeliveredToday(e.listPackagesByStatus.items.filter((p: Pkg) => isToday(p.deliveredAt)).length);
+    if (v) setVisitsInside(v.listActiveVisits.items.length);
     if (bl?.getBuilding?.name) setBuildingName(bl.getBuilding.name);
-    // Only the escalated ones (15+ days); 3–14 days is the resident's reminders.
-    if (!pk) { setNotices([]); setForgotten([]); }
-    if (fg) setForgotten((fg.listForgottenPackages as Forgotten[]).filter((x) => x.stage !== 'RECORDATORIO'));
+    // Only the ones with 15+ days; 3–14 days is the resident's reminders.
+    if (!pk) { setNotices([]); setLongWait([]); }
+    if (fg) setLongWait((fg.listForgottenPackages as LongWait[]).filter((x) => x.stage !== 'RECORDATORIO'));
     if (nt) {
       // One row per unit: the guard calls once for all its packages.
       const groups = new Map<string, NoticeGroup>();
@@ -147,30 +143,6 @@ export default function GuardHome() {
       setMarking(null);
     }
   };
-
-  const doReturn = async (f: Forgotten, reason?: string) => {
-    if (!user?.buildingId) return;
-    setMarking(f.package.id);
-    try {
-      await client.graphql({ query: markPackageReturned, variables: { buildingId: user.buildingId, packageId: f.package.id, reason } });
-      setForgotten((list) => list.filter((x) => x.package.id !== f.package.id));
-      setPending((list) => list?.filter((x) => x.id !== f.package.id) ?? list);
-    } catch (e: any) {
-      Alert.alert('No se pudo marcar', e?.errors?.[0]?.message ?? 'Intenta de nuevo.');
-    } finally {
-      setMarking(null);
-    }
-  };
-
-  const confirmReturn = (f: Forgotten) =>
-    Alert.alert(
-      '¿Devolver al remitente?',
-      `${f.package.carrier || 'Paquete'} de ${f.package.recipientName || f.package.residentName}, ${f.daysWaiting} días en caseta. Entrégalo a la paquetería y elige el motivo; le avisaremos al residente.`,
-      [
-        ...RETURN_REASONS.map((r) => ({ text: r, onPress: () => doReturn(f, r) })),
-        { text: 'Cancelar', style: 'cancel' as const },
-      ],
-    );
 
   const confirmSignOut = () =>
     Alert.alert('Cerrar sesión', '¿Quieres salir de tu cuenta?', [
@@ -229,7 +201,7 @@ export default function GuardHome() {
           )}
           <View style={styles.stats}>
             {pk ? <GlassStat icon="package" value={pending ? pending.length : '–'} label="Por entregar" /> : null}
-            {vis ? <GlassStat icon="user-check" value={visitsInside ?? '–'} label="Visitas dentro" onPress={() => router.navigate('/(guard)/(tabs)/visits')} /> : null}
+            {vis ? <GlassStat icon="user-check" value={visitsInside ?? '–'} label="Adentro" onPress={() => router.navigate('/(guard)/(tabs)/visits')} /> : null}
             {pk ? <GlassStat icon="check-circle" value={pending ? deliveredToday : '–'} label="Entregados" onPress={() => router.push('/(guard)/history')} /> : null}
           </View>
         </HeroHeader>
@@ -260,7 +232,7 @@ export default function GuardHome() {
                   <View key={g.unitId} style={styles.noticeCard}>
                     <View style={styles.noticeHead}>
                       <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text style={styles.name} numberOfLines={1}>{g.label || 'Departamento'} · {g.name}</Text>
+                        <Text style={styles.name} numberOfLines={2}>{g.label || 'Departamento'} · {g.name}</Text>
                         <Text style={styles.meta} numberOfLines={1}>
                           {g.ids.length} paquete{g.ids.length === 1 ? '' : 's'} · {g.carriers.join(', ')}
                         </Text>
@@ -320,74 +292,57 @@ export default function GuardHome() {
             </>
           )}
 
-          {forgotten.length > 0 && (
+          {longWait.length > 0 && (
             <>
-              <SectionHeader title={`Paquetes olvidados (${forgotten.length})`} />
+              <SectionHeader title={`Más de 15 días en caseta (${longWait.length})`} />
               <Text style={styles.noticeHint}>
-                Llevan más de 15 días aquí. A los 30 se regresan a la paquetería.
+                Recuérdales que pasen por su paquete.
               </Text>
               <View style={{ gap: spacing.sm }}>
-                {forgotten.map((f) => {
+                {longWait.map((f) => {
                   const p = f.package;
-                  const due = f.stage === 'POR_DEVOLVER';
                   const label = [p.towerName, p.unitNumber].filter(Boolean).join(' · ');
                   const name = p.recipientName || p.residentName;
                   return (
-                    <View key={p.id} style={[styles.noticeCard, { borderColor: due ? colors.errorLight : colors.warningLight }]}>
+                    <View key={p.id} style={[styles.noticeCard, { borderColor: colors.warningLight }]}>
                       <View style={styles.noticeHead}>
                         <View style={{ flex: 1, minWidth: 0 }}>
-                          <Text style={styles.name} numberOfLines={1}>{label || 'Departamento'} · {name}</Text>
+                          <Text style={styles.name} numberOfLines={2}>{label || 'Departamento'} · {name}</Text>
                           <Text style={styles.meta} numberOfLines={1}>
                             {p.carrier || 'Paquete'}{p.trackingNumber ? ` · ${p.trackingNumber}` : ''}
                           </Text>
                           <Text style={styles.meta} numberOfLines={1}>
-                            {due ? 'Ya se puede devolver' : `Se devuelve el ${fmtDay(f.returnDate)}`}
-                            {f.reminderCount ? ` · ${f.reminderCount} recordatorio${f.reminderCount === 1 ? '' : 's'}` : ''}
-                            {!f.residentHasApp ? ' · sin app' : ''}
+                            {[
+                              f.reminderCount ? `${f.reminderCount} recordatorio${f.reminderCount === 1 ? '' : 's'}` : 'Sin recordatorios',
+                              !f.residentHasApp && 'sin app',
+                            ].filter(Boolean).join(' · ')}
                           </Text>
                         </View>
                         <Badge
                           label={`${f.daysWaiting} días`}
-                          color={due ? colors.error : colors.warning}
-                          bg={due ? colors.errorLight : colors.warningLight}
+                          color={colors.warning}
+                          bg={colors.warningLight}
                         />
                       </View>
                       <View style={styles.noticeActions}>
-                        {marking === p.id ? (
-                          <ActivityIndicator color={colors.primary} style={{ flex: 1, minHeight: 44 }} />
-                        ) : (
-                          <>
-                            {hasWhatsApp(f.residentPhone) && (
-                              <PressableScale
-                                style={[styles.noticeBtn, { backgroundColor: '#1DA851' }]}
-                                onPress={() =>
-                                  openWhatsApp(
-                                    f.residentPhone,
-                                    packageMessage({ residentName: name, buildingName, carriers: [p.carrier || 'Paquete'], unitLabel: label, daysWaiting: f.daysWaiting, returnBy: due ? 'hoy' : fmtDay(f.returnDate) }),
-                                  )
-                                }
-                                accessibilityRole="button"
-                                accessibilityLabel={`Recordar por WhatsApp a ${name}`}
-                              >
-                                <Feather name="message-circle" size={15} color={colors.white} />
-                                <Text style={[styles.noticeBtnText, { color: colors.white }]}>WhatsApp</Text>
-                              </PressableScale>
-                            )}
-                            {due && (
-                              <PressableScale
-                                style={[styles.noticeBtn, { backgroundColor: colors.errorLight }]}
-                                onPress={() => confirmReturn(f)}
-                                accessibilityRole="button"
-                                accessibilityLabel={`Marcar devuelto el paquete de ${name}`}
-                              >
-                                <Feather name="corner-up-left" size={15} color={colors.error} />
-                                <Text style={[styles.noticeBtnText, { color: colors.error }]}>Marcar devuelto</Text>
-                              </PressableScale>
-                            )}
-                            {!due && !hasWhatsApp(f.residentPhone) && (
-                              <Text style={[styles.meta, { flex: 1 }]}>Avísale por interfón o en persona.</Text>
-                            )}
-                          </>
+                        {hasWhatsApp(f.residentPhone) && (
+                          <PressableScale
+                            style={[styles.noticeBtn, { backgroundColor: '#1DA851' }]}
+                            onPress={() =>
+                              openWhatsApp(
+                                f.residentPhone,
+                                packageMessage({ residentName: name, buildingName, carriers: [p.carrier || 'Paquete'], unitLabel: label, daysWaiting: f.daysWaiting }),
+                              )
+                            }
+                            accessibilityRole="button"
+                            accessibilityLabel={`Recordar por WhatsApp a ${name}`}
+                          >
+                            <Feather name="message-circle" size={15} color={colors.white} />
+                            <Text style={[styles.noticeBtnText, { color: colors.white }]}>WhatsApp</Text>
+                          </PressableScale>
+                        )}
+                        {!hasWhatsApp(f.residentPhone) && (
+                          <Text style={[styles.meta, { flex: 1 }]}>Avísale por interfón o en persona.</Text>
                         )}
                       </View>
                     </View>
@@ -444,7 +399,10 @@ const styles = StyleSheet.create({
   noticeHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   noticeActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   noticeBtn: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 'auto',
+    paddingHorizontal: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

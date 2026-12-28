@@ -6,6 +6,7 @@ export enum PackageStatus {
   RECIBIDO = "RECIBIDO",
   NOTIFICADO = "NOTIFICADO",
   ENTREGADO = "ENTREGADO",
+  /** Legacy: no longer assigned; old records are hidden from the lists. */
   DEVUELTO = "DEVUELTO",
   EXPIRADO = "EXPIRADO",
 }
@@ -59,11 +60,11 @@ export interface PackageItem {
   noticeAt?: string;
   noticeBy?: string;
   /** Forgotten-package escalation (reminder-handler): see shared/forgotten.ts. */
-  escalationStage?: "NINGUNO" | "RECORDATORIO" | "ADMINISTRACION" | "POR_DEVOLVER";
+  escalationStage?: "NINGUNO" | "RECORDATORIO" | "ADMINISTRACION";
   escalatedAt?: string;
   reminderCount?: number;
   lastReminderAt?: string;
-  /** Returned to the carrier (DEVUELTO). */
+  /** Legacy (DEVUELTO). */
   returnedAt?: string;
   returnedByName?: string;
   returnReason?: string;
@@ -126,6 +127,8 @@ export interface UnitItem {
   towerId: string;
   number: string;
   towerName?: string;
+  /** This apartment's own fee; absent = the building's general fee. 0 = pays nothing. */
+  monthlyFee?: number;
   createdAt: string;
 }
 
@@ -147,6 +150,8 @@ export interface ResidentItem {
   towerName?: string;
   unitNumber?: string;
   pushToken?: string;
+  /** Account created by an import; its invitation has not been sent. */
+  invitePending?: boolean;
   createdAt: string;
 }
 
@@ -358,6 +363,8 @@ export interface ChargeItem {
   paidAmount: number;
   paidAt?: string;
   createdAt: string;
+  /** Debt brought from the previous system: never gets an automatic late fee. */
+  openingBalance?: boolean;
   waivedAmount?: number;
   statusNote?: string;
   statusChangedAt?: string;

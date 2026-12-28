@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -12,6 +12,7 @@ import {
   Alert,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
+import { useFocusEffect } from 'expo-router';
 import { generateClient } from 'aws-amplify/api';
 import { useAuth } from '../../../lib/hooks/useAuth';
 import {
@@ -95,10 +96,8 @@ export default function AmenitiesScreen() {
     }
   }, [user?.buildingId, user?.residentId]);
 
-  useEffect(() => {
-    setLoading(true);
-    load().finally(() => setLoading(false));
-  }, [load]);
+  // Every time the tab opens: the assistant may have booked something meanwhile.
+  useFocusEffect(useCallback(() => { load().finally(() => setLoading(false)); }, [load]));
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -128,7 +127,10 @@ export default function AmenitiesScreen() {
     return out;
   };
 
+  // Tapping days quickly: only the answer for the last one counts.
+  const asked = useRef(0);
   const pickDate = async (a: Amenity, d: Date) => {
+    const mine = ++asked.current;
     setDate(d);
     setSlot(null);
     setSlots([]);
@@ -138,11 +140,11 @@ export default function AmenitiesScreen() {
         query: getAmenityAvailability,
         variables: { buildingId: user!.buildingId, amenityId: a.id, date: ymd(d) },
       });
-      setSlots((r as { data: { getAmenityAvailability: Slot[] } }).data.getAmenityAvailability);
+      if (mine === asked.current) setSlots((r as { data: { getAmenityAvailability: Slot[] } }).data.getAmenityAvailability);
     } catch {
-      Alert.alert('Error', 'No se pudo cargar la disponibilidad');
+      if (mine === asked.current) Alert.alert('No se pudieron cargar los horarios', 'Revisa tu conexión e intenta de nuevo.');
     } finally {
-      setSlotsLoading(false);
+      if (mine === asked.current) setSlotsLoading(false);
     }
   };
 
@@ -172,7 +174,7 @@ export default function AmenitiesScreen() {
     } catch (e) {
       const gqlMsg = (e as { errors?: { message?: string }[] })?.errors?.[0]?.message;
       const msg = gqlMsg || (e instanceof Error ? e.message : 'No se pudo reservar');
-      Alert.alert('No se pudo reservar', msg.replace(/^.*?:\s*/, ''));
+      Alert.alert('No se pudo reservar', msg);
       // refresh slots so a taken block updates
       pickDate(picked, date);
     } finally {
@@ -181,7 +183,7 @@ export default function AmenitiesScreen() {
   };
 
   const cancel = (r: Reservation) => {
-    Alert.alert('Cancelar reserva', `¿Cancelar ${r.amenityName} del ${r.date} ${r.startTime}?`, [
+    Alert.alert('Cancelar reserva', `¿Cancelar ${r.amenityName} del ${longDay(new Date(`${r.date}T12:00:00`)).toLowerCase()} a las ${r.startTime}?`, [
       { text: 'No', style: 'cancel' },
       {
         text: 'Sí, cancelar',
@@ -193,8 +195,8 @@ export default function AmenitiesScreen() {
               variables: { buildingId: user!.buildingId, reservationId: r.id },
             });
             await load();
-          } catch {
-            Alert.alert('Error', 'No se pudo cancelar');
+          } catch (e) {
+            Alert.alert('No se pudo cancelar', (e as { errors?: { message?: string }[] })?.errors?.[0]?.message ?? 'Revisa tu conexión e intenta de nuevo.');
           }
         },
       },

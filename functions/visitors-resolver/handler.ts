@@ -319,8 +319,8 @@ async function findByToken(token: string): Promise<VisitItem | undefined> {
 
 async function checkInVisit(event: AppSyncResolverEvent<{ input: CheckInVisitInput }>) {
   const { input } = event.arguments;
-  if (!input.visitorName?.trim()) throw new ValidationError("visitorName is required");
-  if (!input.towerId || !input.unitId) throw new ValidationError("towerId and unitId are required");
+  if (!input.visitorName?.trim()) throw new ValidationError("Escribe el nombre.");
+  if (!input.towerId || !input.unitId) throw new ValidationError("Elige la torre y el departamento.");
 
   // Denormalize tower/unit names for display on the badge and admin list.
   const unitRes = await docClient.send(
@@ -471,7 +471,7 @@ async function notifyUnit(item: VisitItem): Promise<boolean> {
 
 async function checkOutVisit(event: AppSyncResolverEvent<{ token: string; at?: string }>) {
   const { token } = event.arguments;
-  if (!token) throw new ValidationError("token is required");
+  if (!token) throw new ValidationError("El código no es válido.");
 
   const visit = await findByToken(token);
   if (!visit) throw new NotFoundError("Visit", token);
@@ -512,7 +512,7 @@ async function listActiveVisits(event: AppSyncResolverEvent<{ buildingId: string
 
 async function getVisitBadge(event: AppSyncResolverEvent<{ token: string }>) {
   const { token } = event.arguments;
-  if (!token) throw new ValidationError("token is required");
+  if (!token) throw new ValidationError("El código no es válido.");
   const visit = await findByToken(token);
   if (!visit) throw new NotFoundError("Visit", token);
   return badgeOut(visit);
@@ -562,7 +562,7 @@ async function createVisitPass(event: AppSyncResolverEvent<{ input: CreateVisitP
   let buildingId: string, residentId: string;
   const byStaff = isStaff(event);
   if (byStaff) {
-    if (!input.buildingId || !input.residentId) throw new ValidationError("buildingId and residentId are required");
+    if (!input.buildingId || !input.residentId) throw new ValidationError("Elige al residente.");
     await requireSameBuilding(event, input.buildingId);
     buildingId = input.buildingId;
     residentId = input.residentId;
@@ -571,16 +571,16 @@ async function createVisitPass(event: AppSyncResolverEvent<{ input: CreateVisitP
   }
 
   const visitorName = input.visitorName?.trim();
-  if (!visitorName) throw new ValidationError("visitorName is required");
-  if (visitorName.length > 80) throw new ValidationError("visitorName is too long");
+  if (!visitorName) throw new ValidationError("Escribe el nombre.");
+  if (visitorName.length > 80) throw new ValidationError("El nombre es demasiado largo.");
   const notes = input.notes?.trim() || undefined;
-  if (notes && notes.length > 200) throw new ValidationError("notes is too long");
+  if (notes && notes.length > 200) throw new ValidationError("La nota es demasiado larga.");
   if (!YMD.test(input.validFrom) || !YMD.test(input.validUntil)) {
-    throw new ValidationError("validFrom/validUntil must be YYYY-MM-DD");
+    throw new ValidationError("Las fechas del pase no son válidas.");
   }
   const today = todayLocal();
-  if (input.validFrom < today) throw new ValidationError("validFrom cannot be in the past");
-  if (input.validUntil < input.validFrom) throw new ValidationError("validUntil must be on or after validFrom");
+  if (input.validFrom < today) throw new ValidationError("La fecha de inicio ya pasó.");
+  if (input.validUntil < input.validFrom) throw new ValidationError("La fecha final debe ser igual o posterior a la de inicio.");
   if (input.kind && !PASS_KINDS.includes(input.kind)) throw new ValidationError("Tipo de pase inválido");
   const group = input.kind === "GROUP";
   const staffPass = input.kind === "STAFF";
@@ -609,14 +609,14 @@ async function createVisitPass(event: AppSyncResolverEvent<{ input: CreateVisitP
     throw new ValidationError(
       group
         ? `El número de invitados debe estar entre 1 y ${MAX_GROUP_GUESTS}, o vacío para sin límite`
-        : "maxUses must be between 1 and 100, or empty for unlimited",
+        : "Las entradas deben ser entre 1 y 100, o vacío para sin límite.",
     );
   }
 
   const existing = await queryMyPasses(residentId);
   const live = existing.filter((p) => ["VALID", "NOT_YET", "OFF_SCHEDULE"].includes(passState(p)));
   if (live.length >= MAX_ACTIVE_PASSES) {
-    throw new ValidationError(`You can have at most ${MAX_ACTIVE_PASSES} active passes; cancel some first`);
+    throw new ValidationError(`Tienes ${MAX_ACTIVE_PASSES} pases activos, el máximo. Cancela alguno primero.`);
   }
 
   const resRes = await docClient.send(
@@ -726,7 +726,7 @@ async function listMyVisitPasses(event: AppSyncResolverEvent) {
 async function cancelVisitPass(event: AppSyncResolverEvent<{ passId: string }>) {
   const { buildingId, residentId } = requireResident(event);
   const { passId } = event.arguments;
-  if (!passId) throw new ValidationError("passId is required");
+  if (!passId) throw new ValidationError("El pase no es válido.");
   try {
     const r = await docClient.send(
       new UpdateCommand({
@@ -751,7 +751,7 @@ async function cancelVisitPass(event: AppSyncResolverEvent<{ passId: string }>) 
 
 async function getVisitPass(event: AppSyncResolverEvent<{ token: string }>) {
   const { token } = event.arguments;
-  if (!token) throw new ValidationError("token is required");
+  if (!token) throw new ValidationError("El código no es válido.");
   const pass = await findPassByToken(token);
   if (!pass) throw new NotFoundError("VisitPass", token);
   const b = await docClient.send(
@@ -762,7 +762,7 @@ async function getVisitPass(event: AppSyncResolverEvent<{ token: string }>) {
 
 async function verifyVisitPass(event: AppSyncResolverEvent<{ token: string }>) {
   const { token } = event.arguments;
-  if (!token) throw new ValidationError("token is required");
+  if (!token) throw new ValidationError("El código no es válido.");
   const pass = await findPassByToken(token);
   if (!pass) throw new NotFoundError("VisitPass", token);
   await requireSameBuilding(event, pass.buildingId);
@@ -774,7 +774,7 @@ type GroupArgs = { token: string; guests: number; guestName?: string; clientId?:
 
 async function redeemVisitPass(event: AppSyncResolverEvent<RedeemArgs>) {
   const { token } = event.arguments;
-  if (!token) throw new ValidationError("token is required");
+  if (!token) throw new ValidationError("El código no es válido.");
   const pass = await findPassByToken(token);
   if (!pass) throw new NotFoundError("VisitPass", token);
   await requireSameBuilding(event, pass.buildingId);
@@ -870,7 +870,7 @@ const GROUP_REASONS: Record<string, string> = {
 
 async function admitGroupPass(event: AppSyncResolverEvent<GroupArgs>) {
   const { token } = event.arguments;
-  if (!token) throw new ValidationError("token is required");
+  if (!token) throw new ValidationError("El código no es válido.");
   const guests = Math.floor(Number(event.arguments.guests));
   if (!Number.isFinite(guests) || guests < 1 || guests > MAX_GUESTS_PER_SCAN) {
     throw new ValidationError(`Registra entre 1 y ${MAX_GUESTS_PER_SCAN} personas por entrada`);
