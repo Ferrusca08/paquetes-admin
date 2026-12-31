@@ -4,7 +4,7 @@
  * why not. It is also its history: it still opens after the booking is gone.
  */
 import { useCallback, useState } from 'react';
-import { Clipboard, Image, Linking, StyleSheet, Text, View } from 'react-native';
+import { Clipboard, Image, StyleSheet, Text, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { generateClient } from 'aws-amplify/api';
@@ -14,6 +14,7 @@ import { accountLabel, PAY_STATUS, pesos, untilText, type PaymentAttempt, type R
 import { uploadToS3 } from '../../lib/upload';
 import { Badge, Button, Card, EmptyState, haptic, KeyboardAwareScrollView, SkeletonList } from '../../components/ui';
 import { PayRow } from '../../components/PayRow';
+import { CallAdmin, PaymentDetails, Rejection, stamp } from '../../components/ReceiptReview';
 import { ReceiptPhoto } from '../../components/ReceiptPhoto';
 import { colors, fonts, fontSize, radius, spacing } from '../../lib/theme';
 
@@ -101,7 +102,7 @@ export default function AmenityPaymentScreen() {
   const attempts = [...(p?.attempts ?? [])].reverse(); // newest first
   // The last rejection is explained at the top while it matters; the rest is history.
   const rejected = p && p.status === 'PENDING' && attempts[0]?.result === 'REJECTED' ? attempts[0] : null;
-  const earlier = rejected ? attempts.slice(1) : attempts;
+  const earlier = rejected ? attempts.slice(1) : p?.status === 'PAID' ? attempts.slice(1) : attempts;
   const day = r ? new Date(`${r.date}T12:00:00`).toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
   return (
     <KeyboardAwareScrollView style={styles.flex} contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xl }]}>
@@ -120,7 +121,7 @@ export default function AmenityPaymentScreen() {
                 <Feather name="clock" size={18} color={colors.warning} />
                 <Text style={styles.deadlineText}>Paga antes de {p.payBy ? untilText(p.payBy) : 'un día'} o se liberará el espacio.</Text>
               </View>
-              {rejected ? <Rejection a={rejected} phone={p.phone} /> : null}
+              {rejected ? <View style={{ marginTop: spacing.sm }}><Rejection reason={rejected.reason} detail={rejected.detail} at={rejected.reviewedAt} receiptUrl={rejected.receiptUrl} phone={p.phone} /></View> : null}
 
               <Text style={styles.step}>{rejected ? '1. Si tienes que transferir de nuevo, estos son los datos.' : '1. Copia estos datos y transfiere desde tu banco.'}</Text>
               <Card padded={false}>
@@ -137,16 +138,28 @@ export default function AmenityPaymentScreen() {
               <Button title="Enviar comprobante" icon="send" onPress={send} loading={sending} disabled={!photo} style={{ marginTop: spacing.md }} />
             </>
           ) : p.closed ? (
-            <>
+            <View style={{ gap: spacing.md }}>
               <Text style={[styles.statusText, { marginTop: spacing.lg }]}>{p.closed === 'EXPIRED' ? 'Terminó el tiempo para pagar. Puedes reservar de nuevo.' : 'Esta reserva se canceló. Si ya habías pagado, habla con la administración.'}</Text>
-              {rejected ? <Rejection a={rejected} phone={p.phone} /> : p.phone ? <CallAdmin phone={p.phone} /> : null}
-            </>
+              {rejected ? <Rejection reason={rejected.reason} detail={rejected.detail} at={rejected.reviewedAt} receiptUrl={rejected.receiptUrl} phone={p.phone} /> : p.phone ? <CallAdmin phone={p.phone} /> : null}
+              <PaymentDetails rows={[['Monto', pesos(p.amount)], ['Concepto', p.concept], ['A nombre de', p.holder], ['Banco', p.bankName]]} />
+            </View>
           ) : (
             <View style={{ gap: spacing.md, marginTop: spacing.lg }}>
               <View style={{ alignSelf: 'center' }}><Badge {...PAY_STATUS[p.status]} /></View>
               <Text style={styles.statusText}>
                 {p.status === 'PAID' ? 'Tu reserva está confirmada. ¡Disfrútala!' : 'Ya no corre el tiempo: tu espacio está apartado mientras la administración revisa tu pago. Te avisaremos.'}
               </Text>
+              <PaymentDetails
+                rows={[
+                  ['Monto', pesos(p.amount)],
+                  [p.account ? accountLabel(p.account) : 'Cuenta', p.account],
+                  ['Banco', p.bankName],
+                  ['A nombre de', p.holder],
+                  ['Concepto', p.concept],
+                  ['Enviado', p.sentAt ? stamp(p.sentAt) : null],
+                  ['Aprobado', p.status === 'PAID' && attempts[0] ? stamp(attempts[0].reviewedAt) : null],
+                ]}
+              />
               {p.receiptUrl ? <Image source={{ uri: p.receiptUrl }} style={styles.receipt} resizeMode="contain" accessibilityLabel="Tu comprobante" /> : null}
               <Button title="Listo" variant="secondary" onPress={() => (router.canGoBack() ? router.back() : router.navigate('/(resident)/(tabs)/amenities'))} />
             </View>
@@ -161,33 +174,6 @@ export default function AmenityPaymentScreen() {
         </>
       )}
     </KeyboardAwareScrollView>
-  );
-}
-
-const stamp = (iso: string) => new Date(iso).toLocaleString('es-MX', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hour12: false });
-
-/** The two things the administration wrote, and who to call about it. */
-function Rejection({ a, phone }: { a: PaymentAttempt; phone?: string | null }) {
-  return (
-    <View style={styles.rejected}>
-      <Text style={styles.rejectedTitle}>La administración rechazó tu comprobante</Text>
-      <Text style={styles.fieldLabel}>Motivo</Text>
-      <Text style={styles.fieldValue}>{a.reason}</Text>
-      <Text style={styles.fieldLabel}>Explicación</Text>
-      <Text style={styles.rejectedText}>{a.detail}</Text>
-      {a.receiptUrl ? <Image source={{ uri: a.receiptUrl }} style={styles.thumb} accessibilityLabel="Comprobante rechazado" /> : null}
-      <Text style={styles.when2}>Rechazado el {stamp(a.reviewedAt)}</Text>
-      <CallAdmin phone={phone} />
-    </View>
-  );
-}
-
-function CallAdmin({ phone }: { phone?: string | null }) {
-  return (
-    <View style={styles.call}>
-      <Text style={styles.callText}>{phone ? 'Si crees que hubo un error, llama a administración o acude directamente a su oficina.' : 'Si crees que hubo un error, acude directamente a la oficina de administración.'}</Text>
-      {phone ? <Button title="Llamar a administración" icon="phone" variant="secondary" size="md" onPress={() => Linking.openURL(`tel:${phone}`)} /> : null}
-    </View>
   );
 }
 
@@ -216,15 +202,9 @@ const styles = StyleSheet.create({
   when: { color: 'rgba(255,255,255,0.85)', fontSize: fontSize.base, marginTop: 2 },
   deadline: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, marginTop: spacing.md, borderRadius: radius.lg, backgroundColor: colors.warningLight },
   deadlineText: { flex: 1, fontSize: fontSize.base, lineHeight: 21, fontWeight: '600', color: colors.text },
-  rejected: { padding: 14, marginTop: spacing.sm, borderRadius: radius.lg, backgroundColor: colors.errorLight },
-  rejectedTitle: { fontSize: fontSize.base, fontWeight: '700', color: '#B42318' },
-  fieldLabel: { fontSize: fontSize.xs, fontWeight: '700', color: colors.gray600, marginTop: 10 },
   fieldValue: { fontSize: fontSize.base, fontWeight: '700', color: colors.text, marginTop: 1 },
-  thumb: { width: 96, height: 96, borderRadius: radius.md, marginTop: 12, backgroundColor: colors.gray100 },
   small: { width: 64, height: 64, borderRadius: radius.md, backgroundColor: colors.gray100 },
   when2: { fontSize: fontSize.sm, color: colors.textMuted, marginTop: 8 },
-  call: { gap: 10, marginTop: 14, padding: 14, borderRadius: radius.md, backgroundColor: colors.white },
-  callText: { fontSize: fontSize.base, lineHeight: 21, color: colors.text },
   rejectedText: { fontSize: fontSize.base, lineHeight: 21, color: colors.text, marginTop: 2 },
   step: { fontSize: 16, lineHeight: 22, fontWeight: '600', color: colors.text, marginTop: spacing.lg, marginBottom: spacing.sm },
   error: { fontSize: fontSize.base, fontWeight: '600', color: '#B42318', marginTop: spacing.sm },

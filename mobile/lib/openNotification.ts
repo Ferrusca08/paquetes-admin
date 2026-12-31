@@ -11,11 +11,15 @@ function open(r: Notifications.NotificationResponse | null, user: AuthUser) {
   if (!r || user.role !== 'RESIDENT') return;
   const { identifier, content } = r.notification.request;
   if (handled === identifier) return;
-  const data = (content.data ?? {}) as { packageId?: string; buildingId?: string; deliveryKeyId?: string; reservationId?: string; paymentResult?: string };
+  const data = (content.data ?? {}) as { packageId?: string; buildingId?: string; deliveryKeyId?: string; reservationId?: string; paymentResult?: string; receiptId?: string };
   if (data.buildingId && data.buildingId !== user.buildingId) return;
   handled = identifier;
   if (data.deliveryKeyId) {
     router.push({ pathname: '/(resident)/delivery-key', params: { requestId: data.deliveryKeyId } } as never);
+    return;
+  }
+  if (data.receiptId) {
+    router.push({ pathname: '/(resident)/payment-receipt', params: { id: data.receiptId } } as never);
     return;
   }
   if (data.reservationId) {

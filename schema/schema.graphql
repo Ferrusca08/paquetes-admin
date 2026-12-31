@@ -668,6 +668,8 @@ type FinanceConfig {
   bankName: String
   bankClabe: String
   bankHolder: String
+  # Administration's phone, for questions about a payment
+  adminPhone: String
   createdAt: AWSDateTime!
   updatedAt: AWSDateTime!
 }
@@ -1188,6 +1190,7 @@ input SetFinanceConfigInput {
   bankName: String
   bankClabe: String
   bankHolder: String
+  adminPhone: String
 }
 
 input UnitFeeInput {
@@ -1279,7 +1282,12 @@ type PaymentReceipt {
   method: PaymentMethod!
   notes: String
   status: ReceiptStatus!
+  # Rejected: short reason and its explanation
   reviewNote: String
+  reviewDetail: String
+  # Approved: charge it was applied to; sentAmount only if it was registered for another amount
+  appliedTo: String
+  sentAmount: Float
   reviewedAt: AWSDateTime
   paymentId: ID
   imageUrl: String!
@@ -1309,7 +1317,9 @@ input ReviewPaymentReceiptInput {
   approve: Boolean!
   amount: Float
   chargeId: ID
+  # Both required to reject: short reason (goes in the notice) and explanation
   note: String
+  detail: String
 }
 
 # Manual status change of a charge by the administration.

@@ -40,6 +40,7 @@ import {
   haptic,
   useTabBarSpace,
 } from '../../../components/ui';
+import { NO_WHY, RejectForm, whyReady, type Why } from '../../../components/admin/RejectForm';
 import { PhotoThumbs } from '../../../components/PhotoStrip';
 import {
   BuildingGate,
@@ -817,12 +818,14 @@ function ReceiptsTab({ receipts, onOpen }: { receipts: Receipt[] | null; onOpen:
 
 function ReceiptSheet({ receipt, buildingId, onClose, onDone }: { receipt: Receipt | null; buildingId: string; onClose: () => void; onDone: () => void }) {
   const [amount, setAmount] = useState('');
-  const [note, setNote] = useState('');
+  const [rejecting, setRejecting] = useState(false);
+  const [why, setWhy] = useState<Why>(NO_WHY);
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
   useEffect(() => {
     if (receipt) {
       setAmount(String(receipt.amount));
-      setNote('');
+      setRejecting(false);
+      setWhy(NO_WHY);
     }
   }, [receipt]);
   if (!receipt) return <Sheet visible={false} title="" onClose={onClose}>{null}</Sheet>;
@@ -833,15 +836,11 @@ function ReceiptSheet({ receipt, buildingId, onClose, onDone }: { receipt: Recei
       Alert.alert('Monto no válido', 'Escribe el monto que vas a registrar.');
       return;
     }
-    if (!approve && !note.trim()) {
-      Alert.alert('Falta el motivo', 'Escribe por qué rechazas el comprobante. El residente lo verá.');
-      return;
-    }
     setBusy(approve ? 'approve' : 'reject');
     try {
       await adminClient.graphql({
         query: adminReviewReceipt,
-        variables: { input: { buildingId, receiptId: receipt.id, approve, amount: approve ? Math.round(value * 100) / 100 : null, note: note.trim() || null } },
+        variables: { input: { buildingId, receiptId: receipt.id, approve, amount: approve ? Math.round(value * 100) / 100 : null, ...(approve ? {} : { note: why.reason, detail: why.detail.trim() }) } },
       });
       haptic('success');
       onDone();
@@ -861,12 +860,18 @@ function ReceiptSheet({ receipt, buildingId, onClose, onDone }: { receipt: Recei
       onClose={onClose}
       maxHeight={540}
       footer={
-        <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-          <Button title="Rechazar" variant="danger" icon="x" onPress={() => send(false)} loading={busy === 'reject'} disabled={!!busy} style={{ flex: 1 }} />
+        rejecting ? (
+          <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+            <Button title="Volver" variant="ghost" onPress={() => setRejecting(false)} disabled={!!busy} style={{ flex: 1 }} />
+            <Button title="Rechazar" variant="danger" icon="x" onPress={() => send(false)} loading={busy === 'reject'} disabled={!!busy || !whyReady(why)} style={{ flex: 1.4 }} />
+          </View>
+        ) : <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+          <Button title="Rechazar" variant="danger" icon="x" onPress={() => setRejecting(true)} disabled={!!busy} style={{ flex: 1 }} />
           <Button title="Aprobar" icon="check" onPress={() => send(true)} loading={busy === 'approve'} disabled={!!busy} style={{ flex: 1.4 }} />
         </View>
       }
     >
+      {rejecting ? <RejectForm why={why} onChange={setWhy} hint="No se registra ningún pago y podrá mandar otro comprobante." /> : <>
       <PhotoThumbs urls={[receipt.imageUrl]} size={120} />
       <View style={[styles.detailBox, { marginTop: spacing.md }]}>
         <Detail label="Forma" value={PAY_METHOD[receipt.method] ?? receipt.method} />
@@ -877,16 +882,7 @@ function ReceiptSheet({ receipt, buildingId, onClose, onDone }: { receipt: Recei
       <Text style={styles.label}>Monto a registrar</Text>
       <TextInput value={amount} onChangeText={setAmount} keyboardType="decimal-pad" style={styles.input} accessibilityLabel="Monto a registrar" />
       <Text style={styles.hint}>Cubre primero el cargo más antiguo del departamento; lo que sobre pasa al siguiente o queda a favor.</Text>
-      <Text style={styles.label}>Nota (obligatoria si rechazas)</Text>
-      <TextInput
-        value={note}
-        onChangeText={setNote}
-        placeholder="Ej. El monto no coincide con la transferencia"
-        placeholderTextColor={colors.gray400}
-        style={styles.input}
-        maxLength={200}
-        accessibilityLabel="Nota de revisión"
-      />
+      </>}
     </Sheet>
   );
 }

@@ -388,6 +388,8 @@ export interface FinanceConfigItem {
   bankName?: string;
   bankClabe?: string;
   bankHolder?: string;
+  /** Administration's phone, for questions about a payment. */
+  adminPhone?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -447,7 +449,12 @@ export interface PaymentReceiptItem {
   notes?: string;
   s3Key: string;
   status: ReceiptStatus;
+  /** Rejected: short reason, and its explanation. */
   reviewNote?: string;
+  reviewDetail?: string;
+  /** Approved: charge it went to, and what the resident had written if it was registered for another amount. */
+  appliedTo?: string;
+  sentAmount?: number;
   reviewedBy?: string;
   reviewedAt?: string;
   paymentId?: string;
@@ -502,6 +509,7 @@ export interface SetFinanceConfigInput {
   bankName?: string;
   bankClabe?: string;
   bankHolder?: string;
+  adminPhone?: string | null;
 }
 
 export interface CreateChargeInput {

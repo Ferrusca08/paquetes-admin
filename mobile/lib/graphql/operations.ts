@@ -401,7 +401,7 @@ export const getFinanceConfig = /* GraphQL */ `
   query GetFinanceConfig($buildingId: ID!) {
     getFinanceConfig(buildingId: $buildingId) {
       buildingId monthlyFee gracePeriodDays lateFeePercent
-      bankName bankClabe bankHolder createdAt updatedAt
+      bankName bankClabe bankHolder adminPhone createdAt updatedAt
     }
   }
 `;
@@ -478,7 +478,7 @@ export const setFinanceConfig = /* GraphQL */ `
   mutation SetFinanceConfig($input: SetFinanceConfigInput!) {
     setFinanceConfig(input: $input) {
       buildingId monthlyFee gracePeriodDays lateFeePercent
-      bankName bankClabe bankHolder createdAt updatedAt
+      bankName bankClabe bankHolder adminPhone createdAt updatedAt
     }
   }
 `;
@@ -698,7 +698,7 @@ export const createPaymentReceipt = /* GraphQL */ `
 export const listMyPaymentReceipts = /* GraphQL */ `
   query ListMyPaymentReceipts {
     listMyPaymentReceipts {
-      items { id amount paidDate method notes status reviewNote reviewedAt imageUrl createdAt }
+      items { id amount paidDate method notes status reviewNote reviewDetail appliedTo sentAmount reviewedAt paymentId imageUrl createdAt }
     }
   }
 `;

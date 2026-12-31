@@ -20,6 +20,7 @@ import {
   listMyVisitPasses,
   listMyHousehold,
   listMyReservations,
+  listMyPaymentReceipts,
   listAssemblies,
   deleteMyAccount,
 } from '../../../lib/graphql/operations';
@@ -80,6 +81,8 @@ export default function ResidentHome() {
   const [activePasses, setActivePasses] = useState(0);
   // Amenity bookings still to pay, a rejected receipt first
   const [toPay, setToPay] = useState<{ id: string; amenityName: string; payment: ReservationPayment }[]>([]);
+  // Fee receipt that was rejected and nothing was sent after it
+  const [badReceipt, setBadReceipt] = useState<{ id: string; amount: number; reviewNote?: string | null } | null>(null);
   const [news, setNews] = useState<Announcement | null>(null);
 
   const [household, setHousehold] = useState<string[]>([]);
@@ -95,8 +98,9 @@ export default function ResidentHome() {
       client.graphql({ query: listMyHousehold }),
       has('ASSEMBLIES') ? client.graphql({ query: listAssemblies, variables: { buildingId: user.buildingId } }) : null,
       has('AMENITIES') ? client.graphql({ query: listMyReservations, variables: { residentId: user.residentId } }) : null,
+      has('FINANCE') ? client.graphql({ query: listMyPaymentReceipts }) : null,
     ]);
-    const [pk, vp, an, hh, asm, rv] = settle.map((r) => (r.status === 'fulfilled' ? (r.value as any)?.data : null));
+    const [pk, vp, an, hh, asm, rv, rc] = settle.map((r) => (r.status === 'fulfilled' ? (r.value as any)?.data : null));
     if (!has('PACKAGES')) setPending([]);
     if (!has('COMMUNITY')) setNews(null);
     if (!has('ASSEMBLIES')) setAssembly(null);
@@ -115,8 +119,12 @@ export default function ResidentHome() {
       setAssembly(list.find((x) => x.status === 'ABIERTA') ?? list.find((x) => x.status === 'CONVOCADA') ?? null);
     }
     if (rv) setToPay(rv.listMyReservations.items.filter((x: { payment?: ReservationPayment | null }) => x.payment?.status === 'PENDING').sort((a: { payment: ReservationPayment }, b: { payment: ReservationPayment }) => Number(!!b.payment.note) - Number(!!a.payment.note)));
+    if (rc) {
+      const [last] = [...rc.listMyPaymentReceipts.items].sort((a: { createdAt: string }, b: { createdAt: string }) => b.createdAt.localeCompare(a.createdAt));
+      setBadReceipt(last?.status === 'REJECTED' && Date.now() - +new Date(last.reviewedAt ?? last.createdAt) < 7 * 864e5 ? last : null);
+    }
     if (hh) setHousehold(hh.listMyHousehold.map((m: { fullName: string }) => m.fullName));
-  }, [user?.residentId, user?.buildingId, profile?.unitId, has('PACKAGES'), has('VISITS'), has('COMMUNITY'), has('ASSEMBLIES'), has('AMENITIES')]);
+  }, [user?.residentId, user?.buildingId, profile?.unitId, has('PACKAGES'), has('VISITS'), has('COMMUNITY'), has('ASSEMBLIES'), has('AMENITIES'), has('FINANCE')]);
 
   useFocusEffect(
     useCallback(() => {
@@ -230,6 +238,21 @@ export default function ResidentHome() {
                 </Text>
                 <Feather name="chevron-right" size={20} color={colors.white} />
               </PressableScale>
+            </FadeIn>
+          ) : null}
+
+          {badReceipt ? (
+            <FadeIn style={{ marginTop: spacing.md }}>
+              <Card padded={false}>
+                <ListItem
+                  icon="alert-circle"
+                  iconColor="#B42318"
+                  iconBg={colors.errorLight}
+                  title={`Rechazaron tu pago de ${pesos(badReceipt.amount)}`}
+                  subtitle={`${badReceipt.reviewNote ? `${badReceipt.reviewNote}. ` : ''}Toca para ver el detalle`}
+                  onPress={() => router.push({ pathname: '/(resident)/payment-receipt', params: { id: badReceipt.id } } as never)}
+                />
+              </Card>
             </FadeIn>
           ) : null}
 

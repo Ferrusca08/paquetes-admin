@@ -105,7 +105,19 @@ interface ReservationPaymentEvent {
   payBy: string;
 }
 
+interface ReceiptReviewedEvent {
+  type: "RECEIPT_REVIEWED";
+  buildingId: string;
+  residentId: string;
+  receiptId: string;
+  approved: boolean;
+  amount: number;
+  appliedTo?: string;
+  reason?: string;
+}
+
 type NotificationEvent =
+  | ReceiptReviewedEvent
   | ReservationPaymentEvent
   | DeliveryKeyRequestEvent
   | PackageDeliveredEvent
@@ -139,6 +151,9 @@ export const handler = async (event: SNSEvent): Promise<void> => {
         break;
       case "PACKAGE_DELIVERED":
         await processDelivered(payload);
+        break;
+      case "RECEIPT_REVIEWED":
+        await processReceiptReviewed(payload);
         break;
       case "RESERVATION_PAYMENT":
         await processReservationPayment(payload);
@@ -202,6 +217,22 @@ async function processDelivered(d: PackageDeliveredEvent): Promise<void> {
     packageId: d.packageId,
     buildingId: d.buildingId,
     residentId: d.residentId,
+  });
+}
+
+/** The administration reviewed the receipt of a fee. */
+async function processReceiptReviewed(p: ReceiptReviewedEvent): Promise<void> {
+  const resident = await getResident(p.buildingId, p.residentId);
+  if (!resident?.pushToken) return;
+  const amount = `$${p.amount.toLocaleString("es-MX", { maximumFractionDigits: 2 })}`;
+  await sendExpoPush({
+    token: resident.pushToken,
+    title: p.approved ? "✅ Se aprobó tu pago" : "⚠️ La administración rechazó tu comprobante",
+    body: p.approved ? `Registramos ${amount} en tu cuenta.` : `Pago de ${amount}: ${p.reason}. Toca para ver la explicación y mandar otro.`,
+    packageId: "",
+    buildingId: p.buildingId,
+    residentId: p.residentId,
+    receiptId: p.receiptId,
   });
 }
 
@@ -409,6 +440,7 @@ async function sendExpoPush({
   deliveryKeyId,
   reservationId,
   paymentResult,
+  receiptId,
 }: {
   token: string;
   title: string;
@@ -419,6 +451,7 @@ async function sendExpoPush({
   deliveryKeyId?: string;
   reservationId?: string;
   paymentResult?: string;
+  receiptId?: string;
 }): Promise<void> {
   try {
     const response = await fetch("https://exp.host/--/api/v2/push/send", {
@@ -432,7 +465,7 @@ async function sendExpoPush({
         to: token,
         title,
         body,
-        data: { packageId, buildingId, ...(deliveryKeyId ? { deliveryKeyId } : {}), ...(reservationId ? { reservationId, paymentResult } : {}) },
+        data: { packageId, buildingId, ...(deliveryKeyId ? { deliveryKeyId } : {}), ...(reservationId ? { reservationId, paymentResult } : {}), ...(receiptId ? { receiptId } : {}) },
         sound: "default",
         priority: "high",
         channelId: "paquetes",

@@ -42,6 +42,7 @@ export default function ResidentLayout() {
       <Stack.Screen name="household" options={withAsk('Mi hogar')} />
       <Stack.Screen name="assemblies" options={withAsk('Asambleas')} />
       <Stack.Screen name="assembly" options={withAsk('Asamblea')} />
+      <Stack.Screen name="payment-receipt" options={detail('Detalle del pago')} />
       <Stack.Screen name="amenity-payment" options={detail('Pago de reserva')} />
       <Stack.Screen name="amenity-history" options={detail('Historial de pagos')} />
       <Stack.Screen name="delivery-key" options={detail('Clave del repartidor')} />

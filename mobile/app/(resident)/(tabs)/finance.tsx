@@ -4,9 +4,8 @@
  * transfer/deposit, reviewed by the administration), charges and payments.
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useFocusEffect } from 'expo-router';
-import { View, Text, StyleSheet, RefreshControl, ScrollView, Clipboard, Pressable, Image, Modal } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { View, Text, StyleSheet, RefreshControl, ScrollView, Clipboard, Pressable, Image } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { generateClient } from 'aws-amplify/api';
 import { useAuth } from '../../../lib/hooks/useAuth';
@@ -23,6 +22,7 @@ import {
   haptic,
   IconBubble,
   PageHeader,
+  PressableScale,
   SectionHeader,
   Segmented,
   SkeletonList,
@@ -107,11 +107,17 @@ export default function FinanceScreen() {
   const unitId = profile?.unitId;
   const buildingId = user?.buildingId;
 
-  const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<'charges' | 'payments' | 'receipts'>('charges');
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [viewing, setViewing] = useState<Receipt | null>(null);
+  // "Mandar otro comprobante" on a rejected one
+  const params = useLocalSearchParams<{ upload?: string }>();
+  useEffect(() => {
+    if (params.upload !== '1') return;
+    router.setParams({ upload: undefined as any });
+    setSheetOpen(true);
+  }, [params.upload]);
+  const openRecord = (p: { id: string } | { payment: string }) => router.push({ pathname: '/(resident)/payment-receipt', params: p } as never);
   const [balance, setBalance] = useState<Balance | null>(null);
   const [config, setConfig] = useState<Config | null>(null);
   const [charges, setCharges] = useState<Charge[]>([]);
@@ -279,7 +285,7 @@ export default function FinanceScreen() {
               options={[
                 { value: 'charges', label: 'Cargos', count: charges.filter(isOpen).length },
                 { value: 'payments', label: 'Pagos' },
-                { value: 'receipts', label: 'Enviados', count: inReview },
+                { value: 'receipts', label: 'Historial', count: inReview },
               ]}
             />
           </View>
@@ -320,10 +326,9 @@ export default function FinanceScreen() {
                 const st = receiptStatus[r.status] ?? receiptStatus.PENDING;
                 return (
                   <FadeIn key={r.id} index={i}>
+                    <PressableScale onPress={() => openRecord({ id: r.id })} scaleTo={0.985} accessibilityRole="button" accessibilityLabel={`Pago de ${money(r.amount)}, ${st.label}. Ver detalle`}>
                     <Card style={styles.receipt}>
-                      <Pressable onPress={() => setViewing(r)} accessibilityRole="imagebutton" accessibilityLabel="Ver comprobante">
-                        <Image source={{ uri: r.imageUrl }} style={styles.thumb} />
-                      </Pressable>
+                      <Image source={{ uri: r.imageUrl }} style={styles.thumb} />
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={styles.rowTitle}>{money(r.amount)}</Text>
                         <Text style={styles.rowMeta}>
@@ -334,13 +339,16 @@ export default function FinanceScreen() {
                         </View>
                         {r.status === 'REJECTED' && r.reviewNote ? <Text style={styles.rejected}>Motivo: {r.reviewNote}</Text> : null}
                       </View>
+                      <Feather name="chevron-right" size={20} color={colors.gray400} style={{ alignSelf: 'center' }} />
                     </Card>
+                    </PressableScale>
                   </FadeIn>
                 );
               })
             ) : (
               payments.map((p, i) => (
                 <FadeIn key={p.id} index={i}>
+                  <PressableScale onPress={() => openRecord({ payment: p.id })} scaleTo={0.985} accessibilityRole="button" accessibilityLabel={`Pago de ${money(p.amount)}. Ver detalle`}>
                   <Card style={styles.payment}>
                     <IconBubble icon="check" color={colors.success} bg={colors.successLight} />
                     <View style={{ flex: 1 }}>
@@ -351,7 +359,9 @@ export default function FinanceScreen() {
                       </Text>
                     </View>
                     <Text style={[styles.rowAmount, { color: colors.success }]}>{money(p.amount)}</Text>
+                    <Feather name="chevron-right" size={20} color={colors.gray400} />
                   </Card>
+                  </PressableScale>
                 </FadeIn>
               ))
             )}
@@ -369,21 +379,6 @@ export default function FinanceScreen() {
           load();
         }}
       />
-
-      <Modal visible={!!viewing} transparent animationType="fade" onRequestClose={() => setViewing(null)}>
-        <View style={styles.viewer}>
-          {viewing ? <Image source={{ uri: viewing.imageUrl }} style={styles.viewerImg} resizeMode="contain" accessibilityLabel="Comprobante" /> : null}
-          <Pressable
-            onPress={() => setViewing(null)}
-            style={[styles.viewerClose, { top: insets.top + 12 }]}
-            accessibilityRole="button"
-            accessibilityLabel="Cerrar"
-            hitSlop={8}
-          >
-            <Feather name="x" size={22} color={colors.white} />
-          </Pressable>
-        </View>
-      </Modal>
     </ScrollView>
   );
 }
@@ -412,7 +407,4 @@ const styles = StyleSheet.create({
   receipt: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
   thumb: { width: 64, height: 64, borderRadius: radius.md, backgroundColor: colors.gray100 },
   rejected: { fontSize: fontSize.xs, color: '#C4262B', marginTop: 6, fontWeight: '600' },
-  viewer: { flex: 1, backgroundColor: 'rgba(5,12,24,0.94)', justifyContent: 'center' },
-  viewerImg: { width: '100%', height: '80%' },
-  viewerClose: { position: 'absolute', right: 16, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
 });

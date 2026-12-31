@@ -19,6 +19,7 @@ import {
   UpdateCommand,
   BatchWriteCommand,
 } from "@aws-sdk/lib-dynamodb";
+import { PublishCommand, SNSClient } from "@aws-sdk/client-sns";
 import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { docClient } from "../shared/dynamo-client.js";
@@ -185,6 +186,8 @@ async function setFinanceConfig(input: SetFinanceConfigInput, _caller: string): 
   if (!between(input.lateFeePercent, 100)) throw new ValidationError("El recargo debe estar entre 0 y 100%.");
   const clabe = input.bankClabe?.replace(/\s/g, "");
   if (clabe && !/^\d{18}$/.test(clabe)) throw new ValidationError("La CLABE debe tener 18 dígitos.");
+  const phone = input.adminPhone?.replace(/[^\d+]/g, "");
+  if (phone && !/^\+?\d{10,13}$/.test(phone)) throw new ValidationError("El teléfono de la administración debe tener 10 dígitos.");
   const timestamp = now();
   const previous = await getFinanceConfig(input.buildingId);
   const item: FinanceConfigItem = {
@@ -198,6 +201,8 @@ async function setFinanceConfig(input: SetFinanceConfigInput, _caller: string): 
     bankName: input.bankName,
     bankClabe: clabe || undefined,
     bankHolder: input.bankHolder,
+    // Older panels don't send it: keep the one there is.
+    adminPhone: input.adminPhone === undefined ? previous?.adminPhone : phone || undefined,
     createdAt: previous?.createdAt ?? timestamp,
     updatedAt: timestamp,
   };
@@ -936,6 +941,7 @@ async function getFinanceSummary(buildingId: string, period: string) {
 // ─── Payment receipts (proof of transfer/deposit) ───────────
 
 const s3 = new S3Client({});
+const sns = new SNSClient({});
 const RECEIPT_EXT: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp" };
 const MAX_RECEIPT_BYTES = 10 * 1024 * 1024;
 const MAX_PENDING_RECEIPTS = 10;
@@ -954,7 +960,9 @@ interface ReviewPaymentReceiptInput {
   approve: boolean;
   amount?: number | null;
   chargeId?: string | null;
+  /** Rejected: short reason (goes in the notice) and its explanation. */
   note?: string | null;
+  detail?: string | null;
 }
 
 function receiptPrefix(buildingId: string, residentId: string): string {
@@ -1099,7 +1107,12 @@ async function listPaymentReceipts(buildingId: string, status?: string) {
 async function reviewPaymentReceipt(input: ReviewPaymentReceiptInput, reviewer: string) {
   const key = { PK: PK.building(input.buildingId), SK: SK.receipt(input.receiptId) };
   const note = input.note?.trim() || undefined;
-  if (!input.approve && !note) throw new ValidationError("Escribe el motivo del rechazo.");
+  const detail = input.approve ? undefined : input.detail?.trim() || undefined;
+  if (!input.approve) {
+    if (!note || note.length > 80) throw new ValidationError("Elige el motivo del rechazo.");
+    if (!detail || detail.length < 10) throw new ValidationError("Explica con más detalle por qué lo rechazas.");
+    if (detail.length > 500) throw new ValidationError("La explicación es demasiado larga.");
+  }
   const reviewedAt = now();
 
   // Claim the receipt atomically so it can't be approved twice.
@@ -1110,7 +1123,7 @@ async function reviewPaymentReceipt(input: ReviewPaymentReceiptInput, reviewer: 
         TableName: TABLE_NAME,
         Key: key,
         ConditionExpression: "attribute_exists(PK) AND #s = :pending",
-        UpdateExpression: "SET #s = :s, reviewedBy = :by, reviewedAt = :at" + (note ? ", reviewNote = :n" : ""),
+        UpdateExpression: "SET #s = :s, reviewedBy = :by, reviewedAt = :at" + (note ? ", reviewNote = :n" : "") + (detail ? ", reviewDetail = :d" : ""),
         ExpressionAttributeNames: { "#s": "status" },
         ExpressionAttributeValues: {
           ":pending": "PENDING",
@@ -1118,6 +1131,7 @@ async function reviewPaymentReceipt(input: ReviewPaymentReceiptInput, reviewer: 
           ":by": reviewer,
           ":at": reviewedAt,
           ...(note ? { ":n": note } : {}),
+          ...(detail ? { ":d": detail } : {}),
         },
         ReturnValues: "ALL_NEW",
       })
@@ -1130,16 +1144,21 @@ async function reviewPaymentReceipt(input: ReviewPaymentReceiptInput, reviewer: 
     throw e;
   }
 
-  if (!input.approve) return receiptOut(claimed);
+  if (!input.approve) {
+    await notifyReview(claimed);
+    return receiptOut(claimed);
+  }
 
   const amount = input.amount != null ? Math.round(Number(input.amount) * 100) / 100 : claimed.amount;
+  let approved: PaymentReceiptItem;
   try {
     if (!(amount > 0)) throw new ValidationError("El monto no es válido.");
+    const charge = await receiptCharge(claimed.unitId, input.chargeId);
     const payment = await registerPayment(
       {
         buildingId: claimed.buildingId,
         unitId: claimed.unitId,
-        chargeId: input.chargeId || (await oldestOpenChargeId(claimed.unitId)),
+        chargeId: input.chargeId || charge?.id,
         amount,
         method: claimed.method,
         notes: `Comprobante del ${claimed.paidDate}${claimed.notes ? ` · ${claimed.notes}` : ""}`,
@@ -1150,12 +1169,17 @@ async function reviewPaymentReceipt(input: ReviewPaymentReceiptInput, reviewer: 
       new UpdateCommand({
         TableName: TABLE_NAME,
         Key: key,
-        UpdateExpression: "SET paymentId = :p, amount = :a",
-        ExpressionAttributeValues: { ":p": payment.id, ":a": amount },
+        UpdateExpression: "SET paymentId = :p, amount = :a" + (charge ? ", appliedTo = :c" : "") + (amount !== claimed.amount ? ", sentAmount = :s" : ""),
+        ExpressionAttributeValues: {
+          ":p": payment.id,
+          ":a": amount,
+          ...(charge ? { ":c": charge.description } : {}),
+          ...(amount !== claimed.amount ? { ":s": claimed.amount } : {}),
+        },
         ReturnValues: "ALL_NEW",
       })
     );
-    return receiptOut(Attributes as PaymentReceiptItem);
+    approved = Attributes as PaymentReceiptItem;
   } catch (e) {
     // Release the claim so the admin can retry.
     await docClient.send(
@@ -1169,13 +1193,34 @@ async function reviewPaymentReceipt(input: ReviewPaymentReceiptInput, reviewer: 
     );
     throw e;
   }
+  await notifyReview(approved);
+  return receiptOut(approved);
 }
 
-/** Oldest unpaid charge of a unit, so an approved receipt settles it. */
-async function oldestOpenChargeId(unitId: string): Promise<string | undefined> {
-  return (await allUnitCharges(unitId))
+/** Tells the resident; the notice opens the record of that receipt. */
+async function notifyReview(r: PaymentReceiptItem) {
+  if (!process.env.NOTIFICATION_TOPIC_ARN) return;
+  await sns
+    .send(
+      new PublishCommand({
+        TopicArn: process.env.NOTIFICATION_TOPIC_ARN,
+        Subject: "UrbantIA:RECEIPT_REVIEWED",
+        Message: JSON.stringify({
+          type: "RECEIPT_REVIEWED", buildingId: r.buildingId, residentId: r.residentId, receiptId: r.id,
+          approved: r.status === "APPROVED", amount: r.amount, appliedTo: r.appliedTo, reason: r.status === "REJECTED" ? r.reviewNote : undefined,
+        }),
+      }),
+    )
+    .catch((err) => console.error("[finance] RECEIPT_REVIEWED publish failed:", err));
+}
+
+/** The charge an approved receipt settles: the chosen one, or the oldest unpaid. */
+async function receiptCharge(unitId: string, chosen?: string | null): Promise<ChargeItem | undefined> {
+  const charges = await allUnitCharges(unitId);
+  if (chosen) return charges.find((c) => c.id === chosen);
+  return charges
     .filter((c) => c.status === ChargeStatus.PENDING || c.status === ChargeStatus.OVERDUE || c.status === ChargeStatus.PARTIAL)
-    .sort((x, y) => x.dueDate.localeCompare(y.dueDate))[0]?.id;
+    .sort((x, y) => x.dueDate.localeCompare(y.dueDate))[0];
 }
 
 // ─── Helpers ────────────────────────────────────────────────
