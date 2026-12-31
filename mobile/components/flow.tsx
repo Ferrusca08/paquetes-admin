@@ -6,7 +6,7 @@
  * - Done: full-screen confirmation that also offers the most likely next step.
  * - More: optional details, folded, with their current value in sight.
  */
-import { ReactNode, useEffect, useRef, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Animated, Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -53,6 +53,13 @@ export function BigAction({
 /** Height to leave at the end of a scroll view that has an ActionBar over it. */
 export const ACTION_BAR_SPACE = 120;
 
+// Lets what floats over the corner make room while a bar is on screen.
+let bars = 0;
+const barListeners = new Set<() => void>();
+const countBar = (n: number) => { bars += n; barListeners.forEach((l) => l()); };
+const onBars = (l: () => void) => { barListeners.add(l); return () => { barListeners.delete(l); }; };
+export const useActionBarShown = () => useSyncExternalStore(onBars, () => bars > 0, () => false);
+
 export function ActionBar({
   title,
   icon,
@@ -71,6 +78,7 @@ export function ActionBar({
 }) {
   const insets = useSafeAreaInsets();
   const kb = useKeyboardHeight();
+  useEffect(() => { countBar(1); return () => countBar(-1); }, []);
   // While typing the keyboard owns the bottom of the screen; the bar comes back when it closes.
   if (kb > 0) return null;
   return (
@@ -88,7 +96,8 @@ export type DoneInfo = {
   next?: { label: string; icon?: IconName; onPress: () => void };
   /** Leaves the flow. */
   close?: { label: string; onPress?: () => void };
-  tone?: 'success' | 'offline';
+  /** payment: booked, but something is still owed. */
+  tone?: 'success' | 'offline' | 'payment';
 };
 
 export function Done({ info, onClose }: { info: DoneInfo | null; onClose: () => void }) {
@@ -110,14 +119,14 @@ export function Done({ info, onClose }: { info: DoneInfo | null; onClose: () => 
     onClose();
     if (fn) setTimeout(fn, 450);
   };
-  const off = d?.tone === 'offline';
+  const off = d?.tone === 'offline', pay = d?.tone === 'payment';
   return (
     <Modal visible={!!info} animationType="fade" onRequestClose={() => leave(d?.close?.onPress)} statusBarTranslucent>
       {d ? (
         <View style={[styles.done, { paddingTop: insets.top + spacing.xl, paddingBottom: Math.max(insets.bottom, 16) + spacing.sm }]}>
           <View style={styles.doneMid}>
-            <Animated.View style={[styles.doneIcon, off && { backgroundColor: colors.warning }, { transform: [{ scale: pop.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] }) }] }]}>
-              <Feather name={off ? 'clock' : 'check'} size={56} color={colors.white} />
+            <Animated.View style={[styles.doneIcon, off && { backgroundColor: colors.warning }, pay && { backgroundColor: colors.primary }, { transform: [{ scale: pop.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] }) }] }]}>
+              <Feather name={off ? 'clock' : pay ? 'credit-card' : 'check'} size={56} color={colors.white} />
             </Animated.View>
             <Title size="xl" style={styles.doneTitle}>{d.title}</Title>
             {d.text ? <Text style={styles.doneText}>{d.text}</Text> : null}

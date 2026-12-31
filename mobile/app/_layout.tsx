@@ -109,7 +109,7 @@ export default function RootLayout() {
 
     if (inAuth) {
       if (user.role === 'ADMIN') router.replace('/(admin)/(tabs)');
-      else if (user.role === 'GUARD') router.replace('/(guard)/(tabs)');
+      else if (user.role === 'GUARD') router.replace('/(guard)');
       else router.replace('/(resident)/(tabs)');
       return;
     }
@@ -118,7 +118,7 @@ export default function RootLayout() {
     if (user.role === 'RESIDENT' && !inResident) {
       router.replace('/(resident)/(tabs)');
     } else if (user.role === 'GUARD' && !inGuard) {
-      router.replace('/(guard)/(tabs)');
+      router.replace('/(guard)');
     } else if (user.role === 'ADMIN' && !inAdmin && !inGuard) {
       router.replace('/(admin)/(tabs)');
     }

@@ -26,6 +26,12 @@ export type Building = {
 export const money = (n: number | null | undefined) =>
   `$${(n ?? 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+/** Days whose bookings may still have a payment to review. */
+export const paymentRange = () => {
+  const day = (n: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(new Date(Date.now() + n * 864e5));
+  return { fromDate: day(-30), toDate: day(180) };
+};
+
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
 /** YYYY-MM in Mexico City time. */

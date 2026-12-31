@@ -195,3 +195,20 @@ test("notices go to one person and never carry the pickup code", () => {
   assert.equal(m.expiryTime, "2026-12-27T09:00:00.000Z");
   assert.deepEqual(m.event.payload, { state: { status: "UNREAD", freshness: "NEW" }, messageGroup: { creator: { name: "caseta Tres Lagos" }, count: 1 } });
 });
+
+test("amenities without turns: one hour from the time said; full day needs no hour", async () => {
+  const amenidades = [{ id: "al", nombre: "Alberca", estado: "disponible", forma_de_reserva: "horario libre: x" }, { id: "sf", nombre: "Salón de fiestas", estado: "disponible", forma_de_reserva: "día completo: x" }];
+  const slots = { al: [{ inicio: "08:00", fin: "20:00", lugares_libres: 3 }], sf: [{ inicio: "10:00", fin: "22:00", lugares_libres: 1 }] };
+  const t = rig({ amenidades, slots });
+  const r = await t.say("ReservarIntent", { amenidad: "alberca", fecha: "2026-12-26", hora: "16:00" });
+  assert.deepEqual(r.sessionAttributes.pending.args.input, { amenityId: "al", fecha: "2026-12-26", horaInicio: "16:00", horaFin: "17:00" });
+  const f = await t.say("ReservarIntent", { amenidad: "salón", fecha: "2026-12-26" });
+  assert.equal(f.sessionAttributes.pending.args.input.amenityId, "sf");
+});
+
+test("amenities that cost: says the price before and the deadline after", async () => {
+  const t = rig({ amenidades: [{ id: "sf", nombre: "Salón de fiestas", estado: "disponible", forma_de_reserva: "día completo: x", costo: 1500 }], slots: { sf: [{ inicio: "10:00", fin: "22:00", lugares_libres: 1 }] } });
+  const r = await t.say("ReservarIntent", { amenidad: "salón", fecha: "2026-12-26" });
+  assert.match(text(r), /Cuesta/);
+  assert.match(text(await t.say("AMAZON.YesIntent", {}, r.sessionAttributes)), /un día para pagar/);
+});

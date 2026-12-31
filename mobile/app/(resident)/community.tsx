@@ -6,8 +6,8 @@ import { View, Text, StyleSheet, ScrollView, Alert, Linking, RefreshControl, Tex
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { generateClient } from 'aws-amplify/api';
-import { useAuth } from '../../../lib/hooks/useAuth';
-import { useModules } from '../../../lib/hooks/useModules';
+import { useAuth } from '../../lib/hooks/useAuth';
+import { useModules } from '../../lib/hooks/useModules';
 import {
   listAnnouncements,
   listDocuments,
@@ -15,10 +15,10 @@ import {
   listMyReports,
   createReport,
   getReportUploadUrl,
-} from '../../../lib/graphql/operations';
-import { uploadToS3 } from '../../../lib/upload';
-import { PhotoPicker, PhotoThumbs } from '../../../components/PhotoStrip';
-import { colors, spacing, fontSize, radius, fonts } from '../../../lib/theme';
+} from '../../lib/graphql/operations';
+import { uploadToS3 } from '../../lib/upload';
+import { PhotoPicker, PhotoThumbs } from '../../components/PhotoStrip';
+import { colors, spacing, fontSize, radius, fonts } from '../../lib/theme';
 import {
   Badge,
   Button,
@@ -30,11 +30,10 @@ import {
   IconBubble,
   IconName,
   ListItem,
-  PageHeader,
   SectionHeader,
   Segmented,
   SkeletonList,
-  useTabBarSpace, KeyboardAwareScrollView } from '../../../components/ui';
+  useTabBarSpace, KeyboardAwareScrollView } from '../../components/ui';
 
 type Announcement = { id: string; title: string; body: string; createdAt: string };
 type Doc = { id: string; title: string; createdAt: string };
@@ -166,7 +165,6 @@ export default function CommunityScreen() {
 
   return (
     <View style={styles.flex}>
-      <PageHeader title="Comunidad" subtitle={community ? 'Avisos, reportes y documentos' : 'Documentos del edificio'} />
       {community ? <View style={styles.segWrap}>
         <Segmented
           value={tab}

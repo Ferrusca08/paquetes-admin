@@ -10,6 +10,7 @@ const PACKAGE_FIELDS = /* GraphQL */ `
   status carrier trackingNumber
   labelPhotoKey evidencePhotoKey
   pickupCode registeredBy receivedByName deliveredBy deliveredByName deliveredAt
+  deliveryMethod pickedUpByName
   notifiedAt noticeVia noticeAt residentReachable createdAt updatedAt expiresAt
   shareToken sharedPickerName
   escalationStage reminderCount
@@ -68,6 +69,7 @@ export const getPackage = /* GraphQL */ `
   query GetPackage($buildingId: ID!, $packageId: ID!) {
     getPackage(buildingId: $buildingId, packageId: $packageId) {
       ${PACKAGE_FIELDS}
+      signatureUrl signatureMissing evidencePhotoUrl evidenceMissing
     }
   }
 `;
@@ -325,8 +327,8 @@ export const listAmenities = /* GraphQL */ `
   query ListAmenities($buildingId: ID!) {
     listAmenities(buildingId: $buildingId) {
       items {
-        id name category description capacity slotMinutes
-        openTime closeTime days status
+        id name category description capacity slotMinutes bookingMode
+        openTime closeTime days status requiresPayment price
       }
     }
   }
@@ -340,11 +342,14 @@ export const getAmenityAvailability = /* GraphQL */ `
   }
 `;
 
+const RESERVATION_PAYMENT = 'status amount bankName account holder concept payBy sentAt receiptUrl note phone reviewBy closed attempts { result receiptUrl sentAt reviewedAt reason detail auto }';
+
 export const listMyReservations = /* GraphQL */ `
   query ListMyReservations($residentId: ID!, $includePast: Boolean) {
     listMyReservations(residentId: $residentId, includePast: $includePast) {
       items {
-        id amenityName date startTime endTime guests createdAt
+        id amenityName date startTime endTime fullDay guests createdAt
+        payment { ${RESERVATION_PAYMENT} }
       }
     }
   }
@@ -353,7 +358,33 @@ export const listMyReservations = /* GraphQL */ `
 export const createReservation = /* GraphQL */ `
   mutation CreateReservation($input: CreateReservationInput!) {
     createReservation(input: $input) {
-      id amenityName date startTime endTime
+      id amenityName date startTime endTime fullDay
+      payment { ${RESERVATION_PAYMENT} }
+    }
+  }
+`;
+
+// Payment of an amenity booking: photo of the transfer, reviewed by the administration
+export const getReservationReceiptUploadUrl = /* GraphQL */ `
+  mutation GetReservationReceiptUploadUrl($reservationId: ID!, $fileExtension: String!) {
+    getReservationReceiptUploadUrl(reservationId: $reservationId, fileExtension: $fileExtension) { uploadUrl uploadKey }
+  }
+`;
+
+// Payment history of amenities, including bookings that no longer exist
+export const myReservationPayments = /* GraphQL */ `
+  query MyReservationPayments {
+    myReservationPayments {
+      id amenityName date startTime endTime fullDay createdAt
+      payment { ${RESERVATION_PAYMENT} }
+    }
+  }
+`;
+
+export const sendReservationReceipt = /* GraphQL */ `
+  mutation SendReservationReceipt($reservationId: ID!, $uploadKey: String!) {
+    sendReservationReceipt(reservationId: $reservationId, uploadKey: $uploadKey) {
+      id payment { ${RESERVATION_PAYMENT} }
     }
   }
 `;
@@ -797,5 +828,48 @@ export const resolveAdminAssistantAction = /* GraphQL */ `
 export const getAdminAssistantConversation = /* GraphQL */ `
   query GetAdminAssistantConversation($buildingId: ID!, $conversationId: ID!) {
     getAdminAssistantConversation(buildingId: $buildingId, conversationId: $conversationId) { ${ASSISTANT_REPLY} }
+  }
+`;
+
+// ─── Clave del repartidor (the key a carrier asks for) ───────
+const DELIVERY_KEY_FIELDS = /* GraphQL */ `
+  id buildingId unitId carrier status key residentName requestedBy seenBy residentReachable createdAt expiresAt usedAt
+`;
+
+export const myDeliveryKeys = /* GraphQL */ `
+  query MyDeliveryKeys { myDeliveryKeys { ${DELIVERY_KEY_FIELDS} } }
+`;
+
+export const saveDeliveryKey = /* GraphQL */ `
+  mutation SaveDeliveryKey($carrier: String, $key: String!, $requestId: ID) {
+    saveDeliveryKey(carrier: $carrier, key: $key, requestId: $requestId) { ${DELIVERY_KEY_FIELDS} }
+  }
+`;
+
+export const answerDeliveryKey = /* GraphQL */ `
+  mutation AnswerDeliveryKey($requestId: ID!, $answer: String!) {
+    answerDeliveryKey(requestId: $requestId, answer: $answer) { id status }
+  }
+`;
+
+export const deleteDeliveryKey = /* GraphQL */ `
+  mutation DeleteDeliveryKey($id: ID!) { deleteDeliveryKey(id: $id) }
+`;
+
+export const requestDeliveryKey = /* GraphQL */ `
+  mutation RequestDeliveryKey($buildingId: ID!, $unitId: ID!, $carrier: String!, $askNew: Boolean) {
+    requestDeliveryKey(buildingId: $buildingId, unitId: $unitId, carrier: $carrier, askNew: $askNew) { ${DELIVERY_KEY_FIELDS} }
+  }
+`;
+
+export const getDeliveryKey = /* GraphQL */ `
+  query GetDeliveryKey($buildingId: ID!, $unitId: ID!, $id: ID!) {
+    getDeliveryKey(buildingId: $buildingId, unitId: $unitId, id: $id) { ${DELIVERY_KEY_FIELDS} }
+  }
+`;
+
+export const closeDeliveryKey = /* GraphQL */ `
+  mutation CloseDeliveryKey($buildingId: ID!, $unitId: ID!, $id: ID!, $used: Boolean!) {
+    closeDeliveryKey(buildingId: $buildingId, unitId: $unitId, id: $id, used: $used)
   }
 `;

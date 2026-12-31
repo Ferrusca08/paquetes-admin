@@ -9,7 +9,7 @@ export default function AdminTabs() {
   const { user } = useAuth();
   const { has } = useModules();
   return (
-    <AssistantDock href="/(admin)/assistant" enabled={!!user?.buildingId && has('ADMIN_ASSISTANT')}>
+    <AssistantDock href="/(admin)/assistant" label="Pregunta sobre tu edificio" enabled={!!user?.buildingId && has('ADMIN_ASSISTANT')}>
       <NativeTabs tintColor={colors.primary} minimizeBehavior="onScrollDown">
         <NativeTabs.Trigger name="index">
           <NativeTabs.Trigger.Icon sf={{ default: 'square.grid.2x2', selected: 'square.grid.2x2.fill' }} md="dashboard" />

@@ -160,6 +160,9 @@ export enum AmenityStatus {
   OUT_OF_SERVICE = "OUT_OF_SERVICE",
 }
 
+/** How an amenity is booked: fixed turns, free start and end, or the whole day. */
+export type BookingMode = "BLOCKS" | "FREE" | "FULL_DAY";
+
 export interface AmenityItem {
   PK: string;
   SK: string;
@@ -170,13 +173,60 @@ export interface AmenityItem {
   category?: string;
   description?: string;
   capacity: number; // cupo por bloque (1 = exclusivo)
-  slotMinutes: number; // duración del bloque
+  slotMinutes: number; // duración del bloque (solo BLOCKS)
+  bookingMode?: BookingMode; // ausente = BLOCKS
   openTime: string; // HH:MM
   closeTime: string; // HH:MM
   days: number[]; // 0=domingo … 6=sábado
+  /** Booking it costs money: how much and where to transfer (see amenities-resolver/payments.ts). */
+  requiresPayment?: boolean;
+  price?: number;
+  payBank?: string;
+  payAccount?: string;
+  payHolder?: string;
+  payConcept?: string;
+  /** Administration's phone, for questions about a payment. */
+  payPhone?: string;
   status: AmenityStatus;
   createdAt: string;
   updatedAt: string;
+}
+
+/** One receipt that was reviewed (or a payment taken at the office: no photo). */
+export interface PaymentAttempt {
+  result: "APPROVED" | "REJECTED";
+  s3Key?: string;
+  sentAt?: string;
+  reviewedAt: string;
+  /** Rejected: short reason from the list, and the explanation. */
+  reason?: string;
+  detail?: string;
+  /** Nobody reviewed it in time. */
+  auto?: boolean;
+}
+
+/** Payment of a booking. The details are copied, so later changes to the amenity don't alter it. */
+export interface ReservationPayment {
+  status: "PENDING" | "IN_REVIEW" | "PAID";
+  amount: number;
+  bankName: string;
+  account: string;
+  holder: string;
+  concept: string;
+  /** ISO. Still PENDING after this = the booking is dropped. */
+  payBy: string;
+  phone?: string;
+  s3Key?: string;
+  sentAt?: string;
+  /** ISO. Still IN_REVIEW after this = approved by itself. */
+  reviewBy?: string;
+  /** Why the last receipt was rejected (short reason). */
+  note?: string;
+  attempts?: PaymentAttempt[];
+  /** Set on the copy kept after the booking is gone. */
+  closed?: "EXPIRED" | "CANCELLED";
+  reviewedAt?: string;
+  reviewedBy?: string;
 }
 
 export interface ReservationItem {
@@ -198,6 +248,10 @@ export interface ReservationItem {
   date: string; // YYYY-MM-DD
   startTime: string; // HH:MM
   endTime: string; // HH:MM
+  /** Counters it holds (see amenities-resolver); absent = [startTime]. */
+  cells?: string[];
+  fullDay?: boolean;
+  payment?: ReservationPayment;
   guests?: number;
   createdAt: string;
 }
@@ -584,9 +638,17 @@ export interface CreateAmenityInput {
   description?: string;
   capacity: number;
   slotMinutes: number;
+  bookingMode?: BookingMode;
   openTime: string;
   closeTime: string;
   days: number[];
+  requiresPayment?: boolean | null;
+  price?: number | null;
+  payBank?: string | null;
+  payAccount?: string | null;
+  payHolder?: string | null;
+  payConcept?: string | null;
+  payPhone?: string | null;
 }
 
 export interface UpdateAmenityInput {
@@ -597,9 +659,17 @@ export interface UpdateAmenityInput {
   description?: string;
   capacity?: number;
   slotMinutes?: number;
+  bookingMode?: BookingMode;
   openTime?: string;
   closeTime?: string;
   days?: number[];
+  requiresPayment?: boolean | null;
+  price?: number | null;
+  payBank?: string | null;
+  payAccount?: string | null;
+  payHolder?: string | null;
+  payConcept?: string | null;
+  payPhone?: string | null;
 }
 
 export interface CreateReservationInput {
@@ -608,6 +678,8 @@ export interface CreateReservationInput {
   residentId: string;
   date: string; // YYYY-MM-DD
   startTime: string; // HH:MM
+  /** FREE amenities only. */
+  endTime?: string;
   guests?: number;
 }
 

@@ -106,6 +106,19 @@ export function pickSlot(slots: Slot[], said?: string | null): TimePick {
   return full ? { kind: "full", slot: full } : { kind: "none" };
 }
 
+/** Amenities without turns: one hour from the time that was said, inside a free range. */
+export function pickHour(ranges: Slot[], said?: string | null): TimePick {
+  const free = ranges.filter((s) => s.lugares_libres > 0);
+  if (!said || !/^\d{2}:\d{2}$/.test(said)) return { kind: "choose", slots: free };
+  const hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  const t = Math.floor(toMin(said) / 30) * 30;
+  for (const m of t < 12 * 60 ? [t, t + 12 * 60] : [t]) {
+    const hit = free.find((s) => m >= toMin(s.inicio) && m < toMin(s.fin));
+    if (hit) return { kind: "slot", slot: { ...hit, inicio: hm(m), fin: hm(Math.min(m + 60, toMin(hit.fin))) } };
+  }
+  return { kind: "none" };
+}
+
 /** "de 12 a 3 de la tarde, o de 6 a 9 de la noche" — at most four, or nobody remembers the first. */
 export function saySlots(slots: Slot[]): string {
   const shown = slots.slice(0, 4).map((s) => sayRange(s.inicio, s.fin));
@@ -114,7 +127,7 @@ export function saySlots(slots: Slot[]): string {
 
 // ─── Amenities ──────────────────────────────────────────────────────────────
 
-export interface Amenity { id: string; nombre: string; estado?: string }
+export interface Amenity { id: string; nombre: string; estado?: string; forma_de_reserva?: string; costo?: number }
 
 const SYNONYMS: [RegExp, string][] = [
   [/\b(piscina|pileta)\b/, "alberca"],

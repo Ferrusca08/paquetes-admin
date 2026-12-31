@@ -143,3 +143,21 @@ export const adminDeleteAnnouncement = /* GraphQL */ `
     deleteAnnouncement(buildingId: $buildingId, announcementId: $announcementId)
   }
 `;
+
+// Amenity bookings that cost: receipts to review
+export const adminListReservationPayments = /* GraphQL */ `
+  query AdminListReservationPayments($buildingId: ID!, $fromDate: String!, $toDate: String!) {
+    listReservations(buildingId: $buildingId, fromDate: $fromDate, toDate: $toDate) {
+      items {
+        id amenityName residentName towerName unitNumber date startTime endTime fullDay
+        payment { status amount bankName account holder concept payBy sentAt receiptUrl reviewBy attempts { result receiptUrl reviewedAt reason detail auto } }
+      }
+    }
+  }
+`;
+
+export const adminReviewReservationPayment = /* GraphQL */ `
+  mutation AdminReviewReservationPayment($input: ReviewReservationPaymentInput!) {
+    reviewReservationPayment(input: $input) { id payment { status } }
+  }
+`;

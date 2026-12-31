@@ -308,9 +308,20 @@ type Amenity {
   description: String
   capacity: Int!
   slotMinutes: Int!
+  # BLOCKS (fixed turns of slotMinutes) | FREE (start and end in steps of 30 min)
+  # | FULL_DAY (one booking per day)
+  bookingMode: String!
   openTime: String!
   closeTime: String!
   days: [Int!]!
+  requiresPayment: Boolean!
+  price: Float
+  # Where to transfer. Bank details only for administrators.
+  payBank: String
+  payAccount: String
+  payHolder: String
+  payConcept: String
+  payPhone: String
   status: AmenityStatus!
   createdAt: AWSDateTime!
   updatedAt: AWSDateTime!
@@ -329,8 +340,56 @@ type Reservation {
   startTime: String!
   endTime: String!
   guests: Int
+  fullDay: Boolean
+  # Only for amenities that cost
+  payment: ReservationPayment
   createdAt: AWSDateTime!
   createdByStaff: String
+}
+
+type ReservationPayment {
+  # PENDING (until payBy, then the booking is dropped) | IN_REVIEW | PAID
+  status: String!
+  amount: Float!
+  # What follows: its resident and administrators only
+  bankName: String
+  account: String
+  holder: String
+  concept: String
+  payBy: AWSDateTime
+  sentAt: AWSDateTime
+  receiptUrl: String
+  # Why the last receipt was rejected (short reason)
+  note: String
+  # Administration's phone, for questions
+  phone: String
+  # IN_REVIEW: approved by itself after this
+  reviewBy: AWSDateTime
+  # Receipts already reviewed, oldest first
+  attempts: [PaymentAttempt!]
+  # EXPIRED | CANCELLED: the booking no longer exists, this is its history
+  closed: String
+}
+
+type PaymentAttempt {
+  # APPROVED | REJECTED
+  result: String!
+  receiptUrl: String
+  sentAt: AWSDateTime
+  reviewedAt: AWSDateTime!
+  reason: String
+  detail: String
+  # Nobody reviewed it in time
+  auto: Boolean
+}
+
+input ReviewReservationPaymentInput {
+  buildingId: ID!
+  reservationId: ID!
+  approve: Boolean!
+  # Both required to reject: short reason (goes in the notice) and explanation
+  reason: String
+  detail: String
 }
 
 type AmenitySlot {
@@ -429,6 +488,28 @@ type PackagePickupShare {
 
 # Public payload for the shared pickup slip page (no resident name or ids).
 # pickupCode is only present while the package is waiting at the guardhouse.
+# The one-time key a carrier asks for before handing a package over.
+type DeliveryKey {
+  id: ID!
+  buildingId: ID!
+  unitId: ID!
+  carrier: String!
+  # WAITING | READY | ON_MY_WAY | NO_KEY | USED
+  status: String!
+  # Only while READY; erased once used.
+  key: String
+  residentName: String
+  # Guard who asked; null when the resident sent it ahead.
+  requestedBy: String
+  # Guards who saw the key.
+  seenBy: [String!]!
+  # Request only: false when nobody in the apartment gets notices in the app.
+  residentReachable: Boolean
+  createdAt: AWSDateTime!
+  expiresAt: AWSDateTime!
+  usedAt: AWSDateTime
+}
+
 type PackagePickupSharePublic @aws_api_key @aws_cognito_user_pools {
   shareToken: String!
   buildingName: String
@@ -1023,9 +1104,17 @@ input CreateAmenityInput {
   description: String
   capacity: Int!
   slotMinutes: Int!
+  bookingMode: String      # omit = BLOCKS
   openTime: String!
   closeTime: String!
   days: [Int!]!
+  requiresPayment: Boolean
+  price: Float
+  payBank: String
+  payAccount: String
+  payHolder: String
+  payConcept: String
+  payPhone: String
 }
 
 input UpdateAmenityInput {
@@ -1036,9 +1125,17 @@ input UpdateAmenityInput {
   description: String
   capacity: Int
   slotMinutes: Int
+  bookingMode: String
   openTime: String
   closeTime: String
   days: [Int!]
+  requiresPayment: Boolean
+  price: Float
+  payBank: String
+  payAccount: String
+  payHolder: String
+  payConcept: String
+  payPhone: String
 }
 
 input CreateReservationInput {
@@ -1047,6 +1144,7 @@ input CreateReservationInput {
   residentId: ID!
   date: String!
   startTime: String!
+  endTime: String          # FREE amenities: when it ends
   guests: Int
 }
 
@@ -1624,6 +1722,10 @@ type Query {
 
   verifyPickupCode(code: String!): Package
   # Public (pickup slip page, no login) — the shared link/QR.
+  # Resident: the apartment's carrier keys and what the booth is asking for.
+  myDeliveryKeys: [DeliveryKey!]!
+  # Guard: how a request is going.
+  getDeliveryKey(buildingId: ID!, unitId: ID!, id: ID!): DeliveryKey!
   getPackagePickupShare(token: String!): PackagePickupSharePublic @aws_api_key @aws_cognito_user_pools
   # Guard: scanned a shared pickup slip → the pending package it unlocks.
   verifyPackagePickupShare(token: String!): Package!
@@ -1688,6 +1790,7 @@ type Query {
   listAmenities(buildingId: ID!): AmenityConnection!
   getAmenityAvailability(buildingId: ID!, amenityId: ID!, date: String!): [AmenitySlot!]!
   listMyReservations(residentId: ID!, includePast: Boolean): ReservationConnection!
+  myReservationPayments: [Reservation!]!   # resident
   listReservations(buildingId: ID!, fromDate: String!, toDate: String!): ReservationConnection!
 
   # --- Visits ---
@@ -1769,6 +1872,16 @@ type Mutation {
   revokePackagePickupShare(buildingId: ID!, packageId: ID!): Boolean!
   markPackageNoticed(buildingId: ID!, packageIds: [ID!]!, via: String!): Boolean!
 
+  # --- Carrier key ---
+  # Resident: leave a key ahead (carrier) or answer the booth (requestId).
+  saveDeliveryKey(carrier: String, key: String!, requestId: ID): DeliveryKey!
+  # Resident: ON_MY_WAY | NO_KEY
+  answerDeliveryKey(requestId: ID!, answer: String!): DeliveryKey!
+  deleteDeliveryKey(id: ID!): Boolean!
+  # Guard: the keys left for that carrier, or one WAITING request.
+  requestDeliveryKey(buildingId: ID!, unitId: ID!, carrier: String!, askNew: Boolean): [DeliveryKey!]!
+  closeDeliveryKey(buildingId: ID!, unitId: ID!, id: ID!, used: Boolean!): Boolean!
+
   # --- OCR ---
   processLabel(input: ProcessLabelInput!): OCRResult!
   # Guard dictated the package; Claude extracts the fields (same shape as OCR).
@@ -1824,6 +1937,9 @@ type Mutation {
   # --- Reservations ---
   createReservation(input: CreateReservationInput!): Reservation!
   cancelReservation(buildingId: ID!, reservationId: ID!): ID!
+  getReservationReceiptUploadUrl(reservationId: ID!, fileExtension: String!): ReceiptUpload!   # resident
+  sendReservationReceipt(reservationId: ID!, uploadKey: String!): Reservation!   # resident
+  reviewReservationPayment(input: ReviewReservationPaymentInput!): Reservation!   # admin
 
   # --- Visits (Guard) ---
   checkInVisit(input: CheckInVisitInput!): Visit!

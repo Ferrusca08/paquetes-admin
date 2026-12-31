@@ -4,13 +4,13 @@
  * from the token server-side). The administration reviews it in the panel.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Image, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { generateClient } from 'aws-amplify/api';
 import { createPaymentReceipt, getReceiptUploadUrl } from '../lib/graphql/operations';
 import { colors, fontSize, radius, spacing } from '../lib/theme';
+import { ReceiptPhoto } from './ReceiptPhoto';
 import { uploadToS3 } from '../lib/upload';
 import { Button, Field, haptic, Segmented, Title, useKeyboardHeight, KeyboardAwareScrollView } from './ui';
 
@@ -77,28 +77,6 @@ export function ReceiptSheet({
     [visible],
   );
 
-  const pick = async (source: 'camera' | 'library') => {
-    setError('');
-    const perm =
-      source === 'camera'
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      setError(
-        source === 'camera'
-          ? 'Necesitamos acceso a la cámara para tomar la foto.'
-          : 'Necesitamos acceso a tus fotos para elegir el comprobante.',
-      );
-      return;
-    }
-    // quality < 1 makes the picker re-encode as a compressed JPEG.
-    const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.6, exif: false };
-    const res = source === 'camera' ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
-    if (res.canceled || !res.assets[0]) return;
-    haptic('select');
-    setPhoto(res.assets[0].uri);
-  };
-
   const submit = async () => {
     setError('');
     const value = Number(amount.replace(/[$,\s]/g, ''));
@@ -160,20 +138,7 @@ export function ReceiptSheet({
               Sube la foto o captura de tu transferencia o depósito. La administración lo revisará y lo aplicará a tu saldo.
             </Text>
 
-            {photo ? (
-              <View>
-                <Image source={{ uri: photo }} style={styles.preview} resizeMode="cover" accessibilityLabel="Foto del comprobante" />
-                <Pressable onPress={() => setPhoto(null)} style={styles.replace} accessibilityRole="button" hitSlop={6}>
-                  <Feather name="refresh-cw" size={14} color={colors.primary} />
-                  <Text style={styles.replaceText}>Cambiar foto</Text>
-                </Pressable>
-              </View>
-            ) : (
-              <View style={styles.pickRow}>
-                <PickButton icon="camera" label="Tomar foto" onPress={() => pick('camera')} />
-                <PickButton icon="image" label="Elegir de galería" onPress={() => pick('library')} />
-              </View>
-            )}
+            <ReceiptPhoto photo={photo} onChange={setPhoto} onError={setError} />
 
             <Field
               label="Monto pagado"
@@ -249,17 +214,6 @@ export function ReceiptSheet({
   );
 }
 
-function PickButton({ icon, label, onPress }: { icon: keyof typeof Feather.glyphMap; label: string; onPress: () => void }) {
-  return (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.pick, pressed && { opacity: 0.7 }]} accessibilityRole="button">
-      <View style={styles.pickIcon}>
-        <Feather name={icon} size={22} color={colors.primary} />
-      </View>
-      <Text style={styles.pickText}>{label}</Text>
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.overlay },
   sheet: {
@@ -275,25 +229,6 @@ const styles = StyleSheet.create({
   close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: -10 },
   intro: { fontSize: fontSize.sm, color: colors.textMuted, lineHeight: 19 },
   label: { fontSize: fontSize.sm, fontWeight: '600', color: colors.gray700, marginBottom: 8 },
-
-  pickRow: { flexDirection: 'row', gap: spacing.sm },
-  pick: {
-    flex: 1,
-    minHeight: 104,
-    borderRadius: radius.lg,
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: colors.primary + '55',
-    backgroundColor: '#F5F8FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  pickIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.primaryLight, alignItems: 'center', justifyContent: 'center' },
-  pickText: { fontSize: fontSize.sm, fontWeight: '700', color: colors.primaryDark },
-  preview: { width: '100%', height: 220, borderRadius: radius.lg, backgroundColor: colors.gray100 },
-  replace: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 8, minHeight: 32 },
-  replaceText: { fontSize: fontSize.sm, fontWeight: '700', color: colors.primary },
 
   dayRow: { gap: 8, paddingRight: spacing.sm },
   day: {

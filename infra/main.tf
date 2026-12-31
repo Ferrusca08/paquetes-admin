@@ -176,6 +176,30 @@ resource "aws_lambda_permission" "allow_eventbridge_reminder" {
 }
 
 # -----------------------------------------------------------------------------
+# EventBridge — payments of amenity bookings
+# Frees what nobody paid in time and approves the receipts nobody reviewed.
+# -----------------------------------------------------------------------------
+resource "aws_cloudwatch_event_rule" "reservation_payments" {
+  name                = "${var.project}-${var.environment}-reservation-payments"
+  description         = "Applies the deadlines of amenity bookings that cost"
+  schedule_expression = "rate(30 minutes)"
+}
+
+resource "aws_cloudwatch_event_target" "reservation_payments" {
+  rule      = aws_cloudwatch_event_rule.reservation_payments.name
+  target_id = "amenities-resolver"
+  arn       = module.lambda.function_arns["amenities-resolver"]
+}
+
+resource "aws_lambda_permission" "allow_eventbridge_reservation_payments" {
+  statement_id  = "AllowEventBridgeReservationPayments"
+  action        = "lambda:InvokeFunction"
+  function_name = module.lambda.function_names["amenities-resolver"]
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.reservation_payments.arn
+}
+
+# -----------------------------------------------------------------------------
 # Module: Notifications (send-notification Lambda + SNS subscription)
 # -----------------------------------------------------------------------------
 module "notifications" {

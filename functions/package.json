@@ -11,6 +11,9 @@
     "test:modules": "node --test --test-concurrency=1 tests/modules.test.mjs",
     "test:guardrails": "esbuild tests/assistant-guardrails.test.ts --bundle --platform=node --format=esm --external:@aws-sdk/* --log-level=warning --outfile=.test-build/guardrails.test.mjs && node --test .test-build/guardrails.test.mjs",
     "test:alexa": "esbuild tests/alexa.test.ts --bundle --platform=node --format=esm --external:@aws-sdk/* --log-level=warning --outfile=.test-build/alexa.test.mjs && node --test .test-build/alexa.test.mjs",
+    "test:amenities": "esbuild tests/amenities.test.ts --bundle --platform=node --format=cjs --external:@aws-sdk/* --log-level=error --outfile=.test-build/amenities.test.cjs && TABLE_NAME=t BUCKET_NAME=b AWS_ACCESS_KEY_ID=x AWS_SECRET_ACCESS_KEY=x AWS_REGION=us-east-2 node --test .test-build/amenities.test.cjs",
+    "test:visit-dates": "esbuild tests/visit-dates.test.ts --bundle --platform=node --format=cjs --external:@aws-sdk/* --log-level=error --outfile=.test-build/visit-dates.test.cjs && TABLE_NAME=t AWS_REGION=us-east-2 node --test .test-build/visit-dates.test.cjs",
+    "test:delivery-keys": "esbuild tests/delivery-keys.test.ts --bundle --platform=node --format=cjs --external:@aws-sdk/* --log-level=error --outfile=.test-build/delivery-keys.test.cjs && TABLE_NAME=t BUCKET_NAME=b AWS_REGION=us-east-2 node --test .test-build/delivery-keys.test.cjs",
     "test:accounts": "esbuild tests/import-accounts.test.ts --bundle --platform=node --format=esm --external:@aws-sdk/* --log-level=warning --outfile=.test-build/import-accounts.test.mjs && TABLE_NAME=t USER_POOL_ID=p AWS_REGION=us-east-2 node --test .test-build/import-accounts.test.mjs",
     "test:import": "node --test --test-concurrency=1 tests/import.test.mjs",
     "test:console": "node --test --test-concurrency=1 tests/console.test.mjs"

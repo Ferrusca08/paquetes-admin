@@ -16,6 +16,7 @@
  *   Mutation.sharePackagePickup / revokePackagePickupShare  (resident shares a pickup slip)
  *   Query.getPackagePickupShare     (public, API key: the shared slip page)
  *   Query.verifyPackagePickupShare  (guard scanned the slip's QR)
+ *   *DeliveryKey*                   (the key a carrier asks for: see delivery-keys.ts)
  *
  * The pickup code is the resident's proof of identity, so it is never returned
  * to guards (masked); residents and admins still see it.
@@ -48,6 +49,7 @@ import {
 } from "../shared/accounts.js";
 import { authorize, inModule, caller, canStaff, requireResidentCaller, type Policy } from "../shared/authz.js";
 
+import * as deliveryKeys from "./delivery-keys.js";
 import { withErrorLog } from "../shared/errlog.js";
 // Who may call each field (deny by default — see shared/authz.ts).
 export const POLICY: Policy = inModule("PACKAGES", {
@@ -67,6 +69,14 @@ export const POLICY: Policy = inModule("PACKAGES", {
   searchDeliveredPackages: "staff",
   markPackageNoticed: "staff",
   parsePackageDictation: "staff",
+  // The carrier's key: residents reach only their own apartment (from their record).
+  myDeliveryKeys: "resident",
+  saveDeliveryKey: "resident",
+  answerDeliveryKey: "resident",
+  deleteDeliveryKey: "resident",
+  requestDeliveryKey: "staff",
+  getDeliveryKey: "staff",
+  closeDeliveryKey: "staff",
   // Realtime subscriptions (authorized when the client subscribes).
   onPackageRegistered: "staff",
   onPackagePickedUp: "staff",
@@ -94,22 +104,34 @@ async function objectExists(Key: string): Promise<boolean> {
   }
 }
 
+/** Short-lived link to a stored file, or null when the file never made it to S3. */
+async function evidenceLink(Key: string): Promise<string | null> {
+  return (await objectExists(Key))
+    ? getSignedUrl(s3, new GetObjectCommand({ Bucket: BUCKET_NAME, Key }), { expiresIn: 900 })
+    : null;
+}
+
+type WithEvidence<T> = T & { signatureUrl?: string; evidencePhotoUrl?: string; signatureMissing?: boolean; evidenceMissing?: boolean };
+
 async function withSignatureUrls<T extends { signatureKey?: string | null; evidencePhotoKey?: string | null }>(
   event: AppSyncResolverEvent<any>,
   items: T[],
   allowStaff = false,
-): Promise<(T & { signatureUrl?: string; evidencePhotoUrl?: string; signatureMissing?: boolean; evidenceMissing?: boolean })[]> {
+): Promise<WithEvidence<T>[]> {
   const g = groupsOf(event);
   if (!g.includes("admins") && !(allowStaff && g.includes("guardias"))) return items;
-  const link = async (Key: string): Promise<string | null> =>
-    (await objectExists(Key))
-      ? getSignedUrl(s3, new GetObjectCommand({ Bucket: BUCKET_NAME, Key }), { expiresIn: 900 })
-      : null;
+  return addEvidenceUrls(items);
+}
+
+/** The caller must already be allowed to see these packages' evidence. */
+async function addEvidenceUrls<T extends { signatureKey?: string | null; evidencePhotoKey?: string | null }>(
+  items: T[],
+): Promise<WithEvidence<T>[]> {
   return Promise.all(
     items.map(async (p) => {
       const [sig, ev] = await Promise.all([
-        p.signatureKey ? link(p.signatureKey) : Promise.resolve(undefined),
-        p.evidencePhotoKey ? link(p.evidencePhotoKey) : Promise.resolve(undefined),
+        p.signatureKey ? evidenceLink(p.signatureKey) : Promise.resolve(undefined),
+        p.evidencePhotoKey ? evidenceLink(p.evidencePhotoKey) : Promise.resolve(undefined),
       ]);
       return {
         ...p,
@@ -225,6 +247,14 @@ const run = async (event: AppSyncResolverEvent<any>) => {
       return verifyPackagePickupShare(event as AppSyncResolverEvent<{ token: string }>);
     case "parsePackageDictation":
       return parsePackageDictation(event as AppSyncResolverEvent<{ buildingId: string; text: string }>);
+    case "myDeliveryKeys":
+    case "saveDeliveryKey":
+    case "answerDeliveryKey":
+    case "deleteDeliveryKey":
+    case "requestDeliveryKey":
+    case "getDeliveryKey":
+    case "closeDeliveryKey":
+      return deliveryKeys[field](event);
     default:
       throw new Error(`Unknown field: ${field}`);
   }
@@ -247,7 +277,13 @@ async function getPackage(
   );
   if (!result.Item) return null;
   const item = result.Item as PackageItem;
-  if (!(await canStaff(caller(event), buildingId))) await requirePackageOwner(event, item);
+  if (!(await canStaff(caller(event), buildingId))) {
+    await requirePackageOwner(event, item);
+    // Only the unit's own residents get here: they see the signature and the
+    // photo (which can be the ID of whoever picked it up) of their package.
+    const [own] = await addEvidenceUrls([toGraphQL(item)]);
+    return own;
+  }
   const [pkg] = await withSignatureUrls(event, [toGraphQL(item, isGuardOnly(event))]);
   return pkg;
 }

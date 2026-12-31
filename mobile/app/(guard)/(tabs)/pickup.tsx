@@ -38,6 +38,8 @@ import {
 } from '../../../lib/graphql/operations';
 import { router } from 'expo-router';
 import { ACTION_BAR_SPACE, ActionBar, BigAction, Done, More, type DoneInfo } from '../../../components/flow';
+import { refreshNotices } from '../../../lib/hooks/useNotices';
+import { GuardNotices } from '../../../components/GuardNotices';
 import { PageHeader, Button, Badge, PressableScale, Field, haptic, KeyboardAwareScrollView } from '../../../components/ui';
 import { SignaturePad } from '../../../components/SignaturePad';
 import { SelectField } from '../../../components/SelectField';
@@ -426,13 +428,14 @@ export default function PickupScreen() {
       setCodePkg(null);
       setSlip(null);
       setDirectCode('');
+      if (user?.buildingId) refreshNotices(user.buildingId);
       setDone({
         title: 'Paquete entregado',
         text: remaining > 0
           ? `Este departamento tiene ${remaining} paquete${remaining === 1 ? '' : 's'} más.`
           : `Quedó registrado para ${unitLabel(pkg.towerName, pkg.unitNumber) || pkg.residentName}.`,
         next: remaining > 0 ? { label: 'Entregar el siguiente', icon: 'package', onPress: () => {} } : { label: 'Entregar otro', icon: 'package', onPress: () => setMode('code') },
-        close: { label: 'Terminar', onPress: () => router.navigate('/(guard)/(tabs)') },
+        close: { label: 'Terminar', onPress: () => { if (isOnline()) setMode('code'); setUnits(null); setDelivered(null); } },
       });
       if (remaining === 0) { setUnit(''); setTower(''); }
     } catch (e) {
@@ -561,6 +564,7 @@ export default function PickupScreen() {
     >
       <PageHeader
         flush
+       
         title={mode === 'unit' ? 'Buscar por depto' : 'Vienen por un paquete'}
         subtitle={slip ? undefined : mode === 'unit' ? (online ? 'Se entrega con identificación y firma.' : 'Sin internet: se entrega con firma.') : 'Pide el código de 6 números que ve en su app.'}
         right={
@@ -881,6 +885,12 @@ export default function PickupScreen() {
             <View style={{ gap: 10, marginTop: spacing.lg }}>
               <BigAction icon="maximize" title="Trae un QR" sub="Se lo compartió el vecino" onPress={openScan} />
               <BigAction icon="credit-card" title="No trae código" sub="Busca su depto y pide identificación" onPress={() => { setMode('unit'); setCodePkg(null); setDirectCode(''); setCodeError(''); }} />
+              <PressableScale style={styles.historyRow} onPress={() => router.push('/(guard)/history')} accessibilityRole="button">
+                <Feather name="clock" size={20} color={colors.primary} />
+                <Text style={styles.historyText}>Historial de entregas</Text>
+                <Feather name="chevron-right" size={20} color={colors.gray400} />
+              </PressableScale>
+              <GuardNotices />
             </View>
           )}
         </>
@@ -910,6 +920,8 @@ export default function PickupScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
+  historyRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, borderRadius: 20, backgroundColor: colors.white },
+  historyText: { flex: 1, fontSize: fontSize.base, fontWeight: '700', color: colors.text },
   back: { minHeight: 44, justifyContent: 'center', paddingLeft: 8 },
   backText: { fontSize: fontSize.base, fontWeight: '700', color: colors.primary },
   codeBig: {
@@ -922,7 +934,7 @@ const styles = StyleSheet.create({
   foundUnit: { fontFamily: fonts.display, fontSize: 21, lineHeight: 26, color: colors.ink, letterSpacing: -0.3 },
   foundName: { fontSize: 16, color: '#1C4B33', marginTop: 1 },
   foundMeta: { fontSize: fontSize.sm + 1, lineHeight: 19, color: '#1C4B33', marginTop: 4 },
-  content: { padding: spacing.md, paddingBottom: 140 },
+  content: { padding: spacing.md, paddingBottom: 176 },
   searchRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'stretch' },
   fieldLabel: { fontSize: fontSize.sm, fontWeight: '600', color: colors.gray700, marginTop: spacing.md, marginBottom: 6 },
   searchBox: {

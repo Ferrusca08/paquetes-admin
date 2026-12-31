@@ -9,12 +9,13 @@
  * and the resident sees the running head count ("34 de 80 personas").
  *
  * Household staff (STAFF): recurring pass with weekdays + hours, up to a year
- * (cleaning, gardener, nanny). Guests (GUEST): short stays, unlimited entries.
+ * (cleaning, gardener, nanny). A visit is an "invitado" (INDIVIDUAL) or a
+ * "huésped" (GUEST: stays a few days, enters freely); up to 31 days.
  *
  * Layout: active passes first (what people come back for), "Nuevo pase" opens
  * the form as a bottom sheet, the QR opens as a modal.
  */
-import { useState, useCallback, useMemo, useEffect } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
@@ -48,9 +49,9 @@ import {
   SkeletonList,
   Title,
   useTabBarSpace, KeyboardAwareScrollView, useSheetKeyboard } from '../../../components/ui';
-import { More } from '../../../components/flow';
+import { RangeCalendar, dayLabel, plusDays, rangeDays, toYmd } from '../../../components/RangeCalendar';
 import { colors, spacing, fontSize, radius } from '../../../lib/theme';
-import { scheduleLabel, WEEK_ORDER, DAY_SHORT } from '../../../lib/passes';
+import { scheduleLabel, WEEK_ORDER, DAY_SHORT, VISIT_TYPE_LABEL, NO_END_DATE } from '../../../lib/passes';
 
 type PassState = 'VALID' | 'NOT_YET' | 'EXPIRED' | 'USED_UP' | 'REVOKED' | 'OFF_SCHEDULE';
 type Kind = 'INDIVIDUAL' | 'GROUP' | 'STAFF' | 'GUEST';
@@ -81,19 +82,11 @@ const PASS_BASE_URL =
   process.env.EXPO_PUBLIC_PASS_BASE_URL ?? BADGE_BASE_URL.replace(/badge\.html$/, 'pase.html');
 const passUrl = (token: string) => `${PASS_BASE_URL}#${token}`;
 
-const DURATIONS = [
-  { days: 1, label: 'Solo ese día' },
-  { days: 3, label: '3 días' },
-  { days: 7, label: '1 semana' },
-  { days: 30, label: '1 mes' },
-];
-// Household staff: long passes (cancel it when the person stops coming).
-const STAFF_DURATIONS = [
-  { days: 30, label: '1 mes' },
-  { days: 90, label: '3 meses' },
-  { days: 180, label: '6 meses' },
-  { days: 365, label: '1 año' },
-];
+/** Same limits as the server. */
+const MAX_DAYS = 31;
+const MAX_STAFF_DAYS = 366;
+/** Household staff: long passes by default (cancel it when the person stops coming). */
+const STAFF_DAYS = 90;
 const SHIFT_PRESETS = [
   { label: 'Mañana', start: '08:00', end: '14:00' },
   { label: 'Tarde', start: '14:00', end: '20:00' },
@@ -134,24 +127,14 @@ function friendly(msg?: string) {
   return msg;
 }
 
-const WEEKDAYS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
-/** Local calendar date as YYYY-MM-DD. */
-function ymd(d: Date) {
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-function addDays(d: Date, n: number) {
-  const x = new Date(d);
-  x.setDate(x.getDate() + n);
-  return x;
-}
 function fmtYmd(s: string) {
   const [, m, d] = s.split('-').map(Number);
   return `${d} ${MONTHS[m - 1]}`;
 }
 function fmtRange(p: Pick<Pass, 'validFrom' | 'validUntil'>) {
+  if (p.validUntil === NO_END_DATE) return `Desde ${fmtYmd(p.validFrom)}, indefinido`;
   return p.validFrom === p.validUntil ? fmtYmd(p.validFrom) : `${fmtYmd(p.validFrom)} – ${fmtYmd(p.validUntil)}`;
 }
 function fmtEntries(p: Pick<Pass, 'maxUses' | 'uses' | 'kind'>) {
@@ -183,24 +166,33 @@ export default function VisitPassesScreen() {
   const [guestCap, setGuestCap] = useState('');
   const [visitorName, setVisitorName] = useState('');
   const [nameError, setNameError] = useState('');
-  const [startOffset, setStartOffset] = useState(0);
-  const [duration, setDuration] = useState(1);
-  const [unlimited, setUnlimited] = useState(false);
+  const [range, setRange] = useState(() => ({ from: toYmd(new Date()), to: toYmd(new Date()) }));
+  const isVisit = kind === 'INDIVIDUAL' || kind === 'GUEST';
+  // No end date: it works until they cancel it.
+  const [forever, setForever] = useState(false);
+  // Calendar shown under "Desde" or "Hasta"; closed until one is tapped.
+  const [picking, setPicking] = useState<'from' | 'to' | null>(null);
+  const maxDays = kind === 'STAFF' ? MAX_STAFF_DAYS : MAX_DAYS;
+  const pickDay = (d: string) => {
+    if (picking === 'to') setRange((r) => ({ ...r, to: d }));
+    else {
+      // Moving the start keeps the length for staff; for visits only what no longer fits changes.
+      setRange((r) => {
+        if (kind === 'STAFF') return { from: d, to: plusDays(d, rangeDays(r.from, r.to) - 1) };
+        const last = plusDays(d, MAX_DAYS - 1);
+        return { from: d, to: r.to < d ? d : r.to > last ? last : r.to };
+      });
+    }
+    setPicking(null);
+  };
+  // Until they choose: once for a one-day guest, freely when they stay.
+  const [entries, setEntries] = useState<'one' | 'many' | null>(null);
+  const unlimited = entries ? entries === 'many' : kind === 'GUEST' || forever || range.from !== range.to;
   const [notes, setNotes] = useState('');
   const [creating, setCreating] = useState(false);
 
   // QR modal
   const [shown, setShown] = useState<Pass | null>(null);
-
-  const days = useMemo(() => {
-    const today = new Date();
-    return Array.from({ length: 14 }, (_, i) => {
-      const d = addDays(today, i);
-      const label = i === 0 ? 'Hoy' : i === 1 ? 'Mañana' : WEEKDAYS[d.getDay()];
-      return { offset: i, label, sub: `${d.getDate()} ${MONTHS[d.getMonth()]}` };
-    });
-    // Recomputed when the form opens: the app may have stayed open since yesterday.
-  }, [formOpen]);
 
   const load = useCallback(async () => {
     try {
@@ -236,8 +228,15 @@ export default function VisitPassesScreen() {
   const past = all.filter((p) => !isLive(p));
   const list = tab === 'active' ? active : past.slice(0, 30);
 
+  const resetDates = (k: Kind) => {
+    const today = toYmd(new Date());
+    setRange({ from: today, to: k === 'STAFF' ? plusDays(today, STAFF_DAYS - 1) : today });
+    setForever(false);
+    setPicking(null);
+  };
   const openForm = () => {
     setNameError('');
+    resetDates(kind);
     setFormOpen(true);
   };
 
@@ -246,8 +245,7 @@ export default function VisitPassesScreen() {
   useEffect(() => {
     if (params.new !== '1') return;
     router.setParams({ new: undefined as any });
-    setNameError('');
-    setFormOpen(true);
+    openForm();
   }, [params.new]);
 
   const handleCreate = async () => {
@@ -278,13 +276,12 @@ export default function VisitPassesScreen() {
       Alert.alert('Revisa los invitados', 'Escribe un número entre 1 y 1000, o déjalo vacío para no poner límite.');
       return;
     }
-    const start = addDays(new Date(), startOffset);
     const input = {
       visitorName: name,
-      validFrom: ymd(start),
-      validUntil: ymd(addDays(start, duration - 1)),
-      // Staff and guests: unlimited entries (staff within their schedule).
-      maxUses: group ? cap : staff || kind === 'GUEST' || unlimited ? null : 1,
+      validFrom: range.from,
+      validUntil: forever && !group ? NO_END_DATE : range.to,
+      // Staff: unlimited entries within their schedule.
+      maxUses: group ? cap : staff || unlimited ? null : 1,
       notes: notes.trim() || null,
       kind,
       ...(staff ? { days: staffDays, startTime, endTime } : {}),
@@ -298,6 +295,7 @@ export default function VisitPassesScreen() {
       setVisitorName('');
       setNotes('');
       setGuestCap('');
+      setEntries(null);
       setFormOpen(false);
       setTab('active');
       setShown(r.data.createVisitPass);
@@ -317,10 +315,10 @@ export default function VisitPassesScreen() {
       ? `¡Estás invitado a ${p.visitorName}! (${fmtRange(p)}). ` +
         `Muestra este código QR al guardia en la entrada; es el mismo para todos los invitados:\n${url}`
       : p.kind === 'STAFF'
-        ? `Hola ${p.visitorName}, este es tu pase de acceso (${scheduleLabel(p)}, hasta el ${fmtYmd(p.validUntil)}). ` +
+        ? `Hola ${p.visitorName}, este es tu pase de acceso (${scheduleLabel(p)}${p.validUntil === NO_END_DATE ? '' : `, hasta el ${fmtYmd(p.validUntil)}`}). ` +
           `Muestra el código QR al guardia cada vez que llegues:\n${url}`
-        : p.kind === 'GUEST'
-          ? `Hola ${p.visitorName}, este es tu pase de huésped (${fmtRange(p)}). ` +
+        : p.maxUses == null
+          ? `Hola ${p.visitorName}, este es tu pase de visita (${fmtRange(p)}). ` +
             `Puedes entrar y salir las veces que necesites mostrando el código QR al guardia:\n${url}`
           : `Hola ${p.visitorName}, este es tu pase de visita (${fmtRange(p)}). ` +
             `Muestra el código QR al guardia en la entrada:\n${url}`;
@@ -416,24 +414,26 @@ export default function VisitPassesScreen() {
           <View style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }, sheetKb.sheetStyle]}>
             <View style={styles.grabber} />
             <View style={styles.sheetHead}>
-              <Title size="lg">{kind === 'GROUP' ? 'Pase para tu evento' : kind === 'STAFF' ? 'Pase para tu personal' : kind === 'GUEST' ? 'Pase para tu huésped' : '¿Quién viene?'}</Title>
+              <Title size="lg">{kind === 'GROUP' ? 'Pase para tu evento' : kind === 'STAFF' ? 'Pase para tu personal' : '¿Quién viene?'}</Title>
               <Pressable onPress={() => setFormOpen(false)} hitSlop={10} style={styles.close} accessibilityRole="button" accessibilityLabel="Cerrar">
                 <Feather name="x" size={22} color={colors.gray600} />
               </Pressable>
             </View>
             <KeyboardAwareScrollView keyboardPadding={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: spacing.md, paddingBottom: spacing.sm }}>
               <View>
-                                <Segmented
-                  value={kind}
+                <Segmented
+                  value={kind === 'GUEST' ? 'INDIVIDUAL' : kind}
                   onChange={(v) => {
                     setKind(v);
                     setNameError('');
-                    setDuration(v === 'STAFF' ? 90 : 1);
+                    setEntries(null);
+                    setPicking(null);
+                    // Staff passes last months; the others share the dates already picked.
+                    if ((v === 'STAFF') !== (kind === 'STAFF')) resetDates(v);
                   }}
                   options={[
                     { value: 'INDIVIDUAL', label: 'Visita' },
                     { value: 'STAFF', label: 'Personal' },
-                    { value: 'GUEST', label: 'Huésped' },
                     { value: 'GROUP', label: 'Evento' },
                   ]}
                 />
@@ -442,14 +442,12 @@ export default function VisitPassesScreen() {
                     ? 'Un solo QR para todos tus invitados.'
                     : kind === 'STAFF'
                       ? 'Limpieza, jardinero, niñera: entra solo los días y horas que elijas.'
-                      : kind === 'GUEST'
-                        ? 'Entra y sale libremente mientras se queda contigo.'
-                        : 'Viene un día y entra una vez.'}
+                      : 'Un QR para quien viene a tu departamento.'}
                 </Text>
               </View>
 
               <Field
-                label={kind === 'GROUP' ? 'Nombre del evento' : kind === 'STAFF' ? 'Nombre y actividad' : kind === 'GUEST' ? 'Nombre del huésped' : 'Nombre de la visita'}
+                label={kind === 'GROUP' ? 'Nombre del evento' : kind === 'STAFF' ? 'Nombre y actividad' : 'Nombre de la visita'}
                 icon={kind === 'GROUP' ? 'gift' : KIND_COPY[kind].icon}
                 value={visitorName}
                 onChangeText={(t) => {
@@ -462,35 +460,71 @@ export default function VisitPassesScreen() {
                 error={nameError}
               />
 
-              <View>
-                <Text style={styles.label}>{kind === 'STAFF' ? '¿Desde cuándo?' : '¿Cuándo llega?'}</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayRow}>
-                  {days.map((d) => {
-                    const on = d.offset === startOffset;
-                    return (
-                      <Pressable
-                        key={d.offset}
-                        style={[styles.day, on && styles.dayOn]}
-                        onPress={() => {
-                          haptic('select');
-                          setStartOffset(d.offset);
-                        }}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: on }}
-                        accessibilityLabel={`${d.label} ${d.sub}`}
-                      >
-                        <Text style={[styles.dayLabel, on && styles.dayTextOn]}>{d.label}</Text>
-                        <Text style={[styles.daySub, on && styles.dayTextOn]}>{d.sub}</Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              </View>
+              {isVisit ? (
+                <View>
+                  <Text style={styles.label}>Tipo de visita</Text>
+                  <Segmented
+                    value={kind}
+                    onChange={(v) => { setKind(v); setEntries(null); }}
+                    options={[
+                      { value: 'INDIVIDUAL', label: 'Invitado' },
+                      { value: 'GUEST', label: 'Huésped' },
+                    ]}
+                  />
+                  <Text style={styles.helper}>{kind === 'GUEST' ? 'Se queda contigo y entra y sale libremente.' : 'Viene a verte.'}</Text>
+                </View>
+              ) : null}
+
+              {kind === 'GROUP' ? (
+                <View>
+                  <Text style={styles.label}>¿Qué día es?</Text>
+                  <RangeCalendar
+                    from={range.from}
+                    to={range.to}
+                    onChange={(from, to) => setRange({ from, to })}
+                    maxDays={MAX_DAYS}
+                    hint="Si dura más de un día, toca el último."
+                  />
+                </View>
+              ) : (
+                <View>
+                  <View style={styles.validHead}>
+                    <Text style={[styles.label, { flex: 1, marginBottom: 0 }]}>Válido</Text>
+                    <Toggle label="Indefinido" value={forever} onChange={(v) => { setForever(v); setPicking(null); }} hint="El pase sirve hasta que lo canceles" />
+                  </View>
+                  <View style={styles.dates}>
+                    <DateField label="Desde" value={dayLabel(range.from)} open={picking === 'from'} onPress={() => setPicking((p) => (p === 'from' ? null : 'from'))} />
+                    <DateField
+                      label="Hasta"
+                      value={forever ? 'Indefinido' : dayLabel(range.to)}
+                      open={picking === 'to'}
+                      onPress={() => { setForever(false); setPicking((p) => (p === 'to' ? null : 'to')); }}
+                    />
+                  </View>
+                  {forever ? <Text style={styles.helper}>Sirve hasta que lo canceles.</Text> : null}
+                  {picking ? (
+                    <View style={{ marginTop: spacing.sm }}>
+                      <RangeCalendar
+                        key={picking}
+                        single
+                        plain
+                        from={range.from}
+                        to={forever ? range.from : range.to}
+                        startAt={picking === 'to' ? range.to : range.from}
+                        onChange={pickDay}
+                        firstDay={picking === 'to' ? range.from : undefined}
+                        lastDay={picking === 'to' ? plusDays(range.from, maxDays - 1) : undefined}
+                      />
+                      {picking === 'to' && isVisit ? <Text style={styles.helper}>Hasta {MAX_DAYS} días. Si necesitas más, usa Indefinido.</Text> : null}
+                    </View>
+                  ) : null}
+                </View>
+              )}
 
               {kind === 'STAFF' ? (
                 <>
                   <View>
-                    <Text style={styles.label}>¿Qué días viene?</Text>
+                    <Text style={styles.label}>¿Qué días de la semana?</Text>
                     <View style={styles.weekRow}>
                       {WEEK_ORDER.map((d) => {
                         const on = staffDays.includes(d);
@@ -551,18 +585,7 @@ export default function VisitPassesScreen() {
                 </>
               ) : null}
 
-              {(() => {
-              const extras = (<>
-              <View>
-                <Text style={styles.label}>{kind === 'STAFF' ? 'Duración del pase' : kind === 'GUEST' ? '¿Cuánto tiempo se queda?' : '¿Cuánto dura el pase?'}</Text>
-                <View style={styles.chips}>
-                  {(kind === 'STAFF' ? STAFF_DURATIONS : DURATIONS).map((d) => (
-                    <Chip key={d.days} label={d.label} selected={duration === d.days} onPress={() => setDuration(d.days)} />
-                  ))}
-                </View>
-              </View>
-
-              {kind === 'STAFF' || kind === 'GUEST' ? null : kind === 'GROUP' ? (
+              {kind === 'STAFF' ? null : kind === 'GROUP' ? (
                 <Field
                   label="¿Cuántos invitados esperas? (opcional)"
                   helper="Cuando entre ese número de personas, el pase deja de funcionar. Déjalo vacío para no poner límite."
@@ -577,7 +600,7 @@ export default function VisitPassesScreen() {
                 <Text style={styles.label}>¿Cuántas veces entra?</Text>
                 <Segmented
                   value={unlimited ? 'many' : 'one'}
-                  onChange={(v) => setUnlimited(v === 'many')}
+                  onChange={setEntries}
                   options={[
                     { value: 'one', label: 'Una vez' },
                     { value: 'many', label: 'Varias veces' },
@@ -599,20 +622,8 @@ export default function VisitPassesScreen() {
                 placeholder="Ej. Viene en auto rojo"
                 maxLength={200}
               />
-              </>);
-              // One-day visits only need a name and a day; staff and guests do need the length.
-              if (kind === 'STAFF' || kind === 'GUEST') return extras;
-              const len = DURATIONS.find((d) => d.days === duration)?.label.toLowerCase() ?? '';
-              return (
-                <More
-                  title="Más opciones"
-                  summary={[len.charAt(0).toUpperCase() + len.slice(1), kind === 'GROUP' ? (guestCap ? `${guestCap} invitados` : 'sin límite de invitados') : unlimited ? 'entra varias veces' : 'entra una vez', notes.trim()].filter(Boolean).join(', ')}
-                >
-                  {extras}
-                </More>
-              );
-              })()}
             </KeyboardAwareScrollView>
+            {nameError ? <Text style={[styles.error, { textAlign: 'center' }]}>{nameError}</Text> : null}
             <Button title="Crear pase" icon="maximize" onPress={handleCreate} loading={creating} style={{ marginTop: spacing.sm }} />
           </View>
         </View>
@@ -628,6 +639,11 @@ export default function VisitPassesScreen() {
               <View style={{ alignSelf: 'center', marginTop: 8 }}>
                 <Badge label={`${fmtRange(shown)} · ${fmtEntries(shown)}`} color={colors.primaryDark} bg={colors.primaryLight} icon="calendar" />
               </View>
+              {VISIT_TYPE_LABEL[shown.kind ?? 'INDIVIDUAL'] ? (
+                <View style={{ alignSelf: 'center', marginTop: 6 }}>
+                  <Badge label={VISIT_TYPE_LABEL[shown.kind ?? 'INDIVIDUAL']!} color={colors.gray700} bg={colors.gray100} />
+                </View>
+              ) : null}
               {shown.kind === 'STAFF' ? (
                 <View style={{ alignSelf: 'center', marginTop: 6 }}>
                   <Badge label={scheduleLabel(shown)} color={colors.gray700} bg={colors.gray100} icon="clock" />
@@ -670,23 +686,61 @@ export default function VisitPassesScreen() {
   );
 }
 
+/** Drawn here, not the system switch: same look and size on every phone. The word is part of the target. */
+function Toggle({ label, value, onChange, hint }: { label: string; value: boolean; onChange: (v: boolean) => void; hint?: string }) {
+  return (
+    <Pressable
+      onPress={() => { haptic('select'); onChange(!value); }}
+      style={styles.toggle}
+      accessibilityRole="switch"
+      accessibilityState={{ checked: value }}
+      accessibilityLabel={label}
+      accessibilityHint={hint}
+    >
+      <Text style={[styles.toggleText, value && { color: colors.primaryDark }]}>{label}</Text>
+      <View style={[styles.track, value && styles.trackOn]}>
+        <View style={styles.thumb} />
+      </View>
+    </Pressable>
+  );
+}
+
+function DateField({ label, value, open, onPress }: { label: string; value: string; open: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={() => { haptic('select'); onPress(); }}
+      style={[styles.dateField, open && styles.dateFieldOn]}
+      accessibilityRole="button"
+      accessibilityState={{ expanded: open }}
+      accessibilityLabel={`${label}: ${value}. ${open ? 'Cerrar' : 'Abrir'} calendario`}
+    >
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={styles.dateLabel}>{label}</Text>
+        <Text style={styles.dateValue} numberOfLines={1}>{value.charAt(0).toUpperCase() + value.slice(1)}</Text>
+      </View>
+      <Feather name="calendar" size={18} color={colors.primary} />
+    </Pressable>
+  );
+}
+
 function PassRow({ p, onPress }: { p: Pass; onPress?: () => void }) {
   const ui = STATE_UI[p.state];
   const body = (
     <>
       <IconBubble
-        icon={p.kind === 'STAFF' || p.kind === 'GUEST' || isGroup(p) ? KIND_COPY[p.kind!].icon : p.maxUses == null ? 'repeat' : 'user'}
+        icon={p.kind === 'STAFF' || isGroup(p) ? KIND_COPY[p.kind!].icon : p.maxUses == null ? 'repeat' : 'user'}
         color={ui.color}
         bg={ui.bg}
         size={44}
       />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={styles.rowName} numberOfLines={1}>{p.visitorName}</Text>
-        <Text style={styles.rowMeta} numberOfLines={1}>
-          {p.kind === 'STAFF' ? `${scheduleLabel(p)} · hasta ${fmtYmd(p.validUntil)}` : `${fmtRange(p)} · ${fmtEntries(p)}`}
+        <Text style={styles.rowMeta} numberOfLines={2}>
+          {p.kind === 'STAFF' ? `${scheduleLabel(p)} · ${p.validUntil === NO_END_DATE ? 'indefinido' : `hasta ${fmtYmd(p.validUntil)}`}` : `${fmtRange(p)} · ${fmtEntries(p)}`}
         </Text>
-        <View style={{ marginTop: 6 }}>
+        <View style={{ marginTop: 6, flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
           <Badge label={ui.label} color={ui.color} bg={ui.bg} />
+          {VISIT_TYPE_LABEL[p.kind ?? 'INDIVIDUAL'] ? <Badge label={VISIT_TYPE_LABEL[p.kind ?? 'INDIVIDUAL']!} color={colors.gray700} bg={colors.gray100} /> : null}
         </View>
       </View>
       {onPress ? (
@@ -740,23 +794,22 @@ const styles = StyleSheet.create({
   close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: -10 },
   label: { fontSize: fontSize.base, fontWeight: '600', color: colors.gray700, marginBottom: 8 },
   helper: { fontSize: fontSize.xs, color: colors.textMuted, marginTop: 8, lineHeight: 17 },
+  dates: { flexDirection: 'row', gap: spacing.sm },
+  dateField: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 60, paddingHorizontal: 14, borderRadius: radius.md, borderWidth: 1.5, borderColor: colors.gray200, backgroundColor: colors.white },
+  dateFieldOn: { borderColor: colors.primary, backgroundColor: colors.primaryLight },
+  dateLabel: { fontSize: fontSize.xs, color: colors.textMuted, fontWeight: '600' },
+  dateValue: { fontSize: fontSize.base, color: colors.text, fontWeight: '700', marginTop: 2 },
+  validHead: { flexDirection: 'row', alignItems: 'center', marginBottom: 4 },
+  toggle: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingLeft: 12 },
+  toggleText: { fontSize: fontSize.base, fontWeight: '600', color: colors.gray600 },
+  track: { width: 52, height: 32, borderRadius: 16, padding: 3, backgroundColor: colors.gray400, alignItems: 'flex-start' },
+  trackOn: { backgroundColor: colors.primary, alignItems: 'flex-end' },
+  thumb: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.white },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 
-  dayRow: { gap: 8, paddingRight: spacing.sm },
-  day: {
-    minWidth: 64,
-    minHeight: 56,
-    paddingHorizontal: 10,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.gray200,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.white,
-  },
   dayOn: { backgroundColor: colors.primary, borderColor: colors.primary },
   dayLabel: { fontSize: fontSize.sm, fontWeight: '700', color: colors.gray800 },
-  daySub: { fontSize: fontSize.xs, color: colors.gray500, marginTop: 2 },
+  error: { fontSize: fontSize.sm, color: colors.error, marginTop: 8 },
   dayTextOn: { color: colors.white },
   weekRow: { flexDirection: 'row', gap: 6 },
   weekDay: {

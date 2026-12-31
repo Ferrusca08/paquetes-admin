@@ -137,7 +137,7 @@ function More() {
           iconBg={colors.gray100}
           title="Modo caseta"
           subtitle="Registrar y entregar paquetes, visitas y pases"
-          onPress={() => router.navigate('/(guard)/(tabs)')}
+          onPress={() => router.navigate('/(guard)')}
         /> : null}
 
         {com ? <SectionHeader title="Avisos a residentes" action="Nuevo aviso" onAction={() => setCompose(true)} /> : null}

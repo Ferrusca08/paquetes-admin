@@ -9,7 +9,7 @@ export default function ResidentTabs() {
   const { user } = useAuth();
   const { has } = useModules();
   return (
-    <AssistantDock href="/(resident)/assistant" enabled={!!user?.residentId && has('ASSISTANT')}>
+    <AssistantDock href="/(resident)/assistant" label="Pregunta lo que necesites" enabled={!!user?.residentId && has('ASSISTANT')}>
       <NativeTabs tintColor={colors.primary} minimizeBehavior="onScrollDown">
         <NativeTabs.Trigger name="index">
           <NativeTabs.Trigger.Icon sf={{ default: 'house', selected: 'house.fill' }} md="home" />
@@ -27,9 +27,9 @@ export default function ResidentTabs() {
           <NativeTabs.Trigger.Icon sf={{ default: 'calendar', selected: 'calendar' }} md="event" />
           <NativeTabs.Trigger.Label>Amenidades</NativeTabs.Trigger.Label>
         </NativeTabs.Trigger>
-        <NativeTabs.Trigger name="community">
-          <NativeTabs.Trigger.Icon sf={{ default: 'person.3', selected: 'person.3.fill' }} md="groups" />
-          <NativeTabs.Trigger.Label>Comunidad</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger name="finance" hidden={!has('FINANCE')}>
+          <NativeTabs.Trigger.Icon sf={{ default: 'dollarsign.circle', selected: 'dollarsign.circle.fill' }} md="payments" />
+          <NativeTabs.Trigger.Label>Finanzas</NativeTabs.Trigger.Label>
         </NativeTabs.Trigger>
       </NativeTabs>
     </AssistantDock>

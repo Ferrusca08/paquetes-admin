@@ -17,7 +17,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -168,6 +168,14 @@ export default function AssistantChat({ mode, ownerKey, buildingId }: { mode: Mo
   const insets = useSafeAreaInsets();
   const kb = useKeyboardHeight();
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  // Coming from the bar on Inicio: ready to type, once the screen has slid in.
+  const { focus } = useLocalSearchParams<{ focus?: string }>();
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  useEffect(() => {
+    if (focus !== '1') return;
+    const t = setTimeout(() => field.current?.focus(), 450);
+    return () => clearTimeout(t);
+  }, [focus]);
 
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Msg[]>([]);
@@ -300,7 +308,7 @@ export default function AssistantChat({ mode, ownerKey, buildingId }: { mode: Mo
           <ActivityIndicator style={{ marginTop: spacing.xl }} color={colors.gray400} />
         ) : empty ? (
           <FadeIn style={styles.intro}>
-            <AssistantMark size={76} blink={1} />
+            <AssistantMark size={76} />
             <Text style={styles.introTitle}>¿En qué te ayudo?</Text>
             <Text style={styles.introText}>{copy.intro}</Text>
             <View style={styles.suggestions}>
@@ -345,6 +353,7 @@ export default function AssistantChat({ mode, ownerKey, buildingId }: { mode: Mo
         ) : null}
         <View style={styles.composer}>
           <TextInput
+            ref={field}
             value={input}
             onChangeText={setInput}
             placeholder={remaining === 0 ? 'Llegaste al límite de hoy' : copy.placeholder}

@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useAuth } from '../../lib/hooks/useAuth';
 import { OfflineBanner } from '../../components/OfflineBanner';
+import { DutyHeaderButton } from '../../components/DutyDock';
 import { OnDutyPicker } from '../../components/OnDutyPicker';
 import { startOfflineSync } from '../../lib/offline';
 import { refreshPassCache } from '../../lib/passes';
@@ -20,9 +21,10 @@ const detail = (title: string) => ({
   headerShadowVisible: false,
   headerStyle: { backgroundColor: colors.background },
   headerTitleStyle: { fontFamily: fonts.displayBold, fontSize: 17, color: colors.text },
+  headerRight: () => <DutyHeaderButton />,
   headerLeft: () => (
     <Pressable
-      onPress={() => (router.canGoBack() ? router.back() : router.navigate('/(guard)/(tabs)'))}
+      onPress={() => (router.canGoBack() ? router.back() : router.replace('/(guard)'))}
       style={styles.back}
       accessibilityRole="button"
       accessibilityLabel="Volver"
@@ -50,7 +52,9 @@ export default function GuardLayout() {
   return (
     <View style={{ flex: 1 }}>
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
-        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="index" options={{ animation: 'none' }} />
+        <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
+        <Stack.Screen name="delivery-key" options={detail('Clave del repartidor')} />
         <Stack.Screen name="history" options={detail('Historial de paquetes')} />
       </Stack>
       <OfflineBanner />

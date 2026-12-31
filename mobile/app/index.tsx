@@ -19,5 +19,5 @@ export default function Index() {
   if (user.role === 'RESIDENT') return <Redirect href="/(resident)/(tabs)" />;
   if (user.role === 'ADMIN') return <Redirect href="/(admin)/(tabs)" />;
 
-  return <Redirect href="/(guard)/(tabs)" />;
+  return <Redirect href="/(guard)" />;
 }

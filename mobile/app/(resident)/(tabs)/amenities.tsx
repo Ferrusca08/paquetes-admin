@@ -12,7 +12,7 @@ import {
   Alert,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { generateClient } from 'aws-amplify/api';
 import { useAuth } from '../../../lib/hooks/useAuth';
 import {
@@ -23,8 +23,11 @@ import {
   cancelReservation,
 } from '../../../lib/graphql/operations';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Button, PageHeader, Segmented, haptic } from '../../../components/ui';
+import { PAY_STATUS, payNotice, pesos, untilText, type ReservationPayment } from '../../../lib/reservationPay';
+import { Badge, Button, PageHeader, Segmented, haptic } from '../../../components/ui';
 import { Done, type DoneInfo } from '../../../components/flow';
+import { TimeRangeSlider, lengthLabel } from '../../../components/TimeRangeSlider';
+import { RangeCalendar, plusDays, toYmd as ymd } from '../../../components/RangeCalendar';
 import { colors, spacing, fontSize, radius } from '../../../lib/theme';
 
 type Amenity = {
@@ -34,9 +37,13 @@ type Amenity = {
   description?: string;
   capacity: number;
   slotMinutes: number;
+  /** Chosen by the administration: fixed turns, free start and end, or the whole day. */
+  bookingMode: 'BLOCKS' | 'FREE' | 'FULL_DAY';
   openTime: string;
   closeTime: string;
   days: number[];
+  requiresPayment?: boolean;
+  price?: number | null;
   status: 'ACTIVE' | 'OUT_OF_SERVICE';
 };
 type Slot = { startTime: string; endTime: string; available: number };
@@ -46,20 +53,30 @@ type Reservation = {
   date: string;
   startTime: string;
   endTime: string;
+  fullDay?: boolean | null;
+  payment?: ReservationPayment | null;
 };
+const MODE_TEXT: Record<Amenity['bookingMode'], string> = { BLOCKS: 'Por turnos', FREE: 'Tú eliges la hora', FULL_DAY: 'Día completo' };
+const hours = (r: Pick<Reservation, 'startTime' | 'endTime' | 'fullDay'>) => (r.fullDay ? 'todo el día' : `de ${r.startTime} a ${r.endTime}`);
 
 const client = generateClient();
-const ymd = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const DAY = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+/** How far ahead a space can be booked, today included. */
+const DAYS_AHEAD = 21;
+const noon = (day: string) => new Date(`${day}T12:00:00`);
 const cap1 = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const longDay = (d: Date) => cap1(d.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' }));
 const shortDay = (d: Date) => (ymd(d) === ymd(new Date()) ? 'hoy' : d.toLocaleDateString('es-MX', { weekday: 'long' }));
-const MON = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
 export default function AmenitiesScreen() {
   const { user } = useAuth();
   const [tab, setTab] = useState<'available' | 'active'>('available');
+  // An approved booking's notice opens the list where it is.
+  const params = useLocalSearchParams<{ tab?: string }>();
+  useEffect(() => {
+    if (params.tab !== 'mine') return;
+    router.setParams({ tab: undefined as any });
+    setTab('active');
+  }, [params.tab]);
   const [amenities, setAmenities] = useState<Amenity[]>([]);
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -74,6 +91,8 @@ export default function AmenitiesScreen() {
   // Chosen time; nothing is booked until the button is pressed.
   const [slot, setSlot] = useState<Slot | null>(null);
   const [done, setDone] = useState<DoneInfo | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const mode = picked?.bookingMode ?? 'BLOCKS';
   const insets = useSafeAreaInsets();
 
   const load = useCallback(async () => {
@@ -110,22 +129,14 @@ export default function AmenitiesScreen() {
     setPicked(a);
     setSlots([]);
     // Start on the first open day, so times show without another tap.
-    const first = upcomingDates(a)[0];
-    if (first) pickDate(a, first);
+    const today = ymd(new Date());
+    const first = Array.from({ length: DAYS_AHEAD }, (_, i) => plusDays(today, i)).find((d) => isOpen(a, d));
+    if (first) pickDate(a, noon(first));
     else setDate(null);
   };
   const closeReserve = () => setPicked(null);
 
-  const upcomingDates = (a: Amenity): Date[] => {
-    const out: Date[] = [];
-    const base = new Date();
-    for (let i = 0; i < 21 && out.length < 14; i++) {
-      const d = new Date(base);
-      d.setDate(base.getDate() + i);
-      if (a.days.includes(d.getDay())) out.push(d);
-    }
-    return out;
-  };
+  const isOpen = (a: Amenity, day: string) => a.days.includes(noon(day).getDay());
 
   // Tapping days quickly: only the answer for the last one counts.
   const asked = useRef(0);
@@ -140,7 +151,11 @@ export default function AmenitiesScreen() {
         query: getAmenityAvailability,
         variables: { buildingId: user!.buildingId, amenityId: a.id, date: ymd(d) },
       });
-      if (mine === asked.current) setSlots((r as { data: { getAmenityAvailability: Slot[] } }).data.getAmenityAvailability);
+      if (mine !== asked.current) return;
+      const list = (r as { data: { getAmenityAvailability: Slot[] } }).data.getAmenityAvailability;
+      setSlots(list);
+      // A whole day has nothing else to choose.
+      if (a.bookingMode === 'FULL_DAY' && list[0]?.available > 0) setSlot(list[0]);
     } catch {
       if (mine === asked.current) Alert.alert('No se pudieron cargar los horarios', 'Revisa tu conexión e intenta de nuevo.');
     } finally {
@@ -152,7 +167,7 @@ export default function AmenitiesScreen() {
     if (!picked || !date) return;
     setBooking(true);
     try {
-      await client.graphql({
+      const res = (await client.graphql({
         query: createReservation,
         variables: {
           input: {
@@ -161,15 +176,27 @@ export default function AmenitiesScreen() {
             residentId: user!.residentId,
             date: ymd(date),
             startTime: slot.startTime,
+            ...(mode === 'FREE' ? { endTime: slot.endTime } : {}),
           },
         },
-      });
+      })) as { data: { createReservation: Reservation } };
+      const booked = res.data.createReservation;
       closeReserve();
       await load();
       setTab('active');
+      if (booked.payment) {
+        setDone({
+          tone: 'payment',
+          title: 'Esta amenidad requiere pago',
+          text: `Apartamos ${picked.name} para el ${longDay(date).toLowerCase()}. ${payNotice(booked.payment.payBy)}`,
+          next: { label: 'Ver datos para pagar', icon: 'credit-card', onPress: () => openPayment(booked.id) },
+          close: { label: 'Pagar después' },
+        });
+        return;
+      }
       setDone({
         title: `${picked.name}, reservado`,
-        text: `${longDay(date)}, de ${slot.startTime} a ${slot.endTime}. Lo ves en Mis reservas.`,
+        text: `${longDay(date)}, ${hours({ ...slot, fullDay: mode === 'FULL_DAY' })}. Lo ves en Mis reservas.`,
       });
     } catch (e) {
       const gqlMsg = (e as { errors?: { message?: string }[] })?.errors?.[0]?.message;
@@ -182,8 +209,12 @@ export default function AmenitiesScreen() {
     }
   };
 
+  const openPayment = (id: string) => router.push({ pathname: '/(resident)/amenity-payment', params: { id } } as never);
+
   const cancel = (r: Reservation) => {
-    Alert.alert('Cancelar reserva', `¿Cancelar ${r.amenityName} del ${longDay(new Date(`${r.date}T12:00:00`)).toLowerCase()} a las ${r.startTime}?`, [
+    // Money already sent is settled with the administration, not by the app.
+    const paid = r.payment && r.payment.status !== 'PENDING' ? ' Ya enviaste tu pago: para la devolución habla con la administración.' : '';
+    Alert.alert('Cancelar reserva', `¿Cancelar ${r.amenityName} del ${longDay(new Date(`${r.date}T12:00:00`)).toLowerCase()}, ${hours(r)}?${paid}`, [
       { text: 'No', style: 'cancel' },
       {
         text: 'Sí, cancelar',
@@ -244,7 +275,10 @@ export default function AmenitiesScreen() {
           contentContainerStyle={reservations.length === 0 ? styles.centerContent : styles.list}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
           ListEmptyComponent={<Empty icon="inbox" title="Sin reservas" text="Tus reservas activas aparecerán aquí." />}
-          renderItem={({ item }) => <ReservationCard r={item} onCancel={() => cancel(item)} />}
+          ListFooterComponent={amenities.some((a) => a.requiresPayment) || reservations.some((r) => r.payment) ? (
+            <Button title="Historial de pagos" icon="clock" variant="ghost" onPress={() => router.push('/(resident)/amenity-history' as never)} style={{ marginTop: spacing.sm }} />
+          ) : undefined}
+          renderItem={({ item }) => <ReservationCard r={item} onCancel={() => cancel(item)} onPay={() => openPayment(item.id)} />}
         />
       )}
 
@@ -257,28 +291,54 @@ export default function AmenitiesScreen() {
               <TouchableOpacity onPress={closeReserve} style={styles.sheetClose} accessibilityRole="button" accessibilityLabel="Cerrar"><Feather name="x" size={24} color={colors.gray500} /></TouchableOpacity>
             </View>
             {picked && (
-              <ScrollView style={{ maxHeight: 460 }}>
+              <ScrollView style={{ flexShrink: 1 }} showsVerticalScrollIndicator={false} scrollEnabled={!dragging}>
                 <Text style={styles.label}>¿Qué día?</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: spacing.md }}>
-                  {upcomingDates(picked).map((d) => {
-                    const sel = date && ymd(d) === ymd(date);
-                    return (
-                      <TouchableOpacity key={ymd(d)} style={[styles.dateChip, sel && styles.dateChipSel]} onPress={() => pickDate(picked, d)}>
-                        <Text style={[styles.dateDow, sel && styles.dateTextSel]}>{DAY[d.getDay()]}</Text>
-                        <Text style={[styles.dateNum, sel && styles.dateTextSel]}>{d.getDate()}</Text>
-                        <Text style={[styles.dateMon, sel && styles.dateTextSel]}>{MON[d.getMonth()]}</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
+                {date ? (
+                  <RangeCalendar
+                    key={picked.id}
+                    single
+                    from={ymd(date)}
+                    to={ymd(date)}
+                    onChange={(d) => pickDate(picked, noon(d))}
+                    isOpen={(d) => isOpen(picked, d)}
+                    lastDay={plusDays(ymd(new Date()), DAYS_AHEAD - 1)}
+                  />
+                ) : (
+                  <Text style={styles.muted}>No abre en los próximos días.</Text>
+                )}
 
                 {date && (
                   <>
-                    <Text style={styles.label}>¿A qué hora?</Text>
+                    {mode === 'FULL_DAY' ? null : <Text style={styles.label}>¿A qué hora?</Text>}
                     {slotsLoading ? (
                       <ActivityIndicator color={colors.primary} style={{ marginVertical: spacing.lg }} />
                     ) : slots.length === 0 ? (
                       <Text style={styles.muted}>Ese día ya no hay lugar. Prueba con otro.</Text>
+                    ) : mode === 'FULL_DAY' ? (
+                      <View style={[styles.fullDay, !slot && styles.fullDayOff]}>
+                        <Feather name={slot ? 'sun' : 'x-circle'} size={24} color={slot ? colors.primary : colors.gray500} />
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.fullDayTitle}>{slot ? 'Es tuyo todo el día' : 'Ese día ya está reservado'}</Text>
+                          <Text style={styles.fullDayText}>{slot ? `De ${slots[0].startTime} a ${slots[0].endTime}` : 'Prueba con otro.'}</Text>
+                        </View>
+                      </View>
+                    ) : mode === 'FREE' ? (
+                      <>
+                        {slot ? (
+                          <Text style={styles.length}>
+                            {lengthLabel(slot.startTime, slot.endTime)}
+                            {picked.capacity > 1 ? (slot.available === 1 ? ' · Queda 1 lugar' : ` · Quedan ${slot.available} lugares`) : ''}
+                          </Text>
+                        ) : null}
+                        <TimeRangeSlider
+                          key={ymd(date)}
+                          openTime={picked.openTime}
+                          closeTime={picked.closeTime}
+                          cells={slots}
+                          onChange={setSlot}
+                          onDragging={setDragging}
+                        />
+                      </>
                     ) : (
                       <View style={styles.slotWrap}>
                         {slots.map((s) => {
@@ -309,9 +369,10 @@ export default function AmenitiesScreen() {
                 )}
               </ScrollView>
             )}
+            {picked?.requiresPayment && picked.price ? <Text style={styles.priceNote}>Cuesta <Text style={{ fontWeight: '700', color: colors.text }}>{pesos(picked.price)}</Text>. Te damos los datos para pagar al reservar.</Text> : null}
             {picked ? (
               <Button
-                title={slot && date ? `Reservar ${shortDay(date)}, ${slot.startTime} a ${slot.endTime}` : 'Elige una hora'}
+                title={slot && date ? `Reservar ${shortDay(date)}, ${mode === 'FULL_DAY' ? 'todo el día' : `${slot.startTime} a ${slot.endTime}`}` : mode === 'BLOCKS' ? 'Elige una hora' : 'Elige otro día'}
                 icon={slot ? 'check' : undefined}
                 onPress={() => slot && confirm(slot)}
                 loading={booking}
@@ -354,25 +415,42 @@ function AmenityBanner({ amenity, onPress }: { amenity: Amenity; onPress: () => 
       <View style={[styles.bannerIcon, { backgroundColor: look.bg }]}><Feather name={look.icon} size={24} color={look.color} /></View>
       <View style={{ flex: 1 }}>
         <Text style={styles.bannerName}>{amenity.name}</Text>
-        <Text style={styles.bannerMeta}>De {amenity.openTime} a {amenity.closeTime}</Text>
+        <Text style={styles.bannerMeta}>De {amenity.openTime} a {amenity.closeTime} · {MODE_TEXT[amenity.bookingMode] ?? MODE_TEXT.BLOCKS}</Text>
+        {amenity.requiresPayment && amenity.price ? <Text style={styles.bannerPrice}>{pesos(amenity.price)} por reserva</Text> : null}
       </View>
       <Feather name="chevron-right" size={22} color={colors.gray400} />
     </TouchableOpacity>
   );
 }
 
-function ReservationCard({ r, onCancel }: { r: Reservation; onCancel: () => void }) {
+function ReservationCard({ r, onCancel, onPay }: { r: Reservation; onCancel: () => void; onPay: () => void }) {
+  const p = r.payment, st = p ? PAY_STATUS[p.status] : null;
   return (
     <View style={styles.card}>
+     <View style={styles.cardRow}>
       <View style={{ flex: 1 }}>
         <Text style={styles.cardName}>{r.amenityName}</Text>
         <Text style={styles.cardMeta}>
-          {new Date(`${r.date}T12:00:00`).toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })} · {r.startTime}–{r.endTime}
+          {new Date(`${r.date}T12:00:00`).toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })} · {hours(r)}
         </Text>
       </View>
       <TouchableOpacity style={styles.cancelBtn} onPress={onCancel}>
         <Text style={styles.cancelText}>Cancelar</Text>
       </TouchableOpacity>
+     </View>
+      {p && st ? (
+        <View style={styles.payLine}>
+          <View style={{ alignSelf: 'flex-start' }}><Badge label={`${st.label} · ${pesos(p.amount)}`} color={st.color} bg={st.bg} icon={st.icon} /></View>
+          {p.status === 'PENDING' ? (
+            <>
+              <Text style={styles.payText}>{p.note ? `La administración rechazó tu comprobante: ${p.note}. ` : ''}Paga antes de {p.payBy ? untilText(p.payBy) : 'un día'} o se liberará el espacio.</Text>
+              <Button title={p.note ? 'Ver motivo y corregir' : 'Pagar'} icon="credit-card" size="md" onPress={onPay} />
+            </>
+          ) : (
+            <Button title="Ver pago" variant="secondary" size="md" onPress={onPay} />
+          )}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -405,12 +483,16 @@ const styles = StyleSheet.create({
   bannerIcon: { width: 48, height: 48, borderRadius: radius.md, backgroundColor: colors.primaryLight, justifyContent: 'center', alignItems: 'center' },
   bannerName: { fontSize: fontSize.md, fontWeight: '700', color: colors.gray900 },
   bannerCat: { fontSize: fontSize.sm, color: colors.primary, marginTop: 1 },
+  bannerPrice: { fontSize: fontSize.sm, fontWeight: '700', color: colors.primaryDark, marginTop: 3 },
+  priceNote: { fontSize: fontSize.sm + 1, color: colors.gray600, textAlign: 'center', marginTop: spacing.md },
   bannerMeta: { fontSize: fontSize.sm, color: colors.gray500, marginTop: 2 },
   card: {
     backgroundColor: colors.white, borderRadius: radius.md, padding: spacing.md,
-    flexDirection: 'row', alignItems: 'center',
     shadowColor: colors.black, shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2,
   },
+  cardRow: { flexDirection: 'row', alignItems: 'center' },
+  payLine: { gap: 10, marginTop: 12 },
+  payText: { fontSize: fontSize.sm + 1, color: colors.gray600, lineHeight: 19 },
   cardName: { fontSize: fontSize.md, fontWeight: '700', color: colors.gray900 },
   cardMeta: { fontSize: fontSize.sm, color: colors.gray500, marginTop: 3 },
   cancelBtn: { borderWidth: 1, borderColor: colors.error, borderRadius: radius.sm, paddingVertical: 7, paddingHorizontal: 12 },
@@ -420,17 +502,16 @@ const styles = StyleSheet.create({
   muted: { color: colors.gray500, fontSize: fontSize.base, marginVertical: spacing.md },
   // modal
   modalBg: { flex: 1, backgroundColor: 'rgba(15,23,42,0.5)', justifyContent: 'flex-end' },
-  sheet: { backgroundColor: colors.white, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: spacing.lg, paddingBottom: spacing.xxl },
+  sheet: { maxHeight: '92%', backgroundColor: colors.white, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: spacing.lg, paddingBottom: spacing.xxl },
   sheetHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
   sheetTitle: { fontSize: 24, fontWeight: '800', color: colors.gray900 },
   sub: { fontSize: fontSize.sm, color: colors.gray500, marginBottom: spacing.md },
   label: { fontSize: fontSize.md, fontWeight: '700', color: colors.gray800, marginBottom: spacing.sm, marginTop: spacing.sm },
-  dateChip: { width: 60, paddingVertical: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.gray200, alignItems: 'center', marginRight: 8, backgroundColor: colors.white },
-  dateChipSel: { backgroundColor: colors.primary, borderColor: colors.primary },
-  dateDow: { fontSize: fontSize.xs, color: colors.gray500, fontWeight: '600' },
-  dateNum: { fontSize: fontSize.lg, fontWeight: '800', color: colors.gray900 },
-  dateMon: { fontSize: fontSize.xs, color: colors.gray500 },
-  dateTextSel: { color: colors.white },
+  fullDay: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: spacing.md, marginTop: spacing.md, borderRadius: radius.lg, backgroundColor: colors.primaryLight },
+  fullDayOff: { backgroundColor: colors.gray100 },
+  fullDayTitle: { fontSize: fontSize.md, fontWeight: '700', color: colors.text },
+  fullDayText: { fontSize: fontSize.base, color: colors.gray600, marginTop: 2 },
+  length: { fontSize: fontSize.base, fontWeight: '600', color: colors.gray700, marginBottom: spacing.sm },
   slotWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   slot: { width: '48.5%', flexGrow: 1, minHeight: 58, borderWidth: 1.5, borderColor: colors.primary, borderRadius: radius.md, paddingVertical: 8, alignItems: 'center', justifyContent: 'center' },
   slotOn: { backgroundColor: colors.primary },

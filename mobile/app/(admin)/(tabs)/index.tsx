@@ -11,6 +11,7 @@ import {
   adminFinanceSummary,
   adminListReceipts,
   adminListReports,
+  adminListReservationPayments,
 } from '../../../lib/graphql/admin';
 import { colors, spacing, fontSize, fonts } from '../../../lib/theme';
 import {
@@ -29,9 +30,11 @@ import {
   adminClient,
   currentPeriod,
   money,
+  paymentRange,
   periodLabel,
   useAdminBuilding,
 } from '../../../components/admin/kit';
+import { AssistantBarSlot } from '../../../components/AssistantButton';
 import { BigAction } from '../../../components/flow';
 
 type Summary = {
@@ -50,7 +53,7 @@ const ACTIONS: { label: string; sub: string; icon: IconName; color: string; bg: 
   { label: 'Publicar aviso', sub: 'A todos los vecinos', icon: 'volume-2', color: colors.primary, bg: colors.primaryLight, to: '/(admin)/(tabs)/more?compose=1', module: ['COMMUNITY'] },
   { label: 'Ver quién debe', sub: 'Cargos y pagos', icon: 'dollar-sign', color: '#0B6B36', bg: colors.successLight, to: '/(admin)/(tabs)/finance?tab=charges', module: ['FINANCE'] },
   { label: 'Residentes', sub: 'Invitaciones y app', icon: 'users', color: colors.accentText, bg: '#E3F5F8', to: '/(admin)/(tabs)/residents' },
-  { label: 'Modo caseta', sub: 'Recibir y entregar', icon: 'shield', color: colors.ink, bg: colors.gray100, to: '/(guard)/(tabs)', module: ['PACKAGES', 'VISITS'] },
+  { label: 'Modo caseta', sub: 'Recibir y entregar', icon: 'shield', color: colors.ink, bg: colors.gray100, to: '/(guard)', module: ['PACKAGES', 'VISITS'] },
 ];
 
 export default function AdminHome() {
@@ -71,21 +74,26 @@ function Home() {
   const [summary, setSummary] = useState<Summary | null | undefined>(undefined);
   const [reports, setReports] = useState<Report[] | null>(null);
   const [receipts, setReceipts] = useState<Receipt[] | null>(null);
+  // Receipts of amenity bookings waiting for a decision
+  const [amenityPays, setAmenityPays] = useState<number[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const amen = has('AMENITIES');
 
   const load = useCallback(async () => {
     if (!buildingId) return;
     const q = (query: string, variables: Record<string, unknown>, on = true) =>
       !on ? Promise.reject(new Error('off')) : (adminClient.graphql({ query, variables }) as Promise<{ data: any }>).then((r) => r.data);
-    const [s, rp, rc] = await Promise.allSettled([
+    const [s, rp, rc, ap] = await Promise.allSettled([
       q(adminFinanceSummary, { buildingId, period }, fin),
       q(adminListReports, { buildingId }, com),
       q(adminListReceipts, { buildingId, status: 'PENDING' }, fin),
+      q(adminListReservationPayments, { buildingId, ...paymentRange() }, amen),
     ]);
     setSummary(s.status === 'fulfilled' ? s.value.getFinanceSummary : null);
     setReports(rp.status === 'fulfilled' ? rp.value.listReports.items : []);
+    setAmenityPays(ap.status === 'fulfilled' ? ap.value.listReservations.items.filter((x: { payment?: { status: string } | null }) => x.payment?.status === 'IN_REVIEW').map((x: { payment: { amount: number } }) => x.payment.amount) : []);
     setReceipts(rc.status === 'fulfilled' ? rc.value.listPaymentReceipts.items : []);
-  }, [buildingId, period, fin, com]);
+  }, [buildingId, period, fin, com, amen]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
@@ -117,9 +125,10 @@ function Home() {
         </HeroHeader>
 
         <View style={styles.body}>
+          <AssistantBarSlot />
           {/* To do: the only list that asks something of the administrator */}
           {receipts && reports ? (
-            receipts.length + open.length === 0 ? (
+            receipts.length + open.length + amenityPays.length === 0 ? (
               <View style={styles.allClear}>
                 <View style={styles.allClearIcon}><Feather name="check" size={24} color={colors.white} /></View>
                 <View style={{ flex: 1 }}>
@@ -129,7 +138,7 @@ function Home() {
               </View>
             ) : (
               <>
-                <SectionHeader title={`Por atender (${receipts.length + open.length})`} />
+                <SectionHeader title={`Por atender (${receipts.length + open.length + amenityPays.length})`} />
                 <View style={{ gap: spacing.sm }}>
                   {receipts.length ? (
                     <ListItem
@@ -139,6 +148,16 @@ function Home() {
                       title={receipts.length === 1 ? 'Revisa 1 comprobante' : `Revisa ${receipts.length} comprobantes`}
                       subtitle={`${money(receipts.reduce((t, r) => t + r.amount, 0))} por aprobar`}
                       onPress={() => router.navigate('/(admin)/(tabs)/finance?tab=receipts')}
+                    />
+                  ) : null}
+                  {amenityPays.length ? (
+                    <ListItem
+                      icon="calendar"
+                      iconColor="#0B6B36"
+                      iconBg={colors.successLight}
+                      title={amenityPays.length === 1 ? 'Revisa 1 pago de amenidad' : `Revisa ${amenityPays.length} pagos de amenidades`}
+                      subtitle={`${money(amenityPays.reduce((t, n) => t + n, 0))} por aprobar`}
+                      onPress={() => router.push('/(admin)/amenity-payments' as never)}
                     />
                   ) : null}
                   {open.slice(0, 3).map((r) => (

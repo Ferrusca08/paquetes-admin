@@ -24,12 +24,14 @@ import {
   markPackageNoticed,
 } from '../../../lib/graphql/operations';
 import { router, useLocalSearchParams } from 'expo-router';
+import { refreshNotices } from '../../../lib/hooks/useNotices';
 import { PageHeader, KeyboardAwareScrollView, PressableScale, haptic } from '../../../components/ui';
 import { ACTION_BAR_SPACE, ActionBar, Done, More, type DoneInfo } from '../../../components/flow';
 import { SelectField } from '../../../components/SelectField';
 import { useOffline, isOnline, enqueueRegister, cacheGet, cacheSet, uuid } from '../../../lib/offline';
 import { fetchAllResidents, unitKeyboard } from '../../../lib/residents';
 import { colors, fonts, spacing, fontSize, radius } from '../../../lib/theme';
+import { COMMON_CARRIERS } from '../../../lib/carriers';
 import { uploadToS3 } from '../../../lib/upload';
 import { hasWhatsApp, openWhatsApp, packageMessage } from '../../../lib/whatsapp';
 
@@ -166,12 +168,6 @@ const PACKAGE_TYPES: { id: string; label: string; icon: keyof typeof Feather.gly
   { id: 'SOBRE', label: 'Sobre', icon: 'mail' },
   { id: 'BOLSA', label: 'Bolsa', icon: 'shopping-bag' },
   { id: 'OTRO', label: 'Otro', icon: 'more-horizontal' },
-];
-
-// Paqueterías del dropdown (también se puede escribir otra).
-const COMMON_CARRIERS = [
-  'Amazon', 'Mercado Libre', 'DHL', 'FedEx', 'Estafeta', 'UPS', 'J&T Express', '99 Minutos',
-  'Paquetexpress', 'iMile', 'Moova', 'Correos de México', 'Redpack', 'Sendex',
 ];
 
 export default function RegisterPackageScreen() {
@@ -516,14 +512,20 @@ export default function RegisterPackageScreen() {
     }
   };
 
-  // "Llegó un paquete" on the home screen opens the camera right away.
-  const params = useLocalSearchParams<{ camera?: string }>();
+  const params = useLocalSearchParams<{ tower?: string; unit?: string; carrier?: string }>();
+
+  // Coming from "Me piden una clave": apartment and carrier are already known.
   useEffect(() => {
-    if (params.camera !== '1') return;
-    router.setParams({ camera: undefined as any });
-    if (!photoUri && !byHand) pickPhoto();
+    if (!params.tower || !params.unit) return;
+    resetForm();
+    setTower(params.tower);
+    setUnit(params.unit);
+    if (params.carrier) setCarrier(params.carrier);
+    own.current = { dest: true, tracking: false, recipient: false, carrier: !!params.carrier };
+    setByHand(true);
+    router.setParams({ tower: undefined as any, unit: undefined as any, carrier: undefined as any });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params.camera]);
+  }, [params.tower, params.unit, params.carrier]);
 
   // ─── Barcode → tracking number ────────────────────────────
 
@@ -695,10 +697,11 @@ export default function RegisterPackageScreen() {
 
   const finish = (info: DoneInfo) => {
     resetForm();
+    if (user?.buildingId) refreshNotices(user.buildingId);
     setDone({
       ...info,
       next: { label: 'Registrar otro paquete', icon: 'camera', onPress: pickPhoto },
-      close: { label: 'Terminar', onPress: () => router.navigate('/(guard)/(tabs)') },
+      close: { label: 'Terminar' },
     });
   };
 
@@ -740,6 +743,11 @@ export default function RegisterPackageScreen() {
             <Feather name="edit-3" size={22} color={colors.primary} />
             <Text style={styles.altText}>Escribir los datos</Text>
           </PressableScale>
+
+          <PressableScale onPress={() => router.push('/(guard)/delivery-key' as never)} style={styles.alt} accessibilityRole="button" accessibilityLabel="El repartidor pide una clave">
+            <Feather name="key" size={22} color={colors.primary} />
+            <Text style={styles.altText}>El repartidor pide una clave</Text>
+          </PressableScale>
         </KeyboardAwareScrollView>
         <Done info={done} onClose={() => setDone(null)} />
       </View>
@@ -766,6 +774,7 @@ export default function RegisterPackageScreen() {
       <KeyboardAwareScrollView ref={scrollRef} contentContainerStyle={[styles.content, { paddingBottom: 140 + ACTION_BAR_SPACE }, !online && { paddingTop: 56 }]}>
         <PageHeader
           flush
+         
           title={ocrLoading ? 'Leyendo…' : 'Revisa y listo'}
           right={
             <PressableScale onPress={resetForm} style={styles.restart} accessibilityRole="button" accessibilityLabel="Empezar de nuevo">
@@ -979,7 +988,7 @@ export default function RegisterPackageScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.md, paddingBottom: 140 },
+  content: { padding: spacing.md, paddingBottom: 176 },
 
   cam: {
     marginTop: spacing.md, height: 300, borderRadius: 28, backgroundColor: colors.ink,

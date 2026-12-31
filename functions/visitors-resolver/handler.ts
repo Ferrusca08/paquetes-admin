@@ -53,6 +53,8 @@ const MAX_PASS_DAYS = 31;
 const MAX_ACTIVE_PASSES = 30;
 /** Household staff passes can last a year (they are revoked when the person leaves). */
 const MAX_STAFF_PASS_DAYS = 366;
+/** `validUntil` of a pass with no end date; it stops working when the resident cancels it. */
+export const NO_END_DATE = "2099-12-31";
 /** Offline entries replayed later: how old the real time may be. */
 const MAX_OFFLINE_AGE_MS = 72 * 3600_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -585,7 +587,9 @@ async function createVisitPass(event: AppSyncResolverEvent<{ input: CreateVisitP
   const group = input.kind === "GROUP";
   const staffPass = input.kind === "STAFF";
   const maxDays = staffPass ? MAX_STAFF_PASS_DAYS : MAX_PASS_DAYS;
-  if (daysBetween(input.validFrom, input.validUntil) >= maxDays) {
+  const noEnd = input.validUntil === NO_END_DATE;
+  if (noEnd && group) throw new ValidationError("Un evento necesita fecha de fin.");
+  if (!noEnd && daysBetween(input.validFrom, input.validUntil) >= maxDays) {
     throw new ValidationError(`Un pase puede durar como máximo ${maxDays} días`);
   }
   // Household staff: weekdays + hours (unlimited entries inside that schedule).
@@ -628,8 +632,8 @@ async function createVisitPass(event: AppSyncResolverEvent<{ input: CreateVisitP
   const id = generateId();
   const passToken = generateId();
   const ts = now();
-  // Let DynamoDB purge the pass 30 days after it ends.
-  const ttl = Math.floor(Date.parse(`${input.validUntil}T23:59:59-06:00`) / 1000) + 30 * 86400;
+  // Let DynamoDB purge the pass 30 days after it ends (without end date: after it is cancelled).
+  const ttl = noEnd ? undefined : Math.floor(Date.parse(`${input.validUntil}T23:59:59-06:00`) / 1000) + 30 * 86400;
 
   const item: VisitPassItem = {
     PK: PK.building(buildingId),
@@ -655,7 +659,7 @@ async function createVisitPass(event: AppSyncResolverEvent<{ input: CreateVisitP
     status: VisitPassStatus.ACTIVE,
     passToken,
     createdAt: ts,
-    ttl,
+    ...(ttl ? { ttl } : {}),
     ...(byStaff ? { createdByStaff: staffName(event) } : {}),
     ...(input.kind && input.kind !== "INDIVIDUAL" ? { kind: input.kind as VisitPassItem["kind"] } : {}),
     ...(schedule ?? {}),
@@ -732,11 +736,15 @@ async function cancelVisitPass(event: AppSyncResolverEvent<{ passId: string }>) 
       new UpdateCommand({
         TableName: TABLE_NAME,
         Key: { PK: PK.building(buildingId), SK: SK.visitPass(passId) },
-        UpdateExpression: "SET #s = :revoked",
+        UpdateExpression: "SET #s = :revoked, #ttl = :ttl",
         // Only the owner may revoke their own pass.
         ConditionExpression: "attribute_exists(SK) AND residentId = :rid",
-        ExpressionAttributeNames: { "#s": "status" },
-        ExpressionAttributeValues: { ":revoked": VisitPassStatus.REVOKED, ":rid": residentId },
+        ExpressionAttributeNames: { "#s": "status", "#ttl": "ttl" },
+        ExpressionAttributeValues: {
+          ":revoked": VisitPassStatus.REVOKED,
+          ":rid": residentId,
+          ":ttl": Math.floor(Date.now() / 1000) + 30 * 86400,
+        },
         ReturnValues: "ALL_NEW",
       }),
     );

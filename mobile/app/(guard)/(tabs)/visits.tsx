@@ -1,5 +1,4 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { useLocalSearchParams, router } from 'expo-router';
 import {
   View,
   Text,
@@ -45,6 +44,8 @@ import {
   refreshPassCache,
   cachedExpected,
   scheduleLabel,
+  VISIT_TYPE_LABEL,
+  NO_END_DATE,
 } from '../../../lib/passes';
 import { hasWhatsApp, openWhatsApp, visitMessage } from '../../../lib/whatsapp';
 import { colors, fonts, spacing, fontSize, radius } from '../../../lib/theme';
@@ -654,20 +655,6 @@ export default function VisitsScreen() {
     }
   };
 
-  // Deep link from the home shortcut: /(guard)/visits?scan=1 opens the scanner.
-  const params = useLocalSearchParams<{ scan?: string; manual?: string }>();
-  useEffect(() => {
-    if (params.manual !== '1') return;
-    router.setParams({ manual: undefined as any });
-    setManual(true);
-  }, [params.manual]);
-  useEffect(() => {
-    if (params.scan === '1') {
-      router.setParams({ scan: undefined as any });
-      openScanner();
-    }
-  }, [params.scan]);
-
   // ─── Render: badge result ──────────────────────────────────
 
   if (badge) {
@@ -748,6 +735,7 @@ export default function VisitsScreen() {
     >
       <PageHeader
         flush
+       
         title={manual ? 'Visita sin QR' : 'Llegó una visita'}
         subtitle={manual ? 'Toma foto de su identificación y di a dónde va.' : undefined}
         right={manual ? (
@@ -784,7 +772,7 @@ export default function VisitsScreen() {
                       <Text style={styles.dropdownUnit}>
                         {[x.towerName, x.unitNumber ? `Depto ${x.unitNumber}` : ''].filter(Boolean).join(' · ')}
                         {x.kind === 'GROUP' ? ` · Evento, han entrado ${x.uses}${x.maxUses != null ? ` de ${x.maxUses}` : ''}` : ''}
-                        {x.kind === 'GUEST' ? ' · Huésped' : ''}
+                        {VISIT_TYPE_LABEL[x.kind ?? 'INDIVIDUAL'] ? ` · ${VISIT_TYPE_LABEL[x.kind ?? 'INDIVIDUAL']}` : ''}
                         {x.createdByStaff ? ' · Por teléfono' : ''}
                       </Text>
                       {x.kind === 'STAFF' && (
@@ -1026,7 +1014,9 @@ export default function VisitsScreen() {
             const dept = [scannedPass.towerName, scannedPass.unitNumber ? `Depto ${scannedPass.unitNumber}` : '']
               .filter(Boolean)
               .join(' · ');
-            const when = scannedPass.validFrom === scannedPass.validUntil
+            const when = scannedPass.validUntil === NO_END_DATE
+              ? 'Indefinido'
+              : scannedPass.validFrom === scannedPass.validUntil
               ? fmtYmd(scannedPass.validFrom)
               : `${fmtYmd(scannedPass.validFrom)} – ${fmtYmd(scannedPass.validUntil)}`;
             const group = scannedPass.kind === 'GROUP';
@@ -1040,7 +1030,7 @@ export default function VisitsScreen() {
             return (
               <View style={styles.passSheet}>
                 <Text style={styles.passKicker}>
-                  {group ? 'PASE GRUPAL · EVENTO' : scannedPass.kind === 'STAFF' ? 'PERSONAL DE SERVICIO' : scannedPass.kind === 'GUEST' ? 'PASE DE HUÉSPED' : 'PASE DE VISITA'}
+                  {group ? 'PASE GRUPAL · EVENTO' : scannedPass.kind === 'STAFF' ? 'PERSONAL DE SERVICIO' : 'PASE DE VISITA'}
                   {scannedPass.offline ? ' · SIN CONEXIÓN' : ''}
                 </Text>
                 <Text style={styles.passName}>{scannedPass.visitorName}</Text>
@@ -1050,6 +1040,7 @@ export default function VisitsScreen() {
                 <View style={styles.passGrid}>
                   <PassField label="Visita a" value={dept || '—'} />
                   <PassField label="Autoriza" value={`${scannedPass.residentName || '—'}${scannedPass.createdByStaff ? ' (por teléfono)' : ''}`} />
+                  {VISIT_TYPE_LABEL[scannedPass.kind ?? 'INDIVIDUAL'] ? <PassField label="Tipo de visita" value={VISIT_TYPE_LABEL[scannedPass.kind ?? 'INDIVIDUAL']!} /> : null}
                   <PassField label="Vigencia" value={when} />
                   <PassField label={group ? 'Personas' : 'Entradas'} value={entries} />
                   {scannedPass.kind === 'STAFF' && <PassField label="Horario" value={scheduleLabel(scannedPass)} />}
@@ -1224,7 +1215,7 @@ const styles = StyleSheet.create({
   groupDone: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.successLight, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: 10, marginTop: spacing.md, alignSelf: 'stretch' },
   groupDoneText: { flex: 1, fontSize: fontSize.sm, fontWeight: '700', color: colors.success },
   container: { flex: 1, backgroundColor: colors.gray50 },
-  content: { padding: spacing.md, paddingBottom: 140 },
+  content: { padding: spacing.md, paddingBottom: 176 },
   scanOutButton: {
     flexDirection: 'row',
     alignItems: 'center',

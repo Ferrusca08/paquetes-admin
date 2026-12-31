@@ -11,9 +11,19 @@ function open(r: Notifications.NotificationResponse | null, user: AuthUser) {
   if (!r || user.role !== 'RESIDENT') return;
   const { identifier, content } = r.notification.request;
   if (handled === identifier) return;
-  const data = (content.data ?? {}) as { packageId?: string; buildingId?: string };
+  const data = (content.data ?? {}) as { packageId?: string; buildingId?: string; deliveryKeyId?: string; reservationId?: string; paymentResult?: string };
   if (data.buildingId && data.buildingId !== user.buildingId) return;
   handled = identifier;
+  if (data.deliveryKeyId) {
+    router.push({ pathname: '/(resident)/delivery-key', params: { requestId: data.deliveryKeyId } } as never);
+    return;
+  }
+  if (data.reservationId) {
+    // Approved or released: to the bookings. Rejected: to the reason and the explanation.
+    if (data.paymentResult === 'REJECTED') router.push({ pathname: '/(resident)/amenity-payment', params: { id: data.reservationId } } as never);
+    else router.navigate(`/(resident)/(tabs)/amenities${data.paymentResult === 'APPROVED' ? '?tab=mine' : ''}` as never);
+    return;
+  }
   if (data.packageId) router.push({ pathname: '/(resident)/[id]', params: { id: data.packageId, buildingId: user.buildingId ?? '' } } as never);
 }
 

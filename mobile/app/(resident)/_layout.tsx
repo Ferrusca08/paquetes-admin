@@ -38,10 +38,13 @@ export default function ResidentLayout() {
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="assistant" options={detail('Asistente')} />
-      <Stack.Screen name="finance" options={withAsk('Finanzas')} />
+      <Stack.Screen name="community" options={withAsk('Comunidad')} />
       <Stack.Screen name="household" options={withAsk('Mi hogar')} />
       <Stack.Screen name="assemblies" options={withAsk('Asambleas')} />
       <Stack.Screen name="assembly" options={withAsk('Asamblea')} />
+      <Stack.Screen name="amenity-payment" options={detail('Pago de reserva')} />
+      <Stack.Screen name="amenity-history" options={detail('Historial de pagos')} />
+      <Stack.Screen name="delivery-key" options={detail('Clave del repartidor')} />
       <Stack.Screen name="[id]" options={withAsk('Detalle del paquete')} />
     </Stack>
   );

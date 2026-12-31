@@ -12,7 +12,7 @@
 import type { Me, PendingAction, ToolOutcome } from "../assistant-resolver/tools.js";
 import type { Identity } from "./identity.js";
 import {
-  atTime, clean, isDay, joinEs, matchAmenities, pickSlot, sayBalance, sayDay, sayPackages, sayRange, saySlots,
+  atTime, clean, isDay, joinEs, matchAmenities, pesos, pickHour, pickSlot, sayBalance, sayDay, sayPackages, sayRange, saySlots,
   type Account, type Amenity, type Slot, type WaitingPackage,
 } from "./speech.js";
 
@@ -32,6 +32,8 @@ interface Session {
   /** Opened with "abre mi condominio": stay for more questions. */
   open?: boolean;
   pending?: PendingAction;
+  /** The pending booking costs money. */
+  pay?: boolean;
   /** How the pending booking was announced, to repeat it. */
   said?: string;
 }
@@ -89,7 +91,7 @@ export async function handleAlexa(event: any, deps: Deps) {
       case "AMAZON.YesIntent": {
         if (!s.pending) return out({ text: EXAMPLES, ask: "¿Qué necesitas?", session: { open: true } });
         const r = await deps.run(who, s.pending);
-        if (r.ok) return answer(`Listo, quedó reservado ${s.said ?? ""}`.trim() + ". Lo ves en tu app.", { open: s.open });
+        if (r.ok) return answer(`Listo, quedó reservado ${s.said ?? ""}`.trim() + (s.pay ? ". Tienes un día para pagar desde tu app, o se libera el espacio." : ". Lo ves en tu app."), { open: s.open });
         return answer(`No se pudo reservar. ${clean(r.message)}`, { open: s.open });
       }
       case "AMAZON.NoIntent":
@@ -155,7 +157,9 @@ async function book(intent: any, who: Identity, me: Me, s: Session, deps: Deps) 
     options.slice(0, 4).map(async (a) => {
       const r = await deps.tool(who, me, "disponibilidad_amenidad", { amenityId: a.id, fecha: date });
       const slots = Array.isArray(r.result) ? (r.result as Slot[]) : [];
-      return { a, slots, pick: pickSlot(slots, time) };
+      const free = !!a.forma_de_reserva?.startsWith("horario libre");
+      const fullDay = !!a.forma_de_reserva?.startsWith("día completo");
+      return { a, slots, free, pick: free ? pickHour(slots, time) : pickSlot(slots, fullDay ? null : time) };
     }),
   );
   const best = tried.find((t) => t.pick.kind === "slot") ?? tried.find((t) => t.slots.some((x) => x.lugares_libres > 0)) ?? tried[0];
@@ -164,14 +168,14 @@ async function book(intent: any, who: Identity, me: Me, s: Session, deps: Deps) 
   if (!best.slots.length) return elicit("fecha", `${label} no abre ${day}. ¿Para qué otro día?`);
   if (!free.length) return elicit("fecha", `${label} ya no tiene lugar ${day}. ¿Para qué otro día?`);
   if (best.pick.kind === "full") return elicit("hora", `${label} está ocupado ${atTime(best.pick.slot.inicio)}. ${day === "hoy" ? "Hoy" : "Ese día"} queda ${saySlots(free)}. ¿A qué hora lo quieres?`);
-  if (best.pick.kind === "none") return elicit("hora", `A esa hora no hay turno. Hay lugar ${saySlots(free)}. ¿A qué hora lo quieres?`);
+  if (best.pick.kind === "none") return elicit("hora", `A esa hora no hay lugar. Está libre ${saySlots(free)}. ¿A qué hora lo quieres?`);
   if (best.pick.kind === "choose") return elicit("hora", `${label} tiene lugar ${day} ${saySlots(best.pick.slots)}. ¿A qué hora lo quieres?`);
 
   const slot = best.pick.slot;
-  const prop = await deps.tool(who, me, "proponer_reserva", { amenityId: best.a.id, fecha: date, horaInicio: slot.inicio });
+  const prop = await deps.tool(who, me, "proponer_reserva", { amenityId: best.a.id, fecha: date, horaInicio: slot.inicio, ...(best.free ? { horaFin: slot.fin } : {}) });
   if (!prop.action) return answer(errorOf(prop) ?? "No pude preparar la reserva.", s);
   const phrase = `${label} ${day}, ${sayRange(slot.inicio, slot.fin)}`;
-  return out({ text: `${label} está libre ${day}, ${sayRange(slot.inicio, slot.fin)}.`, ask: "¿Lo reservo?", session: { ...keep, pending: prop.action, said: phrase } });
+  return out({ text: `${label} está libre ${day}, ${sayRange(slot.inicio, slot.fin)}.${best.a.costo ? ` Cuesta ${pesos(best.a.costo)}.` : ""}`, ask: "¿Lo reservo?", session: { ...keep, pending: prop.action, said: phrase, ...(best.a.costo ? { pay: true } : {}) } });
 }
 
 /** Alexa response envelope. */

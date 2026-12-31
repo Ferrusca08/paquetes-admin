@@ -3,16 +3,17 @@
  * reference, each copyable), upload of payment receipts (photo of the
  * transfer/deposit, reviewed by the administration), charges and payments.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { useFocusEffect } from 'expo-router';
 import { View, Text, StyleSheet, RefreshControl, ScrollView, Clipboard, Pressable, Image, Modal } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { generateClient } from 'aws-amplify/api';
-import { useAuth } from '../../lib/hooks/useAuth';
-import { useProfile } from '../../lib/hooks/useProfile';
-import { listUnitCharges, listUnitPayments, getUnitBalance, getFinanceConfig, listMyPaymentReceipts } from '../../lib/graphql/operations';
-import { ReceiptSheet } from '../../components/ReceiptSheet';
-import { colors, spacing, fontSize, radius, fonts } from '../../lib/theme';
+import { useAuth } from '../../../lib/hooks/useAuth';
+import { useProfile } from '../../../lib/hooks/useProfile';
+import { listUnitCharges, listUnitPayments, getUnitBalance, getFinanceConfig, listMyPaymentReceipts } from '../../../lib/graphql/operations';
+import { ReceiptSheet } from '../../../components/ReceiptSheet';
+import { colors, spacing, fontSize, radius, fonts } from '../../../lib/theme';
 import {
   Badge,
   Button,
@@ -21,12 +22,14 @@ import {
   FadeIn,
   haptic,
   IconBubble,
+  PageHeader,
   SectionHeader,
   Segmented,
   SkeletonList,
   useTabBarSpace,
-} from '../../components/ui';
-import { More } from '../../components/flow';
+} from '../../../components/ui';
+import { PayRow } from '../../../components/PayRow';
+import { More } from '../../../components/flow';
 
 type Charge = {
   id: string;
@@ -146,6 +149,15 @@ export default function FinanceScreen() {
     load().finally(() => setLoading(false));
   }, [load, unitId, profileLoading]);
 
+  // As a tab it stays open: coming back to it brings the latest balance.
+  const seen = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (seen.current) load();
+      seen.current = true;
+    }, [load]),
+  );
+
   const onRefresh = async () => {
     setRefreshing(true);
     await load();
@@ -189,6 +201,7 @@ export default function FinanceScreen() {
       contentContainerStyle={[styles.content, { paddingBottom: bottom }]}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
     >
+      <PageHeader flush title="Finanzas" subtitle="Tu saldo, cómo pagar y tus comprobantes" />
       {loading ? (
         <SkeletonList rows={3} />
       ) : (
@@ -375,45 +388,6 @@ export default function FinanceScreen() {
   );
 }
 
-function PayRow({
-  label,
-  value,
-  mono,
-  highlight,
-  onCopy,
-  copied,
-  last,
-}: {
-  label: string;
-  value: string;
-  mono?: boolean;
-  highlight?: boolean;
-  onCopy?: () => void;
-  copied?: boolean;
-  last?: boolean;
-}) {
-  return (
-    <View style={[styles.payRow, !last && styles.payDivider, highlight && styles.payHighlight]}>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={styles.payLabel}>{label}</Text>
-        <Text style={[styles.payValue, mono && styles.mono, highlight && { color: colors.primaryDark }]} selectable>{value}</Text>
-      </View>
-      {onCopy ? (
-        <Pressable
-          onPress={onCopy}
-          style={[styles.copyBtn, copied && { backgroundColor: colors.successLight }]}
-          accessibilityRole="button"
-          accessibilityLabel={copied ? `${label} copiada` : `Copiar ${label}`}
-          hitSlop={4}
-        >
-          <Feather name={copied ? 'check' : 'copy'} size={16} color={copied ? colors.success : colors.primary} />
-          <Text style={[styles.copyText, copied && { color: colors.success }]}>{copied ? 'Copiado' : 'Copiar'}</Text>
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.md },
@@ -424,14 +398,6 @@ const styles = StyleSheet.create({
   balanceSub: { color: 'rgba(255,255,255,0.82)', fontSize: fontSize.sm, marginTop: 4, fontWeight: '500' },
 
   payIntro: { fontSize: 16, lineHeight: 22, fontWeight: '600', color: colors.text, marginBottom: spacing.sm },
-  payRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: spacing.md, paddingVertical: 12 },
-  payDivider: { borderBottomWidth: 1, borderBottomColor: colors.gray100 },
-  payHighlight: { backgroundColor: '#F5F8FF', borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg },
-  payLabel: { fontSize: fontSize.xs, color: colors.textMuted, fontWeight: '600' },
-  payValue: { fontSize: fontSize.base, color: colors.text, fontWeight: '600', marginTop: 2 },
-  mono: { fontFamily: fonts.displayBold, letterSpacing: 1, fontSize: 16 },
-  copyBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: 12, borderRadius: 10, backgroundColor: colors.primaryLight },
-  copyText: { fontSize: fontSize.sm, fontWeight: '700', color: colors.primary },
 
   rowTop: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
   rowTitle: { fontSize: fontSize.base, fontWeight: '700', color: colors.text },

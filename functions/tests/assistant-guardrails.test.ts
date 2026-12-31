@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   buildSources, checkGrounding, redactPII, screenInput, REDACTED,
 } from "../assistant-resolver/guardrails.ts";
-import { agoText, dayList, findAmenity, slotsOf, weekdayMismatch } from "../assistant-resolver/tools.ts";
+import { agoText, dayList, findAmenity, joinCells, pickBooking, slotsOf, weekdayMismatch } from "../assistant-resolver/tools.ts";
 
 test("abuse: strong insults are blocked, variants included", () => {
   for (const t of [
@@ -119,4 +119,19 @@ test("reservations: the date must fall on the weekday the person said", () => {
   assert.match(weekdayMismatch("el martes en la mañana", "2027-01-04", T)!, /Usa 2026-12-29/);
   for (const [q, d] of [["el sábado", "2027-01-02"], ["mañana a las 5", "2026-12-27"], ["del viernes al domingo", "2027-01-01"], ["sí, ese", "2026-12-27"]])
     assert.equal(weekdayMismatch(q, d, T), null, q);
+});
+
+test("bookings: each mode asks only for what it needs", () => {
+  const c = (startTime: string, endTime: string, available = 1) => ({ startTime, endTime, available });
+  const day = [c("10:00", "22:00")];
+  assert.equal(pickBooking("FULL_DAY", day).slot!.endTime, "22:00");
+  assert.match(pickBooking("FULL_DAY", [c("10:00", "22:00", 0)]).error!, /otra fecha/);
+  assert.equal(pickBooking("BLOCKS", [c("18:00", "21:00")], "20:00").slot!.startTime, "18:00");
+  assert.match(pickBooking("BLOCKS", [c("18:00", "21:00")]).error!, /hora de inicio/);
+  const free = [c("08:00", "08:30"), c("08:30", "09:00"), c("09:00", "09:30", 0), c("09:30", "10:00")];
+  assert.deepEqual(joinCells(free).map((x) => [x.startTime, x.endTime, x.available]), [["08:00", "09:00", 1], ["09:00", "09:30", 0], ["09:30", "10:00", 1]]);
+  assert.match(pickBooking("FREE", free, "08:00").error!, /hasta qué hora/);
+  assert.deepEqual(pickBooking("FREE", free, "08:10", "08:50").slot, c("08:00", "09:00"));
+  assert.match(pickBooking("FREE", free, "08:00", "09:30").error!, /ocupada/);
+  assert.match(pickBooking("FREE", free, "07:00", "09:00").error!, /no está disponible/);
 });

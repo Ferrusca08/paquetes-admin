@@ -30,7 +30,8 @@ resource "aws_appsync_graphql_api" "main" {
   log_config {
     cloudwatch_logs_role_arn = aws_iam_role.appsync_logs.arn
     field_log_level          = "ERROR"
-    exclude_verbose_content  = false
+    # Verbose logs would keep the arguments of failed calls (pickup codes, carrier keys).
+    exclude_verbose_content = true
   }
 
   tags = {
@@ -169,6 +170,14 @@ locals {
     "Query-listPackagesToNotice"        = { type = "Query", field = "listPackagesToNotice" }
     "Query-listForgottenPackages"       = { type = "Query", field = "listForgottenPackages" }
     "Mutation-markPackageNoticed"       = { type = "Mutation", field = "markPackageNoticed" }
+    # The key a carrier asks for before handing a package over
+    "Query-myDeliveryKeys"        = { type = "Query", field = "myDeliveryKeys" }
+    "Query-getDeliveryKey"        = { type = "Query", field = "getDeliveryKey" }
+    "Mutation-saveDeliveryKey"    = { type = "Mutation", field = "saveDeliveryKey" }
+    "Mutation-answerDeliveryKey"  = { type = "Mutation", field = "answerDeliveryKey" }
+    "Mutation-deleteDeliveryKey"  = { type = "Mutation", field = "deleteDeliveryKey" }
+    "Mutation-requestDeliveryKey" = { type = "Mutation", field = "requestDeliveryKey" }
+    "Mutation-closeDeliveryKey"   = { type = "Mutation", field = "closeDeliveryKey" }
     # Mutations
     "Mutation-parsePackageDictation" = { type = "Mutation", field = "parsePackageDictation" }
   }
@@ -255,6 +264,7 @@ locals {
     "Query-listAmenities"          = { type = "Query", field = "listAmenities" }
     "Query-getAmenityAvailability" = { type = "Query", field = "getAmenityAvailability" }
     "Query-listMyReservations"     = { type = "Query", field = "listMyReservations" }
+    "Query-myReservationPayments"  = { type = "Query", field = "myReservationPayments" }
     "Query-listReservations"       = { type = "Query", field = "listReservations" }
     # Mutations
     "Mutation-createAmenity"     = { type = "Mutation", field = "createAmenity" }
@@ -263,6 +273,10 @@ locals {
     "Mutation-deleteAmenity"     = { type = "Mutation", field = "deleteAmenity" }
     "Mutation-createReservation" = { type = "Mutation", field = "createReservation" }
     "Mutation-cancelReservation" = { type = "Mutation", field = "cancelReservation" }
+    # Payment of a booking
+    "Mutation-getReservationReceiptUploadUrl" = { type = "Mutation", field = "getReservationReceiptUploadUrl" }
+    "Mutation-sendReservationReceipt"         = { type = "Mutation", field = "sendReservationReceipt" }
+    "Mutation-reviewReservationPayment"       = { type = "Mutation", field = "reviewReservationPayment" }
   }
 }
 

@@ -10,6 +10,8 @@ import { Feather } from '@expo/vector-icons';
 import { generateClient } from 'aws-amplify/api';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getOnDuty, listGuardNames } from '../lib/graphql/operations';
+import { useAuth } from '../lib/hooks/useAuth';
+import { confirmGuardSignOut } from './DutyDock';
 import { dismissOnDutyPicker, onDutyStale, setOnDuty, useOnDuty } from '../lib/onDuty';
 import { colors, fonts, fontSize, radius, spacing } from '../lib/theme';
 import { Button, Field, KeyboardAwareScrollView, PressableScale, haptic, useSheetKeyboard } from './ui';
@@ -19,6 +21,7 @@ type Shift = { personName: string; startTime: string; endTime: string };
 const rosterKey = (b: string) => `pt_guardRoster_${b}`;
 
 export function OnDutyPicker({ buildingId }: { buildingId?: string }) {
+  const { signOut } = useAuth();
   const { onDuty, loaded, pickerRequested } = useOnDuty();
   const stale = loaded && onDutyStale(onDuty, buildingId);
   const visible = !!buildingId && (stale || pickerRequested);
@@ -133,6 +136,7 @@ export function OnDutyPicker({ buildingId }: { buildingId?: string }) {
             {other.trim().length > 2 && (
               <Button title={`Entrar como ${other.trim()}`} icon="log-in" onPress={() => pick(other)} loading={saving} style={{ marginTop: spacing.sm }} />
             )}
+            <Button title="Cerrar sesión" icon="log-out" variant="ghost" onPress={() => confirmGuardSignOut(signOut)} style={{ marginTop: spacing.sm }} />
             {!stale && (
               <Button title="Cancelar" variant="ghost" onPress={dismissOnDutyPicker} style={{ marginTop: spacing.sm }} />
             )}

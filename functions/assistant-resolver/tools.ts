@@ -86,7 +86,7 @@ export const TOOL_SPECS = [
   {
     toolSpec: {
       name: "disponibilidad_amenidad",
-      description: "Turnos libres de una amenidad en una fecha.",
+      description: "Horarios libres de una amenidad en una fecha: turnos, rangos libres o el día completo, según su forma de reserva.",
       inputSchema: obj(
         { amenidad: { type: "string", description: "Nombre de la amenidad, como lo dijo el residente (ej. «salón de fiestas»)" }, fecha: { type: "string", description: "YYYY-MM-DD" } },
         ["amenidad", "fecha"],
@@ -103,10 +103,11 @@ export const TOOL_SPECS = [
         {
           amenidad: { type: "string", description: "Nombre de la amenidad" },
           fecha: { type: "string", description: "YYYY-MM-DD" },
-          horaInicio: { type: "string", description: "HH:MM en 24 horas, tal como la pidió el residente; se toma el turno que la contiene" },
+          horaInicio: { type: "string", description: "HH:MM en 24 horas, tal como la pidió el residente. En turnos fijos se toma el turno que la contiene. Omítela si es de día completo" },
+          horaFin: { type: "string", description: "HH:MM en 24 horas. Solo en horario libre, y ahí es obligatoria: pregúntala si no la dijo" },
           invitados: { type: "integer" },
         },
-        ["amenidad", "fecha", "horaInicio"],
+        ["amenidad", "fecha"],
       ),
     },
   },
@@ -199,6 +200,52 @@ export function slotsOf(a: { openTime: string; closeTime: string; slotMinutes: n
   if (!(step > 0)) return out;
   for (let s = min(a.openTime); s + step <= min(a.closeTime); s += step) out.push(`${hm(s)} a ${hm(s + step)}`);
   return out;
+}
+
+/** Amenities that cost are paid from the app after booking. */
+export const PAY_NOTE = "Hay un día para pagar desde Amenidades > Mis reservas o el espacio se libera";
+const money = (n: number) => `$${Number(n).toLocaleString("es-MX", { maximumFractionDigits: 2 })}`;
+
+/** How each amenity is booked, in words the model can repeat. */
+export function bookingInfo(a: any) {
+  if (a.bookingMode === "FULL_DAY") return { forma_de_reserva: "día completo: una sola reserva por día, no se pregunta la hora" };
+  if (a.bookingMode === "FREE") return { forma_de_reserva: "horario libre: el residente elige hora de inicio y de fin, de media en media hora", reservas_a_la_vez: a.capacity };
+  return { forma_de_reserva: "turnos fijos", reservas_por_turno: a.capacity, turnos: slotsOf(a) };
+}
+
+type Cell = { startTime: string; endTime: string; available: number };
+/** Steps of a FREE day joined into ranges: "08:00–12:00 free, 12:00–14:00 taken". */
+export function joinCells(cells: Cell[]): Cell[] {
+  const out: Cell[] = [];
+  for (const c of cells) {
+    const prev = out.at(-1);
+    if (prev && prev.endTime === c.startTime && prev.available > 0 === c.available > 0) {
+      prev.endTime = c.endTime;
+      prev.available = Math.min(prev.available, c.available);
+    } else out.push({ startTime: c.startTime, endTime: c.endTime, available: c.available });
+  }
+  return out;
+}
+
+/** The part of a day a booking takes, or why it can't. Hours are 24 h "HH:MM". */
+export function pickBooking(mode: string | undefined, cells: Cell[], from?: string, to?: string): { slot?: Cell; error?: string } {
+  const free = () => joinCells(cells).filter((c) => c.available > 0).map((c) => `${c.startTime} a ${c.endTime}`);
+  const list = mode === "FREE" ? free() : cells.filter((c) => c.available > 0).map((c) => `${c.startTime} a ${c.endTime}`);
+  const others = list.length ? ` Libre: ${list.join(", ")}.` : " Ese día ya no hay lugar.";
+  if (mode === "FULL_DAY") return cells[0]?.available > 0 ? { slot: cells[0] } : { error: "Ese día ya está reservado. Ofrece otra fecha." };
+  if (!from) return { error: `Falta la hora de inicio; pregúntala.${others}` };
+  if (mode !== "FREE") {
+    const slot = cells.find((s) => s.startTime <= from && from < s.endTime);
+    if (!slot) return { error: `Ese horario no es un turno de la amenidad.${others}` };
+    return slot.available > 0 ? { slot } : { error: `El turno de ${slot.startTime} a ${slot.endTime} ya está ocupado.${others}` };
+  }
+  if (!to) return { error: "Falta la hora de fin; pregunta hasta qué hora." };
+  if (to <= from) return { error: "La hora de fin debe ser después de la de inicio." };
+  // Whole steps that cover what was asked: 10:10–11:20 → 10:00–11:30.
+  const span = cells.filter((c) => c.startTime < to && c.endTime > from);
+  if (!span.length || span[0].startTime > from || span.at(-1)!.endTime < to) return { error: `Ese horario no está disponible.${others}` };
+  if (span.some((c) => c.available < 1)) return { error: `Parte de ese horario ya está ocupada.${others}` };
+  return { slot: { startTime: span[0].startTime, endTime: span.at(-1)!.endTime, available: Math.min(...span.map((c) => c.available)) } };
 }
 
 /** The amenity the resident means, by name ("el salón") or id. The model is never trusted with ids. */
@@ -318,7 +365,8 @@ export async function runTool(
         result: ((r.data?.items || []) as any[]).map((a) => ({
           id: a.id, nombre: a.name, descripcion: a.description || null, abre: a.openTime, cierra: a.closeTime,
           dias: dayList(a.days),
-          reservas_por_turno: a.capacity, turnos: slotsOf(a), estado: a.status === "OUT_OF_SERVICE" ? "fuera de servicio" : "disponible",
+          ...bookingInfo(a),
+          ...(a.requiresPayment ? { costo: a.price, pago: PAY_NOTE } : {}), estado: a.status === "OUT_OF_SERVICE" ? "fuera de servicio" : "disponible",
         })),
       };
     }
@@ -335,7 +383,7 @@ export async function runTool(
         return { result: { error: `${amenity.name} no tiene turnos el ${fmtDate(input.fecha)}. Abre: ${dayList(amenity.days)}, de ${amenity.openTime} a ${amenity.closeTime}.` } };
       }
       return {
-        result: ((r.data || []) as any[]).map((s) => ({ inicio: s.startTime, fin: s.endTime, lugares_libres: s.available })),
+        result: (amenity.bookingMode === "FREE" ? joinCells(r.data) : (r.data as Cell[])).map((s) => ({ inicio: s.startTime, fin: s.endTime, lugares_libres: s.available })),
       };
     }
     case "mis_reservas": {
@@ -344,6 +392,7 @@ export async function runTool(
       return {
         result: ((r.data?.items || []) as any[]).map((x) => ({
           id: x.id, amenidad: x.amenityName, fecha: x.date, de: x.startTime, a: x.endTime,
+          ...(x.payment ? { pago: x.payment.status === "PAID" ? "pagada" : x.payment.status === "IN_REVIEW" ? "comprobante en revisión" : `falta pagar ${money(x.payment.amount)}` } : {}),
         })),
       };
     }
@@ -352,15 +401,15 @@ export async function runTool(
       if (!r.ok) return { result: { error: r.message } };
       return {
         result: ((r.data?.items || []) as any[]).slice(0, 15).map((p) => ({
-          visitante: p.visitorName, desde: p.validFrom, hasta: p.validUntil, estado: p.state, tipo: p.kind,
+          visitante: p.visitorName, desde: p.validFrom, hasta: p.validUntil === "2099-12-31" ? "indefinido" : p.validUntil, estado: p.state, tipo: p.kind,
         })),
       };
     }
 
     // ── Proposals ──────────────────────────────────────────────────────────
     case "proponer_reserva": {
-      const { fecha, horaInicio } = input;
-      if (!YMD.test(fecha || "") || !HM.test(horaInicio || "")) {
+      const { fecha, horaInicio, horaFin } = input;
+      if (!YMD.test(fecha || "") || (horaInicio && !HM.test(horaInicio)) || (horaFin && !HM.test(horaFin))) {
         return { result: { error: "Fecha u hora inválidas (YYYY-MM-DD, HH:MM)." } };
       }
       if (fecha < todayLocal()) return { result: { error: "Esa fecha ya pasó." } };
@@ -370,17 +419,13 @@ export async function runTool(
       const slots = await invokeAs(event, "amenities-resolver", "getAmenityAvailability", { buildingId: B, amenityId, date: fecha });
       if (!slots.ok) return { result: { error: slots.message } };
       // "8 pm" inside the 18:00–21:00 slot means that slot; the card shows its hours.
-      const slot = ((slots.data || []) as any[]).find((s) => s.startTime <= horaInicio && horaInicio < s.endTime);
-      if (!slot) return { result: { error: "Ese horario no es un turno de la amenidad.", turnos_libres: (slots.data || []).filter((s: any) => s.available > 0).map((s: any) => `${s.startTime} a ${s.endTime}`) } };
-      if (slot.available < 1) {
-        const free = ((slots.data || []) as any[]).filter((s) => s.available > 0).map((s) => `${s.startTime} a ${s.endTime}`);
-        return { result: { error: `El turno de ${slot.startTime} a ${slot.endTime} ya está ocupado.`, turnos_libres: free } };
-      }
+      const { slot, error: why } = pickBooking(amenity.bookingMode, (slots.data || []) as Cell[], horaInicio, horaFin);
+      if (!slot) return { result: { error: why } };
       const guests = Number.isInteger(input.invitados) && input.invitados > 0 ? input.invitados : undefined;
       const action = newAction("RESERVA",
-        `Reservar ${amenity.name} el ${fmtDate(fecha)}, de ${slot.startTime} a ${slot.endTime}${guests ? ` (${guests} invitados)` : ""}`,
+        `Reservar ${amenity.name} el ${fmtDate(fecha)}, ${amenity.bookingMode === "FULL_DAY" ? "todo el día" : `de ${slot.startTime} a ${slot.endTime}`}${guests ? ` (${guests} invitados)` : ""}${amenity.requiresPayment ? `. Cuesta ${money(amenity.price)}. ${PAY_NOTE}.` : ""}`,
         "amenities-resolver", "createReservation",
-        { input: { buildingId: B, amenityId, residentId: me.residentId, date: fecha, startTime: slot.startTime, ...(guests ? { guests } : {}) } });
+        { input: { buildingId: B, amenityId, residentId: me.residentId, date: fecha, startTime: slot.startTime, ...(amenity.bookingMode === "FREE" ? { endTime: slot.endTime } : {}), ...(guests ? { guests } : {}) } });
       return { result: { propuesta: action.summary, estado: "Esperando confirmación del residente" }, action };
     }
     case "proponer_cancelar_reserva": {

@@ -82,7 +82,32 @@ interface PackageDeliveredEvent {
   pickedUpByName?: string;
 }
 
+interface DeliveryKeyRequestEvent {
+  type: "DELIVERY_KEY_REQUEST";
+  buildingId: string;
+  residentId: string;
+  requestId: string;
+  carrier: string;
+}
+
+interface ReservationPaymentEvent {
+  type: "RESERVATION_PAYMENT";
+  buildingId: string;
+  residentId: string;
+  reservationId: string;
+  amenityName: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  fullDay: boolean;
+  result: "APPROVED" | "REJECTED" | "EXPIRED";
+  reason?: string;
+  payBy: string;
+}
+
 type NotificationEvent =
+  | ReservationPaymentEvent
+  | DeliveryKeyRequestEvent
   | PackageDeliveredEvent
   | PackageRegisteredEvent
   | VisitCheckinEvent
@@ -114,6 +139,12 @@ export const handler = async (event: SNSEvent): Promise<void> => {
         break;
       case "PACKAGE_DELIVERED":
         await processDelivered(payload);
+        break;
+      case "RESERVATION_PAYMENT":
+        await processReservationPayment(payload);
+        break;
+      case "DELIVERY_KEY_REQUEST":
+        await processDeliveryKeyRequest(payload);
         break;
       default:
         console.warn("[notify] Unknown message type:", (payload as { type?: string }).type);
@@ -171,6 +202,46 @@ async function processDelivered(d: PackageDeliveredEvent): Promise<void> {
     packageId: d.packageId,
     buildingId: d.buildingId,
     residentId: d.residentId,
+  });
+}
+
+/** The administration reviewed the payment of an amenity booking. */
+async function processReservationPayment(p: ReservationPaymentEvent): Promise<void> {
+  const resident = await getResident(p.buildingId, p.residentId);
+  if (!resident?.pushToken) return;
+  const tz = "America/Mexico_City";
+  const day = new Intl.DateTimeFormat("es-MX", { timeZone: tz, weekday: "long", day: "numeric", month: "long" }).format(new Date(`${p.date}T18:00:00Z`));
+  const until = new Intl.DateTimeFormat("es-MX", { timeZone: tz, weekday: "long", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(p.payBy));
+  const [title, body] =
+    p.result === "APPROVED"
+      ? ["✅ Se aprobó tu reserva", `${p.amenityName}, ${day}, ${p.fullDay ? "todo el día" : `de ${p.startTime} a ${p.endTime}`}.`]
+      : p.result === "REJECTED"
+        ? ["⚠️ La administración rechazó tu comprobante", `${p.amenityName}: ${p.reason}. Toca para ver la explicación. Tienes hasta el ${until} para mandar otro.`]
+        : ["Se liberó tu espacio", `Terminó el tiempo para pagar ${p.amenityName} del ${day}. Puedes reservar de nuevo.`];
+  await sendExpoPush({
+    token: resident.pushToken,
+    title,
+    body,
+    packageId: "",
+    buildingId: p.buildingId,
+    residentId: p.residentId,
+    reservationId: p.reservationId,
+    paymentResult: p.result,
+  });
+}
+
+/** A carrier is at the booth right now asking for the resident's key. */
+async function processDeliveryKeyRequest(k: DeliveryKeyRequestEvent): Promise<void> {
+  const resident = await getResident(k.buildingId, k.residentId);
+  if (!resident?.pushToken) return;
+  await sendExpoPush({
+    token: resident.pushToken,
+    title: `🔑 ${k.carrier} está en la caseta`,
+    body: "El repartidor pide tu clave para entregar. Toca aquí para mandarla.",
+    packageId: "",
+    buildingId: k.buildingId,
+    residentId: k.residentId,
+    deliveryKeyId: k.requestId,
   });
 }
 
@@ -335,6 +406,9 @@ async function sendExpoPush({
   packageId,
   buildingId,
   residentId,
+  deliveryKeyId,
+  reservationId,
+  paymentResult,
 }: {
   token: string;
   title: string;
@@ -342,6 +416,9 @@ async function sendExpoPush({
   packageId: string;
   buildingId: string;
   residentId?: string;
+  deliveryKeyId?: string;
+  reservationId?: string;
+  paymentResult?: string;
 }): Promise<void> {
   try {
     const response = await fetch("https://exp.host/--/api/v2/push/send", {
@@ -355,7 +432,7 @@ async function sendExpoPush({
         to: token,
         title,
         body,
-        data: { packageId, buildingId },
+        data: { packageId, buildingId, ...(deliveryKeyId ? { deliveryKeyId } : {}), ...(reservationId ? { reservationId, paymentResult } : {}) },
         sound: "default",
         priority: "high",
         channelId: "paquetes",

@@ -14,6 +14,10 @@ import { listOfflinePasses } from './graphql/operations';
 import { cacheGet, cacheSet, isOnline } from './offline';
 
 export type PassKind = 'INDIVIDUAL' | 'GROUP' | 'STAFF' | 'GUEST';
+/** Tipo de visita: a guest who drops by, or someone who stays (enters and leaves freely). */
+export const VISIT_TYPE_LABEL: Partial<Record<PassKind, string>> = { INDIVIDUAL: 'Invitado', GUEST: 'Huésped' };
+/** `validUntil` of a pass with no end date (same value as the server). */
+export const NO_END_DATE = '2099-12-31';
 export type PassState = 'VALID' | 'NOT_YET' | 'EXPIRED' | 'USED_UP' | 'REVOKED' | 'OFF_SCHEDULE';
 
 export type Pass = {
@@ -80,7 +84,7 @@ export function localPassState(p: Pass, when: Date = new Date()): PassState {
 }
 
 export const KIND_LABEL: Record<PassKind, string> = {
-  INDIVIDUAL: 'Visita',
+  INDIVIDUAL: 'Invitado',
   GROUP: 'Evento',
   STAFF: 'Personal de servicio',
   GUEST: 'Huésped',

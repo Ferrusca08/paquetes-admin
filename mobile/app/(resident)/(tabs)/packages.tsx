@@ -2,20 +2,22 @@
  * Resident — Paquetes: pending pickups and full history in one place.
  */
 import { useCallback, useMemo, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
-import { Feather } from '@expo/vector-icons';
-import { PickupShareSheet } from '../../../components/PickupShareSheet';
+import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { generateClient } from 'aws-amplify/api';
 import { useAuth } from '../../../lib/hooks/useAuth';
-import { useProfile } from '../../../lib/hooks/useProfile';
 import { listMyPackages } from '../../../lib/graphql/operations';
+import { isPendingPackage as isPending, packageDelay, packageReceiver } from '../../../lib/packageInfo';
 import { colors, fonts, fontSize, radius, spacing, statusConfig } from '../../../lib/theme';
+import { DeliveryKeyRequest } from '../../../components/DeliveryKeyRequest';
+import { useDeliveryKeys } from '../../../lib/hooks/useDeliveryKeys';
 import {
   Badge,
+  Card,
   EmptyState,
   FadeIn,
   IconBubble,
+  ListItem,
   PageHeader,
   PressableScale,
   Segmented,
@@ -28,31 +30,26 @@ type Pkg = {
   buildingId: string;
   status: keyof typeof statusConfig;
   carrier?: string;
-  trackingNumber?: string;
-  recipientName?: string;
+  residentName?: string;
   pickupCode: string;
   createdAt: string;
   deliveredAt?: string;
-  towerName?: string;
-  unitNumber?: string;
-  shareToken?: string | null;
-  sharedPickerName?: string | null;
+  deliveryMethod?: string | null;
+  pickedUpByName?: string | null;
 };
 
 const client = generateClient();
-const isPending = (p: Pkg) => p.status === 'RECIBIDO' || p.status === 'NOTIFICADO';
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' });
 
 export default function ResidentPackages() {
   const { user } = useAuth();
   const bottom = useTabBarSpace();
-  const { profile } = useProfile();
   const [tab, setTab] = useState<'pending' | 'history'>('pending');
   const [items, setItems] = useState<Pkg[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(false);
-  const [sharing, setSharing] = useState<Pkg | null>(null);
+  const { asking, saved, reload: reloadKeys } = useDeliveryKeys(!!user?.residentId);
 
   const load = useCallback(async () => {
     if (!user?.residentId) return;
@@ -77,7 +74,7 @@ export default function ResidentPackages() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await load();
+    await Promise.all([load(), reloadKeys()]);
     setRefreshing(false);
   };
 
@@ -105,6 +102,21 @@ export default function ResidentPackages() {
           keyExtractor={(p) => p.id}
           contentContainerStyle={[styles.pad, { paddingBottom: bottom, gap: spacing.sm }, data.length === 0 && { flexGrow: 1 }]}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
+          ListHeaderComponent={
+            tab === 'pending' ? (
+              <View style={{ gap: spacing.sm }}>
+                {asking.map((k) => <DeliveryKeyRequest key={k.id} request={k} />)}
+                <Card padded={false}>
+                  <ListItem
+                    icon="key"
+                    title="Espero un paquete con clave"
+                    subtitle={saved.length ? `${saved.length === 1 ? '1 clave lista' : `${saved.length} claves listas`} para la caseta` : 'Déjala lista y no tendrás que bajar'}
+                    onPress={() => router.push('/(resident)/delivery-key' as never)}
+                  />
+                </Card>
+              </View>
+            ) : undefined
+          }
           ListEmptyComponent={
             error ? (
               <EmptyState icon="wifi-off" title="No pudimos cargar tus paquetes" text="Revisa tu conexión e intenta de nuevo." action="Reintentar" onAction={onRefresh} />
@@ -116,57 +128,40 @@ export default function ResidentPackages() {
           }
           renderItem={({ item, index }) => (
             <FadeIn index={index}>
-              <PackageRow p={item} holder={profile?.fullName} onShare={() => setSharing(item)} />
+              <PackageRow p={item} />
             </FadeIn>
           )}
         />
       )}
-      <PickupShareSheet
-        pkg={sharing}
-        onClose={() => setSharing(null)}
-        onChanged={(id, shareToken, sharedPickerName) =>
-          setItems((prev) => prev?.map((p) => (p.id === id ? { ...p, shareToken, sharedPickerName } : p)) ?? prev)
-        }
-      />
     </View>
   );
 }
 
-function PackageRow({ p, holder, onShare }: { p: Pkg; holder?: string; onShare: () => void }) {
-  // Only call out the addressee when it isn't the account holder.
-  const forOther = !!p.recipientName && p.recipientName.trim().toLowerCase() !== (holder ?? '').trim().toLowerCase();
+function PackageRow({ p }: { p: Pkg }) {
   const cfg = statusConfig[p.status] ?? statusConfig.RECIBIDO;
   const pending = isPending(p);
+  const delivered = p.status === 'ENTREGADO';
+  const delay = pending ? packageDelay(p.createdAt) : null;
+  const receiver = delivered ? packageReceiver(p) : null;
+  const date = pending
+    ? `Recibido el ${fmtDate(p.createdAt)}`
+    : p.deliveredAt ? `Entregado el ${fmtDate(p.deliveredAt)}` : `Recibido el ${fmtDate(p.createdAt)}`;
   return (
     <PressableScale
       style={styles.row}
       scaleTo={0.985}
       onPress={() => router.push(`/(resident)/${p.id}?buildingId=${p.buildingId}`)}
       accessibilityRole="button"
-      accessibilityLabel={`${p.carrier ?? 'Paquete'}, ${cfg.label}${pending ? `, código ${p.pickupCode}` : ''}`}
+      accessibilityLabel={[p.carrier ?? 'Paquete', date, delay?.label, receiver && `recibió ${receiver}`, pending && `código ${p.pickupCode}`].filter(Boolean).join(', ')}
     >
-      <IconBubble icon={cfg.icon as any} color={cfg.color} bg={cfg.bg} size={44} />
+      <IconBubble icon={pending ? 'package' : (cfg.icon as any)} color={pending ? colors.primary : cfg.color} bg={pending ? colors.primaryLight : cfg.bg} size={44} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={styles.carrier} numberOfLines={1}>{p.carrier ?? 'Paquete'}</Text>
-        <Text style={styles.meta} numberOfLines={1}>
-          {forOther ? `Para ${p.recipientName} · ` : ''}
-          {pending ? `Llegó ${fmtDate(p.createdAt)}` : p.deliveredAt ? `Entregado ${fmtDate(p.deliveredAt)}` : fmtDate(p.createdAt)}
-        </Text>
-        {!pending ? <View style={{ marginTop: 6 }}><Badge label={cfg.label} color={cfg.color} bg={cfg.bg} /></View> : null}
-        {pending ? (
-          <Pressable
-            onPress={onShare}
-            hitSlop={8}
-            style={styles.shareLink}
-            accessibilityRole="button"
-            accessibilityLabel={p.shareToken ? 'Ver ficha de retiro compartida' : 'Compartir ficha para que alguien más lo recoja'}
-          >
-            <Feather name={p.shareToken ? 'check-circle' : 'share-2'} size={14} color={p.shareToken ? colors.success : colors.primary} />
-            <Text style={[styles.shareText, p.shareToken && { color: colors.success }]} numberOfLines={1}>
-              {p.shareToken ? `Compartida${p.sharedPickerName ? ` con ${p.sharedPickerName}` : ''}` : 'Que vaya otro'}
-            </Text>
-          </Pressable>
-        ) : null}
+        <Text style={styles.meta} numberOfLines={1}>{date}</Text>
+        {receiver ? <Text style={styles.meta} numberOfLines={1}>Recibió {receiver}</Text> : null}
+        {delay ? <View style={styles.badge}><Badge icon="clock" {...delay} /></View> : null}
+        {/* Delivered is what history means; anything else still has to say so. */}
+        {!pending && !delivered ? <View style={styles.badge}><Badge label={cfg.label} color={cfg.color} bg={cfg.bg} /></View> : null}
       </View>
       {pending ? (
         <View style={styles.code}>
@@ -195,8 +190,7 @@ const styles = StyleSheet.create({
   },
   carrier: { fontSize: fontSize.base, fontWeight: '700', color: colors.text },
   meta: { fontSize: fontSize.sm, color: colors.textMuted, marginTop: 2 },
-  shareLink: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4, minHeight: 32, alignSelf: 'flex-start', maxWidth: '100%' },
-  shareText: { fontSize: fontSize.sm + 1, fontWeight: '700', color: colors.primary, flexShrink: 1 },
+  badge: { marginTop: 6, alignItems: 'flex-start' },
   code: { backgroundColor: colors.primaryLight, borderRadius: 12, paddingVertical: 6, paddingHorizontal: 9, flexShrink: 0, alignItems: 'center' },
   codeLabel: { fontSize: 11, fontWeight: '800', color: colors.primaryDark, letterSpacing: 1.2 },
   codeValue: { fontFamily: fonts.display, fontSize: 20, color: colors.primaryDark, letterSpacing: 1 },
