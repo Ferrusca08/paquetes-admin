@@ -185,7 +185,7 @@ function Rejection({ a, phone }: { a: PaymentAttempt; phone?: string | null }) {
 function CallAdmin({ phone }: { phone?: string | null }) {
   return (
     <View style={styles.call}>
-      <Text style={styles.callText}>Si crees que hubo un error, llama a administración directamente.</Text>
+      <Text style={styles.callText}>{phone ? 'Si crees que hubo un error, llama a administración o acude directamente a su oficina.' : 'Si crees que hubo un error, acude directamente a la oficina de administración.'}</Text>
       {phone ? <Button title="Llamar a administración" icon="phone" variant="secondary" size="md" onPress={() => Linking.openURL(`tel:${phone}`)} /> : null}
     </View>
   );

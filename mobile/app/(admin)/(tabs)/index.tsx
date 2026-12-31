@@ -74,8 +74,9 @@ function Home() {
   const [summary, setSummary] = useState<Summary | null | undefined>(undefined);
   const [reports, setReports] = useState<Report[] | null>(null);
   const [receipts, setReceipts] = useState<Receipt[] | null>(null);
-  // Receipts of amenity bookings waiting for a decision
+  // Amenity bookings: receipts waiting for a decision, and how many still have to pay
   const [amenityPays, setAmenityPays] = useState<number[]>([]);
+  const [amenityUnpaid, setAmenityUnpaid] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const amen = has('AMENITIES');
 
@@ -91,7 +92,9 @@ function Home() {
     ]);
     setSummary(s.status === 'fulfilled' ? s.value.getFinanceSummary : null);
     setReports(rp.status === 'fulfilled' ? rp.value.listReports.items : []);
-    setAmenityPays(ap.status === 'fulfilled' ? ap.value.listReservations.items.filter((x: { payment?: { status: string } | null }) => x.payment?.status === 'IN_REVIEW').map((x: { payment: { amount: number } }) => x.payment.amount) : []);
+    const pays: { payment?: { status: string; amount: number } | null }[] = ap.status === 'fulfilled' ? ap.value.listReservations.items : [];
+    setAmenityPays(pays.flatMap((x) => (x.payment?.status === 'IN_REVIEW' ? [x.payment.amount] : [])));
+    setAmenityUnpaid(pays.filter((x) => x.payment?.status === 'PENDING').length);
     setReceipts(rc.status === 'fulfilled' ? rc.value.listPaymentReceipts.items : []);
   }, [buildingId, period, fin, com, amen]);
 
@@ -128,7 +131,7 @@ function Home() {
           <AssistantBarSlot />
           {/* To do: the only list that asks something of the administrator */}
           {receipts && reports ? (
-            receipts.length + open.length + amenityPays.length === 0 ? (
+            receipts.length + open.length + amenityPays.length + amenityUnpaid === 0 ? (
               <View style={styles.allClear}>
                 <View style={styles.allClearIcon}><Feather name="check" size={24} color={colors.white} /></View>
                 <View style={{ flex: 1 }}>
@@ -138,7 +141,7 @@ function Home() {
               </View>
             ) : (
               <>
-                <SectionHeader title={`Por atender (${receipts.length + open.length + amenityPays.length})`} />
+                <SectionHeader title={receipts.length + open.length + amenityPays.length ? `Por atender (${receipts.length + open.length + amenityPays.length})` : 'En espera'} />
                 <View style={{ gap: spacing.sm }}>
                   {receipts.length ? (
                     <ListItem
@@ -150,13 +153,16 @@ function Home() {
                       onPress={() => router.navigate('/(admin)/(tabs)/finance?tab=receipts')}
                     />
                   ) : null}
-                  {amenityPays.length ? (
+                  {amenityPays.length || amenityUnpaid ? (
                     <ListItem
                       icon="calendar"
-                      iconColor="#0B6B36"
-                      iconBg={colors.successLight}
-                      title={amenityPays.length === 1 ? 'Revisa 1 pago de amenidad' : `Revisa ${amenityPays.length} pagos de amenidades`}
-                      subtitle={`${money(amenityPays.reduce((t, n) => t + n, 0))} por aprobar`}
+                      iconColor={amenityPays.length ? '#0B6B36' : colors.gray600}
+                      iconBg={amenityPays.length ? colors.successLight : colors.gray100}
+                      title="Amenidades pendientes"
+                      subtitle={[
+                        amenityPays.length ? `${amenityPays.length} comprobante${amenityPays.length === 1 ? '' : 's'} por revisar (${money(amenityPays.reduce((t, n) => t + n, 0))})` : '',
+                        amenityUnpaid ? `${amenityUnpaid} sin pagar` : '',
+                      ].filter(Boolean).join(' · ')}
                       onPress={() => router.push('/(admin)/amenity-payments' as never)}
                     />
                   ) : null}

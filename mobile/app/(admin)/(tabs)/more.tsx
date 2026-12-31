@@ -140,6 +140,15 @@ function More() {
           onPress={() => router.navigate('/(guard)')}
         /> : null}
 
+        {has('AMENITIES') ? <ListItem
+          icon="calendar"
+          iconColor="#0B6B36"
+          iconBg={colors.successLight}
+          title="Amenidades pendientes"
+          subtitle="Comprobantes de reservas: revisar y aprobar"
+          onPress={() => router.push('/(admin)/amenity-payments' as never)}
+        /> : null}
+
         {com ? <SectionHeader title="Avisos a residentes" action="Nuevo aviso" onAction={() => setCompose(true)} /> : null}
         {!com || items === null ? null : items.length === 0 ? (
           <EmptyState icon="volume-2" title="Sin avisos" text="Publica cortes de agua, mantenimiento o asambleas. Les llega a todos los residentes en la app." action="Publicar aviso" onAction={() => setCompose(true)} />

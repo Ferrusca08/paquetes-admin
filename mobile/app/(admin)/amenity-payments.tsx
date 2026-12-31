@@ -1,6 +1,6 @@
-/** Administration — payments of amenity bookings: receipts to approve or reject, and who hasn't paid. */
+/** Administration — amenity bookings that cost: receipts to approve or reject, who hasn't paid, and the approved ones. */
 import { useCallback, useState } from 'react';
-import { Alert, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Image, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { adminListReservationPayments, adminReviewReservationPayment } from '../../lib/graphql/admin';
@@ -36,7 +36,7 @@ export default function AmenityPaymentsScreen() {
     if (!buildingId) return;
     try {
       const r = (await adminClient.graphql({ query: adminListReservationPayments, variables: { buildingId, ...paymentRange() } })) as { data: { listReservations: { items: (Booking & { payment: ReservationPayment | null })[] } } };
-      setItems(r.data.listReservations.items.filter((x) => x.payment && x.payment.status !== 'PAID'));
+      setItems(r.data.listReservations.items.filter((x) => !!x.payment));
       setFailed(false);
     } catch {
       setFailed(true);
@@ -62,19 +62,21 @@ export default function AmenityPaymentsScreen() {
 
   const toReview = (items ?? []).filter((x) => x.payment.status === 'IN_REVIEW');
   const unpaid = (items ?? []).filter((x) => x.payment.status === 'PENDING');
+  const approved = (items ?? []).filter((x) => x.payment.status === 'PAID').sort((a, b) => b.date.localeCompare(a.date)).slice(0, 20);
   const row = (r: Booking) => (
     <PressableScale key={r.id} onPress={() => { setRejecting(false); setReason(''); setDetail(''); setOpen(r); }} scaleTo={0.985} style={styles.row} accessibilityRole="button">
+      {r.payment.receiptUrl ? <Image source={{ uri: r.payment.receiptUrl }} style={styles.thumb} accessibilityLabel="Comprobante" /> : null}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={styles.name}>{r.amenityName} · {pesos(r.payment.amount)}</Text>
         <Text style={styles.meta}>{r.residentName} · {unit(r)}</Text>
         <Text style={styles.meta}>{when(r)}</Text>
         <View style={{ marginTop: 8, alignSelf: 'flex-start' }}>
-          <Badge {...PAY_STATUS[r.payment.status]} label={r.payment.status === 'PENDING' && r.payment.payBy ? `Vence ${untilText(r.payment.payBy)}` : r.payment.reviewBy ? `Se aprueba sola ${untilText(r.payment.reviewBy)}` : 'Por revisar'} />
+          <Badge {...PAY_STATUS[r.payment.status]} label={r.payment.status === 'PENDING' && r.payment.payBy ? `Vence ${untilText(r.payment.payBy)}` : r.payment.status === 'PAID' ? 'Aprobada' : r.payment.reviewBy ? `Se aprueba sola ${untilText(r.payment.reviewBy)}` : 'Por revisar'} />
         </View>
       </View>
     </PressableScale>
   );
-  const sent = open?.payment.status === 'IN_REVIEW';
+  const sent = open?.payment.status === 'IN_REVIEW', paid = open?.payment.status === 'PAID';
 
   return (
     <View style={styles.flex}>
@@ -85,11 +87,12 @@ export default function AmenityPaymentsScreen() {
         {items === null ? (
           failed ? <EmptyState icon="wifi-off" title="No pudimos cargar los pagos" text="Revisa tu conexión e intenta de nuevo." action="Reintentar" onAction={load} /> : <SkeletonList rows={3} />
         ) : !items.length ? (
-          <EmptyState icon="check-circle" title="Todo al día" text="No hay pagos de amenidades por revisar." />
+          <EmptyState icon="check-circle" title="Sin amenidades pendientes" text="Aquí verás los comprobantes de las reservas que requieren pago." />
         ) : (
           <>
             {toReview.length ? <><SectionHeader title={`Por revisar (${toReview.length})`} /><View style={{ gap: spacing.sm }}>{toReview.map(row)}</View></> : null}
             {unpaid.length ? <><SectionHeader title={`Falta que paguen (${unpaid.length})`} /><View style={{ gap: spacing.sm }}>{unpaid.map(row)}</View></> : null}
+            {approved.length ? <><SectionHeader title="Aprobadas" /><View style={{ gap: spacing.sm }}>{approved.map(row)}</View></> : null}
           </>
         )}
       </ScrollView>
@@ -110,6 +113,8 @@ export default function AmenityPaymentsScreen() {
               <Button title="Rechazar" variant="danger" icon="x" onPress={() => setRejecting(true)} disabled={!!busy} style={{ flex: 1 }} />
               <Button title="Aprobar" icon="check" onPress={() => review(true)} loading={busy === 'yes'} disabled={!!busy} style={{ flex: 1.4 }} />
             </View>
+          ) : paid ? (
+            <Button title="Cerrar" variant="secondary" onPress={() => setOpen(null)} />
           ) : (
             <Button title="Marcar como pagada" icon="check" onPress={() => review(true)} loading={busy === 'yes'} disabled={!!busy} />
           )
@@ -130,6 +135,13 @@ export default function AmenityPaymentsScreen() {
             {open.payment.reviewBy ? <Text style={styles.hint}>Si no lo revisas, se aprueba sola {untilText(open.payment.reviewBy)}.</Text> : null}
             {(open.payment.attempts ?? []).map((a) => <Text key={a.reviewedAt} style={styles.hint}>Antes rechazaste otro: {a.reason}. {a.detail}</Text>)}
           </>
+        ) : paid && open ? (
+          <>
+            {open.payment.receiptUrl ? <PhotoThumbs urls={[open.payment.receiptUrl]} size={140} /> : null}
+            <Text style={styles.hint}>
+              {(open.payment.attempts ?? []).at(-1)?.auto ? 'Se aprobó sola porque nadie la revisó a tiempo.' : open.payment.receiptUrl ? 'Pago aprobado.' : 'Marcada como pagada, sin comprobante.'}
+            </Text>
+          </>
         ) : (
           <Text style={styles.hint}>Todavía no manda su comprobante. Si te pagó en la oficina, márcala como pagada.</Text>
         )}
@@ -140,7 +152,8 @@ export default function AmenityPaymentsScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.background },
-  row: { flexDirection: 'row', padding: 14, borderRadius: radius.lg, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.gray100 },
+  thumb: { width: 64, height: 64, borderRadius: radius.md, backgroundColor: colors.gray100 },
+  row: { flexDirection: 'row', gap: 12, padding: 14, borderRadius: radius.lg, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.gray100 },
   name: { fontSize: fontSize.base, fontWeight: '700', color: colors.text },
   meta: { fontSize: fontSize.sm, color: colors.textMuted, marginTop: 2 },
   hint: { fontSize: fontSize.base, lineHeight: 21, color: colors.gray600, marginTop: spacing.sm },
