@@ -1071,12 +1071,12 @@ async function renderOverview(){
 
 /* ---- FINANCE: payment receipts uploaded by residents ---- */
 const FQ = {
-  receipts: `query($b:ID!,$s:ReceiptStatus){ listPaymentReceipts(buildingId:$b,status:$s){ items{ id unitId residentId residentName towerName unitNumber amount paidDate method notes status reviewNote reviewedAt paymentId imageUrl createdAt } } }`,
+  receipts: `query($b:ID!,$s:ReceiptStatus){ listPaymentReceipts(buildingId:$b,status:$s){ items{ id unitId residentId residentName towerName unitNumber amount paidDate method notes status reviewNote reviewDetail appliedTo sentAmount reviewedAt paymentId imageUrl createdAt } } }`,
   unitCharges: `query($u:ID!){ listUnitCharges(unitId:$u,limit:50){ items{ id description totalDue paidAmount status dueDate } } }`,
   review: `mutation($i:ReviewPaymentReceiptInput!){ reviewPaymentReceipt(input:$i){ id status } }`,
   charges: `query($b:ID!,$p:String,$n:String){ listCharges(buildingId:$b,period:$p,limit:500,nextToken:$n){ items{ id unitId towerName unitNumber residentName type status description amount lateFee totalDue period dueDate paidAmount paidAt waivedAmount statusNote statusChangedAt daysOverdue } nextToken } }`,
   payments: `query($b:ID!,$n:String){ listPayments(buildingId:$b,limit:500,nextToken:$n){ items{ id unitId towerName unitNumber residentName amount method speiReference notes createdAt } nextToken } }`,
-  config: `query($b:ID!){ getFinanceConfig(buildingId:$b){ monthlyFee gracePeriodDays lateFeePercent bankName bankClabe bankHolder } }`,
+  config: `query($b:ID!){ getFinanceConfig(buildingId:$b){ monthlyFee gracePeriodDays lateFeePercent bankName bankClabe bankHolder adminPhone } }`,
   setConfig: `mutation($i:SetFinanceConfigInput!){ setFinanceConfig(input:$i){ monthlyFee } }`,
   setFees: `mutation($b:ID!,$i:[UnitFeeInput!]!){ setUnitFees(buildingId:$b,items:$i) }`,
   setStatus: `mutation($i:SetChargeStatusInput!){ setChargeStatus(input:$i){ id status } }`,
@@ -1192,6 +1192,7 @@ async function drawFees(el){
     ${f("cf_bank","Banco",cfg?.bankName,'maxlength="60"')}
     ${f("cf_clabe","CLABE",cfg?.bankClabe,'inputmode="numeric" maxlength="24"',"18 dígitos")}
     ${f("cf_holder","A nombre de",cfg?.bankHolder,'maxlength="120"')}
+    ${f("cf_phone","Teléfono de la administración",cfg?.adminPhone,'type="tel" maxlength="18"',"Para que el residente llame si le rechazas un pago")}
     </div></div>
   <div class="card"><div class="card-head"><div><h3>Cuota mensual por departamento</h3>
     <div class="muted" style="font-size:0.7812rem">${gen==null?"Aún no hay cuota general: defínela arriba.":`Los que dejes vacíos pagan la cuota general, ${MXN(gen)}.`} Con 0 no se genera cargo. Aplica a partir de las siguientes cuotas que generes.</div></div>
@@ -1205,7 +1206,7 @@ async function drawFees(el){
     if(clabe&&!/^\d{18}$/.test(clabe)){ toast("La CLABE debe tener 18 dígitos.","err"); return; }
     const b=$("#cfgSave"); b.disabled=true;
     try{
-      await gql(FQ.setConfig,{i:{buildingId:S.building,monthlyFee:fee,gracePeriodDays:v("cf_grace")===""?10:+v("cf_grace"),lateFeePercent:v("cf_late")===""?5:+v("cf_late"),bankName:v("cf_bank")||null,bankClabe:clabe||null,bankHolder:v("cf_holder")||null}});
+      await gql(FQ.setConfig,{i:{buildingId:S.building,monthlyFee:fee,gracePeriodDays:v("cf_grace")===""?10:+v("cf_grace"),lateFeePercent:v("cf_late")===""?5:+v("cf_late"),bankName:v("cf_bank")||null,bankClabe:clabe||null,bankHolder:v("cf_holder")||null,adminPhone:v("cf_phone")||null}});
       toast("Datos de cobro guardados"); drawFees(el);
     }catch(e){ toast(e.message,"err"); b.disabled=false; }
   };
@@ -1240,7 +1241,10 @@ async function openReceipt(id){
         <div><span>Enviado</span><strong>${fmtDate(r.createdAt)}</strong></div>
         <div><span>Estado</span><strong><span class="rc-badge ${RCPT_CLASS[r.status]}">${RCPT_LABEL[r.status]}</span></strong></div>
         ${r.notes?`<div class="rc-full"><span>Nota del residente</span><strong>${esc(r.notes)}</strong></div>`:""}
-        ${r.reviewNote?`<div class="rc-full"><span>Nota de revisión</span><strong>${esc(r.reviewNote)}</strong></div>`:""}
+        ${r.reviewNote?`<div class="rc-full"><span>${r.status==="REJECTED"?"Motivo del rechazo":"Nota de revisión"}</span><strong>${esc(r.reviewNote)}</strong></div>`:""}
+        ${r.reviewDetail?`<div class="rc-full"><span>Explicación</span><strong>${esc(r.reviewDetail)}</strong></div>`:""}
+        ${r.appliedTo?`<div class="rc-full"><span>Se aplicó a</span><strong>${esc(r.appliedTo)}</strong></div>`:""}
+        ${r.sentAmount?`<div><span>Monto que escribió el residente</span><strong>${MXN(r.sentAmount)}</strong></div>`:""}
       </div>
     </div>`;
   if(r.status!=="PENDING"){
@@ -1251,7 +1255,7 @@ async function openReceipt(id){
     <div class="rc-form">
       <div class="field"><label>Monto a registrar</label><input id="rc_amt" type="number" min="0" step="0.01" value="${r.amount}"></div>
       <div class="field"><label>Aplicar al cargo</label><select id="rc_chg"><option value="">Cargando cargos…</option></select></div>
-      <div class="field rc-full"><label>Nota (obligatoria si rechazas)</label><input id="rc_note" maxlength="200" placeholder="Ej. El monto no coincide"></div>
+      <div class="field rc-full"><label>Nota para el residente (opcional)</label><input id="rc_note" maxlength="200"></div>
     </div>`,
     `<button class="btn btn-danger" id="rc_reject">${icon('x',15)} Rechazar</button><button class="btn" id="rc_approve">${icon('check',15)} Aprobar y registrar pago</button>`);
   $(".modal").classList.add("modal-wide");
@@ -1260,20 +1264,19 @@ async function openReceipt(id){
     const sel=$("#rc_chg"); if(!sel) return;
     sel.innerHTML=`<option value="">Automático (cargo pendiente más antiguo)</option>`+open.map(c=>`<option value="${c.id}">${esc(c.description)} · ${MXN(c.totalDue-(c.paidAmount||0))} pendiente</option>`).join("");
   });
-  const send=async approve=>{
-    const note=$("#rc_note").value.trim();
-    if(!approve && !note){ $("#rc_note").focus(); toast("Escribe el motivo del rechazo","err"); return; }
-    const amt=Number($("#rc_amt").value);
-    if(approve && !(amt>0)){ toast("El monto no es válido","err"); return; }
-    const btns=[$("#rc_reject"),$("#rc_approve")]; btns.forEach(x=>x.disabled=true);
+  const send=async(input,btns)=>{
+    btns.forEach(x=>x.disabled=true);
     try{
-      await gql(FQ.review,{i:{buildingId:S.building,receiptId:r.id,approve,note:note||null,
-        amount:approve?amt:null, chargeId:approve?($("#rc_chg").value||null):null}});
-      closeModal(); toast(approve?"Pago registrado":"Comprobante rechazado"); renderFinance();
+      await gql(FQ.review,{i:{buildingId:S.building,receiptId:r.id,...input}});
+      closeModal(); toast(input.approve?"Pago registrado":"Comprobante rechazado"); renderFinance();
     }catch(e){ toast(e.message,"err"); btns.forEach(x=>x.disabled=false); }
   };
-  $("#rc_reject").onclick=()=>send(false);
-  $("#rc_approve").onclick=()=>send(true);
+  $("#rc_reject").onclick=()=>askRejection("No se registra ningún pago y podrá mandar otro comprobante.",()=>openReceipt(id),why=>send({approve:false,note:why.reason,detail:why.detail},[$("#rp_no")]));
+  $("#rc_approve").onclick=()=>{
+    const amt=Number($("#rc_amt").value);
+    if(!(amt>0)){ toast("El monto no es válido","err"); return; }
+    send({approve:true,amount:amt,chargeId:$("#rc_chg").value||null,note:$("#rc_note").value.trim()||null},[$("#rc_reject"),$("#rc_approve")]);
+  };
 }
 
 /* ---- FINANZAS: cargos, estatus y exportación ---- */
@@ -2098,6 +2101,22 @@ async function loadResvPayments(){
       <td><div class="row-actions"><button class="btn ${r.payment.status==="IN_REVIEW"?"":"btn-ghost "}btn-sm" onclick="openResvPayment('${r.id}')">${r.payment.status==="IN_REVIEW"?"Revisar":"Ver"}</button></div></td></tr>`).join("")}</tbody></table>`
     :emptyHtml("calendar","No hay pagos de reservas pendientes")}</div></div>`;
 }
+/* Rejecting a receipt (fees and amenities): the reason goes in the resident's notice, the explanation in their payment history */
+function askRejection(hint,back,send){
+  openModal("¿Por qué lo rechazas?",
+    `<div class="field"><label>Motivo</label><select id="rp_reason"><option value="">Elige el motivo</option>${REJECT_REASONS.map(x=>`<option>${esc(x)}</option>`).join("")}</select></div>
+     <div class="field"><label>Explicación</label><textarea id="rp_detail" rows="4" maxlength="500" placeholder="Ej. Transferiste $1,000 y son $1,500. Faltan $500."></textarea></div>
+     <div class="muted" style="font-size:0.8125rem">El residente recibe el motivo en una notificación y lee la explicación en su historial. ${hint}</div>`,
+    `<button class="btn btn-ghost" id="rp_back">Volver</button><button class="btn btn-danger" id="rp_no">Rechazar comprobante</button>`);
+  $("#rp_back").onclick=back;
+  $("#rp_no").onclick=()=>{
+    const reason=$("#rp_reason").value, detail=$("#rp_detail").value.trim();
+    if(!reason){ toast("Elige el motivo","err"); $("#rp_reason").focus(); return; }
+    if(detail.length<10){ toast("Explica con más detalle por qué lo rechazas","err"); $("#rp_detail").focus(); return; }
+    send({reason,detail});
+  };
+  $("#rp_reason").focus();
+}
 function openResvPayment(id){
   const r=(S.resvPay||[]).concat(Object.values(S._resByDay||{}).flat()).find(x=>x.id===id); if(!r) return;
   const p=r.payment, sent=p.status==="IN_REVIEW";
@@ -2113,22 +2132,7 @@ function openResvPayment(id){
     try{ await gql(M.reviewReservationPayment,{i:{buildingId:S.building,reservationId:r.id,approve,...(why||{})}}); closeModal(); toast(approve?"Reserva pagada":"Comprobante rechazado"); renderAmenities(); }
     catch(e){ toast(e.message,"err"); document.querySelectorAll("#rp_no,#rp_yes").forEach(b=>b.disabled=false); }
   };
-  // Rejecting: the reason goes in the resident's notice, the explanation in their payment history
-  const askWhy=()=>{
-    openModal("¿Por qué lo rechazas?",
-      `<div class="field"><label>Motivo</label><select id="rp_reason"><option value="">Elige el motivo</option>${REJECT_REASONS.map(x=>`<option>${esc(x)}</option>`).join("")}</select></div>
-       <div class="field"><label>Explicación</label><textarea id="rp_detail" rows="4" maxlength="500" placeholder="Ej. Transferiste $1,000 y la reserva cuesta $1,500. Faltan $500."></textarea></div>
-       <div class="muted" style="font-size:0.8125rem">El residente recibe el motivo en una notificación y lee la explicación en su historial. Tendrá 12 horas para mandar otro comprobante.</div>`,
-      `<button class="btn btn-ghost" id="rp_back">Volver</button><button class="btn btn-danger" id="rp_no">Rechazar comprobante</button>`);
-    $("#rp_back").onclick=()=>openResvPayment(id);
-    $("#rp_no").onclick=()=>{
-      const reason=$("#rp_reason").value, detail=$("#rp_detail").value.trim();
-      if(!reason){ toast("Elige el motivo","err"); $("#rp_reason").focus(); return; }
-      if(detail.length<10){ toast("Explica con más detalle por qué lo rechazas","err"); $("#rp_detail").focus(); return; }
-      send(false,{reason,detail});
-    };
-    $("#rp_reason").focus();
-  };
+  const askWhy=()=>askRejection("Tendrá 12 horas para mandar otro comprobante.",()=>openResvPayment(id),why=>send(false,why));
   if($("#rp_no")) $("#rp_no").onclick=askWhy;
   if($("#rp_yes")) $("#rp_yes").onclick=()=>send(true);
 }
