@@ -739,8 +739,8 @@ const Q = {
   searchDelivered: `query($b:ID!,$f:DeliveredPackagesFilter){ searchDeliveredPackages(buildingId:$b,filter:$f){ id residentName recipientName towerName unitNumber carrier trackingNumber packageType packageDescription createdAt receivedByName deliveredAt deliveredByName deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl signatureMissing evidenceMissing registeredOffline } }`,
   listPackages: `query($b:ID!,$s:PackageStatus!){ listPackagesByStatus(buildingId:$b,status:$s,limit:200){ items{ id residentName recipientName towerName unitNumber carrier trackingNumber pickupCode status receivedByName createdAt deliveredAt deliveredByName deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl registeredOffline noticeVia noticeAt noticeBy reminderCount } } }`,
   listForgotten: `query($b:ID!){ listForgottenPackages(buildingId:$b){ package{ id residentName recipientName towerName unitNumber carrier trackingNumber receivedByName createdAt } daysWaiting stage reminderCount lastReminderAt residentPhone residentHasApp } }`,
-  listAmenities: `query($b:ID!){ listAmenities(buildingId:$b){ items{ id name category capacity slotMinutes bookingMode openTime closeTime days status requiresPayment price payBank payAccount payHolder payConcept } } }`,
-  listReservations: `query($b:ID!,$f:String!,$t:String!){ listReservations(buildingId:$b,fromDate:$f,toDate:$t){ items{ id amenityName residentName towerName unitNumber date startTime endTime fullDay createdByStaff payment{ status amount bankName account holder concept payBy sentAt receiptUrl note } } } }`,
+  listAmenities: `query($b:ID!){ listAmenities(buildingId:$b){ items{ id name category capacity slotMinutes bookingMode openTime closeTime days status requiresPayment price payBank payAccount payHolder payConcept payPhone } } }`,
+  listReservations: `query($b:ID!,$f:String!,$t:String!){ listReservations(buildingId:$b,fromDate:$f,toDate:$t){ items{ id amenityName residentName towerName unitNumber date startTime endTime fullDay createdByStaff payment{ status amount bankName account holder concept payBy sentAt receiptUrl note reviewBy attempts{ result receiptUrl reviewedAt reason detail auto } } } } }`,
   getAmenityAvailability: `query($b:ID!,$a:ID!,$d:String!){ getAmenityAvailability(buildingId:$b,amenityId:$a,date:$d){ startTime endTime available } }`,
   listActiveVisits: `query($b:ID!){ listActiveVisits(buildingId:$b){ items{ id visitorName towerName unitNumber checkInAt checkedInByName } } }`,
   listGroupPasses: `query($b:ID!){ listGroupPasses(buildingId:$b){ id visitorName residentName towerName unitNumber validFrom validUntil maxUses uses lastUsedAt state } }`,
@@ -2075,6 +2075,8 @@ const resvHours = r => r.fullDay?"Todo el día":`${r.startTime}–${r.endTime}`;
 const MXNc = n=> Number(n).toLocaleString("es-MX",{style:"currency",currency:"MXN",minimumFractionDigits:Number.isInteger(n)?0:2,maximumFractionDigits:2});
 const RESV_PAY = { PENDING:["Falta pagar","#C26A05","#FFF3DF"], IN_REVIEW:["Por revisar","#0B4BD1","#E8EFFE"], PAID:["Pagada","#0B6B36","#E3F6EB"] };
 const payBadge = p => { if(!p) return ""; const [l,c,b]=RESV_PAY[p.status]; return `<span class="badge" style="background:${b};color:${c}"><span class="dot" style="background:${c}"></span>${l} · ${MXNc(p.amount)}</span>`; };
+const REJECT_REASONS = ["El monto no corresponde","La imagen no es un comprobante","Datos erróneos en la transferencia","El depósito no aparece en la cuenta","La imagen no se lee bien","El comprobante ya se había usado","Otro motivo"];
+const payStamp = iso => new Date(iso).toLocaleString("es-MX",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",hour12:false,timeZone:"America/Mexico_City"});
 const payUntil = p => new Date(p.payBy).toLocaleString("es-MX",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",hour12:false,timeZone:"America/Mexico_City"});
 const resvDay = r => new Date(r.date+"T12:00:00").toLocaleDateString("es-MX",{weekday:"short",day:"numeric",month:"short"});
 
@@ -2092,7 +2094,7 @@ async function loadResvPayments(){
       <td><strong>${esc(r.amenityName)}</strong></td>
       <td>${esc(r.residentName)}<br/><span class="muted" style="font-size:0.75rem">${esc(r.towerName||"")} ${esc(r.unitNumber||"")}</span></td>
       <td class="muted">${esc(resvDay(r))}<br/><span style="font-size:0.75rem">${esc(resvHours(r))}</span></td>
-      <td>${payBadge(r.payment)}${r.payment.status==="PENDING"?`<br/><span class="muted" style="font-size:0.75rem">Vence ${esc(payUntil(r.payment))}</span>`:""}</td>
+      <td>${payBadge(r.payment)}${r.payment.status==="PENDING"?`<br/><span class="muted" style="font-size:0.75rem">Vence ${esc(payUntil(r.payment))}</span>`:r.payment.reviewBy?`<br/><span class="muted" style="font-size:0.75rem">Se aprueba sola ${esc(payStamp(r.payment.reviewBy))}</span>`:""}</td>
       <td><div class="row-actions"><button class="btn ${r.payment.status==="IN_REVIEW"?"":"btn-ghost "}btn-sm" onclick="openResvPayment('${r.id}')">${r.payment.status==="IN_REVIEW"?"Revisar":"Ver"}</button></div></td></tr>`).join("")}</tbody></table>`
     :emptyHtml("calendar","No hay pagos de reservas pendientes")}</div></div>`;
 }
@@ -2103,16 +2105,31 @@ function openResvPayment(id){
   openModal(`${esc(r.amenityName)} · ${MXNc(p.amount)}`,
     `${p.receiptUrl?`<a class="rc-big" href="${esc(p.receiptUrl)}" target="_blank" rel="noopener" title="Abrir en tamaño completo"><img src="${esc(p.receiptUrl)}" alt="Comprobante de pago" style="max-height:38vh"></a>`:`<div class="muted" style="margin-bottom:0.75rem">El residente todavía no manda su comprobante. Si te pagó en la oficina, márcala como pagada.</div>`}
      ${row("Residente",`${r.residentName} · ${r.towerName||""} ${r.unitNumber||""}`)}${row("Reserva",`${resvDay(r)}, ${resvHours(r)}`)}${row("Cuenta",`${p.account} · ${p.bankName}`)}${row("Concepto",p.concept)}${p.status==="PENDING"?row("Vence",payUntil(p)):""}
-     ${sent?`<div class="field" style="margin-top:1rem"><label>Motivo (obligatorio si rechazas; el residente lo verá)</label><input id="rp_note" maxlength="200" placeholder="Ej. El monto no coincide"/></div>`:""}`,
+     ${sent&&p.reviewBy?row("Se aprueba sola",payStamp(p.reviewBy)):""}
+     ${(p.attempts||[]).map(a=>`<div style="margin-top:0.75rem;padding:0.75rem;border-radius:0.625rem;background:${a.result==="REJECTED"?"#FDECEC":"#E3F6EB"};font-size:0.8125rem"><strong>${a.result==="REJECTED"?`Rechazado: ${esc(a.reason)}`:a.auto?"Se aprobó sola: nadie la revisó a tiempo":"Aprobado"}</strong> · ${esc(payStamp(a.reviewedAt))}${a.detail?`<br/>${esc(a.detail)}`:""}</div>`).join("")}`,
     p.status==="PAID"?`<button class="btn btn-ghost" onclick="closeModal()">Cerrar</button>`:sent?`<button class="btn btn-danger" id="rp_no">Rechazar</button><button class="btn" id="rp_yes">Aprobar</button>`:`<button class="btn btn-ghost" onclick="closeModal()">Cerrar</button><button class="btn" id="rp_yes">Marcar como pagada</button>`);
-  const send=async approve=>{
-    const note=($("#rp_note")||{value:""}).value.trim();
-    if(!approve&&!note){ toast("Escribe el motivo para que el residente sepa qué corregir","err"); return; }
+  const send=async(approve,why)=>{
     document.querySelectorAll("#rp_no,#rp_yes").forEach(b=>b.disabled=true);
-    try{ await gql(M.reviewReservationPayment,{i:{buildingId:S.building,reservationId:r.id,approve,note:note||null}}); closeModal(); toast(approve?"Reserva pagada":"Comprobante rechazado"); renderAmenities(); }
+    try{ await gql(M.reviewReservationPayment,{i:{buildingId:S.building,reservationId:r.id,approve,...(why||{})}}); closeModal(); toast(approve?"Reserva pagada":"Comprobante rechazado"); renderAmenities(); }
     catch(e){ toast(e.message,"err"); document.querySelectorAll("#rp_no,#rp_yes").forEach(b=>b.disabled=false); }
   };
-  if($("#rp_no")) $("#rp_no").onclick=()=>send(false);
+  // Rejecting: the reason goes in the resident's notice, the explanation in their payment history
+  const askWhy=()=>{
+    openModal("¿Por qué lo rechazas?",
+      `<div class="field"><label>Motivo</label><select id="rp_reason"><option value="">Elige el motivo</option>${REJECT_REASONS.map(x=>`<option>${esc(x)}</option>`).join("")}</select></div>
+       <div class="field"><label>Explicación</label><textarea id="rp_detail" rows="4" maxlength="500" placeholder="Ej. Transferiste $1,000 y la reserva cuesta $1,500. Faltan $500."></textarea></div>
+       <div class="muted" style="font-size:0.8125rem">El residente recibe el motivo en una notificación y lee la explicación en su historial. Tendrá 12 horas para mandar otro comprobante.</div>`,
+      `<button class="btn btn-ghost" id="rp_back">Volver</button><button class="btn btn-danger" id="rp_no">Rechazar comprobante</button>`);
+    $("#rp_back").onclick=()=>openResvPayment(id);
+    $("#rp_no").onclick=()=>{
+      const reason=$("#rp_reason").value, detail=$("#rp_detail").value.trim();
+      if(!reason){ toast("Elige el motivo","err"); $("#rp_reason").focus(); return; }
+      if(detail.length<10){ toast("Explica con más detalle por qué lo rechazas","err"); $("#rp_detail").focus(); return; }
+      send(false,{reason,detail});
+    };
+    $("#rp_reason").focus();
+  };
+  if($("#rp_no")) $("#rp_no").onclick=askWhy;
   if($("#rp_yes")) $("#rp_yes").onclick=()=>send(true);
 }
 
@@ -2194,6 +2211,7 @@ function amenityForm(am){
       </div>
       <div class="field"><label>CLABE o número de cuenta</label><input id="a_account" inputmode="numeric" maxlength="24" value="${esc(am.payAccount||"")}" placeholder="18 dígitos si es CLABE"/></div>
       <div class="field"><label>A nombre de</label><input id="a_holder" maxlength="80" value="${esc(am.payHolder||"")}" placeholder="Titular de la cuenta"/></div>
+      <div class="field"><label>Teléfono de la administración</label><input id="a_phone" type="tel" maxlength="18" value="${esc(am.payPhone||(S.amenities.find(x=>x.payPhone)||{}).payPhone||"")}" placeholder="10 dígitos, para aclarar un pago"/></div>
       <div class="field"><label>Concepto</label><input id="a_concept" maxlength="30" value="${esc(am.payConcept||"")}" placeholder="Si lo dejas vacío, se usa el nombre de la amenidad"/>
         <div class="muted" style="font-size:0.75rem;margin-top:0.25rem">Le agregamos el número de departamento para que sepas quién pagó.</div></div>
     </div>
@@ -2221,7 +2239,8 @@ function amenityForm(am){
     const pays=$("#a_pay").checked, val=id=>$(id).value.trim();
     if(pays && !(+val("#a_price")>0)){ toast("Escribe cuánto cuesta reservar","err"); $("#a_price").focus(); return; }
     if(pays && !(val("#a_bank")&&val("#a_account")&&val("#a_holder"))){ toast("Completa el banco, la cuenta y a nombre de quién está","err"); return; }
-    const data={ requiresPayment:pays, price:val("#a_price")?+val("#a_price"):null, payBank:val("#a_bank")||null, payAccount:val("#a_account")||null, payHolder:val("#a_holder")||null, payConcept:val("#a_concept")||null,
+    if(pays && val("#a_phone").replace(/\D/g,"").length<10){ toast("Escribe el teléfono de la administración, con 10 dígitos","err"); $("#a_phone").focus(); return; }
+    const data={ requiresPayment:pays, price:val("#a_price")?+val("#a_price"):null, payBank:val("#a_bank")||null, payAccount:val("#a_account")||null, payHolder:val("#a_holder")||null, payConcept:val("#a_concept")||null, payPhone:val("#a_phone")||null,
       name, category:$("#a_cat").value.trim()||null, capacity:shared()?Math.floor(+$("#a_cap").value):1, slotMinutes:+$("#a_slot").value||60, bookingMode:mode(), openTime:$("#a_open").value, closeTime:$("#a_close").value, days };
     $("#a_save").disabled=true;
     try{
