@@ -2084,7 +2084,7 @@ async function renderAmenities(){
         <button class="btn btn-sm" onclick="amenityForm()">+ Nueva amenidad</button></div>
       <div class="card-body">
         ${S.amenities.length? `<table>
-          <thead><tr><th>Nombre</th><th>Horario</th><th>Forma de reserva</th><th>Cupo</th><th>Estado</th><th></th></tr></thead>
+          <thead><tr><th>Nombre</th><th>Horario</th><th>Forma de reserva</th><th>Uso</th><th>Estado</th><th></th></tr></thead>
           <tbody>${S.amenities.map(amenityRow).join("")}</tbody></table>` : emptyHtml("calendar","Crea tu primera amenidad")}
       </div>
     </div>
@@ -2108,7 +2108,7 @@ function amenityRow(am){
     <td><strong>${esc(am.name)}</strong>${am.category?`<br/><span class="muted" style="font-size:0.75rem">${esc(am.category)}</span>`:""}</td>
     <td class="muted">${esc(am.openTime)}–${esc(am.closeTime)}<br/><span style="font-size:0.75rem">${days}</span></td>
     <td class="muted">${esc(modeText(am))}</td>
-    <td class="muted">${modeOf(am)==="FULL_DAY"?"1 por día":am.capacity}</td>
+    <td class="muted">${modeOf(am)==="FULL_DAY"||am.capacity<2?"Individual":`Compartida, hasta ${am.capacity}`}</td>
     <td>${active?'<span class="badge b-entregado"><span class="dot" style="background:var(--green)"></span>Activa</span>':'<span class="badge b-expirado"><span class="dot" style="background:var(--red)"></span>Fuera de servicio</span>'}</td>
     <td><div class="row-actions">
       <button class="btn btn-ghost btn-sm" onclick='amenityForm(${esc(JSON.stringify(am))})'>Editar</button>
@@ -2132,29 +2132,32 @@ function amenityForm(am){
       <div id="a_mode" style="display:flex;flex-direction:column;gap:0.375rem">
         ${BOOKING_MODES.map(([v,l,t])=>`<label style="display:flex;align-items:flex-start;gap:0.625rem;border:1px solid var(--border);border-radius:0.5rem;padding:0.625rem 0.75rem;cursor:pointer"><input type="radio" name="a_mode" value="${v}" style="margin-top:0.1875rem;width:auto" ${modeOf(am)===v?"checked":""}/><span><strong style="font-size:0.875rem">${l}</strong><br/><span class="muted" style="font-size:0.75rem">${t}</span></span></label>`).join("")}
       </div></div>
-    <div id="a_limits" style="display:flex;gap:0.625rem">
-      <div class="field" id="a_slot_f" style="flex:1"><label>Duración del turno (min)</label><input id="a_slot" type="number" min="5" step="5" value="${am.slotMinutes||60}"/></div>
-      <div class="field" style="flex:1"><label id="a_cap_l">Cupo por turno</label><input id="a_cap" type="number" min="1" value="${am.capacity||1}"/></div>
+    <div class="field" id="a_slot_f"><label>Duración del turno (min)</label><input id="a_slot" type="number" min="5" step="5" value="${am.slotMinutes||60}"/></div>
+    <div class="field" id="a_shared_f">
+      <label style="display:flex;align-items:flex-start;gap:0.625rem;border:1px solid var(--border);border-radius:0.5rem;padding:0.625rem 0.75rem;cursor:pointer"><input id="a_shared" type="checkbox" style="margin-top:0.1875rem;width:auto" ${am.capacity>1?"checked":""}/><span><strong style="font-size:0.875rem">Compartida</strong><br/><span class="muted" style="font-size:0.75rem">Para clases y similares: varios vecinos reservan el mismo horario. Si no la marcas, cada reserva es individual y nadie puede encimarse.</span></span></label>
     </div>
+    <div class="field" id="a_cap_f"><label>¿Cuántas reservas caben a la vez?</label><input id="a_cap" type="number" min="2" value="${am.capacity>1?am.capacity:10}"/></div>
     <div class="field"><label>Días disponibles</label>
       <div id="a_days" style="display:flex;gap:0.375rem;flex-wrap:wrap">
         ${DAY_LABELS.map(([v,l])=>`<label style="display:flex;align-items:center;gap:0.3125rem;font-size:0.8125rem;border:1px solid var(--border);border-radius:0.5rem;padding:0.375rem 0.625rem;cursor:pointer"><input type="checkbox" value="${v}" ${sel.has(+v)?"checked":""}/> ${l}</label>`).join("")}
       </div></div>
   `,`<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="a_save">Guardar</button>`);
   const mode=()=>document.querySelector('input[name="a_mode"]:checked').value;
+  const shared=()=>mode()!=="FULL_DAY" && $("#a_shared").checked;
   const showLimits=()=>{
-    $("#a_limits").style.display=mode()==="FULL_DAY"?"none":"flex";
     $("#a_slot_f").style.display=mode()==="BLOCKS"?"":"none";
-    $("#a_cap_l").textContent=mode()==="FREE"?"Reservas a la vez":"Cupo por turno";
+    $("#a_shared_f").style.display=mode()==="FULL_DAY"?"none":"";
+    $("#a_cap_f").style.display=shared()?"":"none";
   };
-  document.querySelectorAll('input[name="a_mode"]').forEach(x=>x.onchange=showLimits); showLimits();
+  document.querySelectorAll('input[name="a_mode"]').forEach(x=>x.onchange=showLimits); $("#a_shared").onchange=showLimits; showLimits();
   $("#a_save").onclick=async()=>{
     const name=$("#a_name").value.trim();
     if(!name){ toast("El nombre es obligatorio","err"); return; }
     const days=[...document.querySelectorAll('#a_days input:checked')].map(c=>+c.value);
     if(!days.length){ toast("Selecciona al menos un día","err"); return; }
     if($("#a_close").value <= $("#a_open").value){ toast("El cierre debe ser después de la apertura","err"); return; }
-    const data={ name, category:$("#a_cat").value.trim()||null, capacity:+$("#a_cap").value||1, slotMinutes:+$("#a_slot").value||60, bookingMode:mode(), openTime:$("#a_open").value, closeTime:$("#a_close").value, days };
+    if(shared() && !(+$("#a_cap").value>=2)){ toast("Escribe cuántas reservas caben a la vez (2 o más)","err"); return; }
+    const data={ name, category:$("#a_cat").value.trim()||null, capacity:shared()?Math.floor(+$("#a_cap").value):1, slotMinutes:+$("#a_slot").value||60, bookingMode:mode(), openTime:$("#a_open").value, closeTime:$("#a_close").value, days };
     $("#a_save").disabled=true;
     try{
       if(isEdit) await gql(M.updateAmenity,{i:{id:am.id,buildingId:S.building,...data}});
@@ -2397,7 +2400,7 @@ async function reserveForResident(){
         $("#rv_save").disabled=false;
         return;
       }
-      $("#rv_slots").innerHTML = r.length? `<div style="display:flex;flex-wrap:wrap;gap:0.375rem">${r.map(x=>`<button type="button" class="btn btn-ghost btn-sm rv-slot" data-t="${esc(x.startTime)}" ${x.available>0?"":"disabled"} title="${x.available} lugar(es)">${esc(x.startTime)}–${esc(x.endTime)}${x.available>0?"":" · lleno"}</button>`).join("")}</div>` : `<span class="muted">Sin horarios ese día.</span>`;
+      $("#rv_slots").innerHTML = r.length? `<div style="display:flex;flex-wrap:wrap;gap:0.375rem">${r.map(x=>`<button type="button" class="btn btn-ghost btn-sm rv-slot" data-t="${esc(x.startTime)}" ${x.available>0?"":"disabled"} >${esc(x.startTime)}–${esc(x.endTime)}${x.available>0?"":" · ocupado"}</button>`).join("")}</div>` : `<span class="muted">Sin horarios ese día.</span>`;
       document.querySelectorAll(".rv-slot").forEach(btn=>btn.onclick=()=>{
         document.querySelectorAll(".rv-slot").forEach(x=>{x.classList.remove("btn"); x.classList.add("btn-ghost");});
         btn.classList.remove("btn-ghost"); btn.classList.add("btn"); slot=btn.dataset.t; $("#rv_save").disabled=false; });
