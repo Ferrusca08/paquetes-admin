@@ -739,8 +739,8 @@ const Q = {
   searchDelivered: `query($b:ID!,$f:DeliveredPackagesFilter){ searchDeliveredPackages(buildingId:$b,filter:$f){ id residentName recipientName towerName unitNumber carrier trackingNumber packageType packageDescription createdAt receivedByName deliveredAt deliveredByName deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl signatureMissing evidenceMissing registeredOffline } }`,
   listPackages: `query($b:ID!,$s:PackageStatus!){ listPackagesByStatus(buildingId:$b,status:$s,limit:200){ items{ id residentName recipientName towerName unitNumber carrier trackingNumber pickupCode status receivedByName createdAt deliveredAt deliveredByName deliveryMethod pickedUpByName signatureUrl evidencePhotoUrl registeredOffline noticeVia noticeAt noticeBy reminderCount } } }`,
   listForgotten: `query($b:ID!){ listForgottenPackages(buildingId:$b){ package{ id residentName recipientName towerName unitNumber carrier trackingNumber receivedByName createdAt } daysWaiting stage reminderCount lastReminderAt residentPhone residentHasApp } }`,
-  listAmenities: `query($b:ID!){ listAmenities(buildingId:$b){ items{ id name category capacity slotMinutes bookingMode openTime closeTime days status } } }`,
-  listReservations: `query($b:ID!,$f:String!,$t:String!){ listReservations(buildingId:$b,fromDate:$f,toDate:$t){ items{ id amenityName residentName towerName unitNumber date startTime endTime fullDay createdByStaff } } }`,
+  listAmenities: `query($b:ID!){ listAmenities(buildingId:$b){ items{ id name category capacity slotMinutes bookingMode openTime closeTime days status requiresPayment price payBank payAccount payHolder payConcept } } }`,
+  listReservations: `query($b:ID!,$f:String!,$t:String!){ listReservations(buildingId:$b,fromDate:$f,toDate:$t){ items{ id amenityName residentName towerName unitNumber date startTime endTime fullDay createdByStaff payment{ status amount bankName account holder concept payBy sentAt receiptUrl note } } } }`,
   getAmenityAvailability: `query($b:ID!,$a:ID!,$d:String!){ getAmenityAvailability(buildingId:$b,amenityId:$a,date:$d){ startTime endTime available } }`,
   listActiveVisits: `query($b:ID!){ listActiveVisits(buildingId:$b){ items{ id visitorName towerName unitNumber checkInAt checkedInByName } } }`,
   listGroupPasses: `query($b:ID!){ listGroupPasses(buildingId:$b){ id visitorName residentName towerName unitNumber validFrom validUntil maxUses uses lastUsedAt state } }`,
@@ -782,6 +782,7 @@ const M = {
   setAmenityStatus: `mutation($b:ID!,$a:ID!,$s:AmenityStatus!){ setAmenityStatus(buildingId:$b,amenityId:$a,status:$s){ id status } }`,
   deleteAmenity: `mutation($b:ID!,$a:ID!){ deleteAmenity(buildingId:$b,amenityId:$a) }`,
   cancelReservation: `mutation($b:ID!,$r:ID!){ cancelReservation(buildingId:$b,reservationId:$r) }`,
+  reviewReservationPayment: `mutation($i:ReviewReservationPaymentInput!){ reviewReservationPayment(input:$i){ id } }`,
   createReservation: `mutation($i:CreateReservationInput!){ createReservation(input:$i){ id } }`,
   createAnnouncement: `mutation($i:CreateAnnouncementInput!){ createAnnouncement(input:$i){ id } }`,
   deleteAnnouncement: `mutation($b:ID!,$a:ID!){ deleteAnnouncement(buildingId:$b,announcementId:$a) }`,
@@ -2070,6 +2071,51 @@ const modeOf = am => am.bookingMode||"BLOCKS";
 const modeText = am => modeOf(am)==="FULL_DAY"?"Día completo":modeOf(am)==="FREE"?"Horario libre":`Turnos de ${am.slotMinutes} min`;
 const resvHours = r => r.fullDay?"Todo el día":`${r.startTime}–${r.endTime}`;
 
+/* Payment of a booking: kept apart from the building's fees */
+const MXNc = n=> Number(n).toLocaleString("es-MX",{style:"currency",currency:"MXN",minimumFractionDigits:Number.isInteger(n)?0:2,maximumFractionDigits:2});
+const RESV_PAY = { PENDING:["Falta pagar","#C26A05","#FFF3DF"], IN_REVIEW:["Por revisar","#0B4BD1","#E8EFFE"], PAID:["Pagada","#0B6B36","#E3F6EB"] };
+const payBadge = p => { if(!p) return ""; const [l,c,b]=RESV_PAY[p.status]; return `<span class="badge" style="background:${b};color:${c}"><span class="dot" style="background:${c}"></span>${l} · ${MXNc(p.amount)}</span>`; };
+const payUntil = p => new Date(p.payBy).toLocaleString("es-MX",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",hour12:false,timeZone:"America/Mexico_City"});
+const resvDay = r => new Date(r.date+"T12:00:00").toLocaleDateString("es-MX",{weekday:"short",day:"numeric",month:"short"});
+
+async function loadResvPayments(){
+  const day=n=>new Date(Date.now()+n*86400000).toLocaleDateString("en-CA",{timeZone:"America/Mexico_City"});
+  try{ S.resvPay=((await gql(Q.listReservations,{b:S.building,f:day(-30),t:day(180)})).listReservations.items||[]).filter(r=>r.payment&&r.payment.status!=="PAID"); }
+  catch(e){ S.resvPay=null; }
+  const el=$("#resvPay"); if(!el) return;
+  // Buildings where nothing costs don't need this card
+  if(S.resvPay && !S.resvPay.length && !S.amenities.some(a=>a.requiresPayment)){ el.innerHTML=""; return; }
+  const list=(S.resvPay||[]).sort((a,b)=>(a.payment.status==="IN_REVIEW"?0:1)-(b.payment.status==="IN_REVIEW"?0:1)||a.date.localeCompare(b.date));
+  el.innerHTML=`<div class="card"><div class="card-head"><h3>Pagos de reservas</h3></div><div class="card-body">${
+    S.resvPay===null?`<div class="muted" style="padding:1rem">No pudimos cargar los pagos. Actualiza la página.</div>`:
+    list.length?`<table><thead><tr><th>Amenidad</th><th>Residente</th><th>Fecha</th><th>Pago</th><th></th></tr></thead><tbody>${list.map(r=>`<tr>
+      <td><strong>${esc(r.amenityName)}</strong></td>
+      <td>${esc(r.residentName)}<br/><span class="muted" style="font-size:0.75rem">${esc(r.towerName||"")} ${esc(r.unitNumber||"")}</span></td>
+      <td class="muted">${esc(resvDay(r))}<br/><span style="font-size:0.75rem">${esc(resvHours(r))}</span></td>
+      <td>${payBadge(r.payment)}${r.payment.status==="PENDING"?`<br/><span class="muted" style="font-size:0.75rem">Vence ${esc(payUntil(r.payment))}</span>`:""}</td>
+      <td><div class="row-actions"><button class="btn ${r.payment.status==="IN_REVIEW"?"":"btn-ghost "}btn-sm" onclick="openResvPayment('${r.id}')">${r.payment.status==="IN_REVIEW"?"Revisar":"Ver"}</button></div></td></tr>`).join("")}</tbody></table>`
+    :emptyHtml("calendar","No hay pagos de reservas pendientes")}</div></div>`;
+}
+function openResvPayment(id){
+  const r=(S.resvPay||[]).concat(Object.values(S._resByDay||{}).flat()).find(x=>x.id===id); if(!r) return;
+  const p=r.payment, sent=p.status==="IN_REVIEW";
+  const row=(l,v)=>v?`<div style="display:flex;justify-content:space-between;gap:1rem;padding:0.5rem 0;border-bottom:1px solid var(--border)"><span class="muted">${l}</span><strong style="text-align:right">${esc(v)}</strong></div>`:"";
+  openModal(`${esc(r.amenityName)} · ${MXNc(p.amount)}`,
+    `${p.receiptUrl?`<a class="rc-big" href="${esc(p.receiptUrl)}" target="_blank" rel="noopener" title="Abrir en tamaño completo"><img src="${esc(p.receiptUrl)}" alt="Comprobante de pago" style="max-height:38vh"></a>`:`<div class="muted" style="margin-bottom:0.75rem">El residente todavía no manda su comprobante. Si te pagó en la oficina, márcala como pagada.</div>`}
+     ${row("Residente",`${r.residentName} · ${r.towerName||""} ${r.unitNumber||""}`)}${row("Reserva",`${resvDay(r)}, ${resvHours(r)}`)}${row("Cuenta",`${p.account} · ${p.bankName}`)}${row("Concepto",p.concept)}${p.status==="PENDING"?row("Vence",payUntil(p)):""}
+     ${sent?`<div class="field" style="margin-top:1rem"><label>Motivo (obligatorio si rechazas; el residente lo verá)</label><input id="rp_note" maxlength="200" placeholder="Ej. El monto no coincide"/></div>`:""}`,
+    p.status==="PAID"?`<button class="btn btn-ghost" onclick="closeModal()">Cerrar</button>`:sent?`<button class="btn btn-danger" id="rp_no">Rechazar</button><button class="btn" id="rp_yes">Aprobar</button>`:`<button class="btn btn-ghost" onclick="closeModal()">Cerrar</button><button class="btn" id="rp_yes">Marcar como pagada</button>`);
+  const send=async approve=>{
+    const note=($("#rp_note")||{value:""}).value.trim();
+    if(!approve&&!note){ toast("Escribe el motivo para que el residente sepa qué corregir","err"); return; }
+    document.querySelectorAll("#rp_no,#rp_yes").forEach(b=>b.disabled=true);
+    try{ await gql(M.reviewReservationPayment,{i:{buildingId:S.building,reservationId:r.id,approve,note:note||null}}); closeModal(); toast(approve?"Reserva pagada":"Comprobante rechazado"); renderAmenities(); }
+    catch(e){ toast(e.message,"err"); document.querySelectorAll("#rp_no,#rp_yes").forEach(b=>b.disabled=false); }
+  };
+  if($("#rp_no")) $("#rp_no").onclick=()=>send(false);
+  if($("#rp_yes")) $("#rp_yes").onclick=()=>send(true);
+}
+
 async function renderAmenities(){
   if(!S.building){ return emptyState("calendar","Selecciona un edificio"); }
   setLoading();
@@ -2079,6 +2125,7 @@ async function renderAmenities(){
   $("#content").innerHTML = `
     <div class="page-title">Amenidades</div>
     <div class="page-sub">${S.amenities.length} amenidades · tú eliges cómo se reserva cada una</div>
+    <div id="resvPay"></div>
     <div class="card">
       <div class="card-head"><h3>Amenidades del edificio</h3>
         <button class="btn btn-sm" onclick="amenityForm()">+ Nueva amenidad</button></div>
@@ -2098,7 +2145,7 @@ async function renderAmenities(){
         </div></div>
       <div class="card-body" style="padding:1rem"><div id="calWrap"><div class="loading"><div class="spinner"></div></div></div></div>
     </div>`;
-  renderCalendar();
+  renderCalendar(); loadResvPayments();
 }
 
 function amenityRow(am){
@@ -2108,7 +2155,7 @@ function amenityRow(am){
     <td><strong>${esc(am.name)}</strong>${am.category?`<br/><span class="muted" style="font-size:0.75rem">${esc(am.category)}</span>`:""}</td>
     <td class="muted">${esc(am.openTime)}–${esc(am.closeTime)}<br/><span style="font-size:0.75rem">${days}</span></td>
     <td class="muted">${esc(modeText(am))}</td>
-    <td class="muted">${modeOf(am)==="FULL_DAY"||am.capacity<2?"Individual":`Compartida, hasta ${am.capacity}`}</td>
+    <td class="muted">${modeOf(am)==="FULL_DAY"||am.capacity<2?"Individual":`Compartida, hasta ${am.capacity}`}${am.requiresPayment?`<br/><strong style="color:var(--text,#0F172A)">${MXNc(am.price)}</strong> por reserva`:""}</td>
     <td>${active?'<span class="badge b-entregado"><span class="dot" style="background:var(--green)"></span>Activa</span>':'<span class="badge b-expirado"><span class="dot" style="background:var(--red)"></span>Fuera de servicio</span>'}</td>
     <td><div class="row-actions">
       <button class="btn btn-ghost btn-sm" onclick='amenityForm(${esc(JSON.stringify(am))})'>Editar</button>
@@ -2137,6 +2184,19 @@ function amenityForm(am){
       <label style="display:flex;align-items:flex-start;gap:0.625rem;border:1px solid var(--border);border-radius:0.5rem;padding:0.625rem 0.75rem;cursor:pointer"><input id="a_shared" type="checkbox" style="margin-top:0.1875rem;width:auto" ${am.capacity>1?"checked":""}/><span><strong style="font-size:0.875rem">Compartida</strong><br/><span class="muted" style="font-size:0.75rem">Para clases y similares: varios vecinos reservan el mismo horario. Si no la marcas, cada reserva es individual y nadie puede encimarse.</span></span></label>
     </div>
     <div class="field" id="a_cap_f"><label>¿Cuántas reservas caben a la vez?</label><input id="a_cap" type="number" min="2" value="${am.capacity>1?am.capacity:10}"/></div>
+    <div class="field">
+      <label style="display:flex;align-items:flex-start;gap:0.625rem;border:1px solid var(--border);border-radius:0.5rem;padding:0.625rem 0.75rem;cursor:pointer"><input id="a_pay" type="checkbox" style="margin-top:0.1875rem;width:auto" ${am.requiresPayment?"checked":""}/><span><strong style="font-size:0.875rem">Requiere pago</strong><br/><span class="muted" style="font-size:0.75rem">El residente tiene un día para transferir y subir su comprobante; si no, el espacio se libera solo.</span></span></label>
+    </div>
+    <div id="a_pay_f">
+      <div style="display:flex;gap:0.625rem">
+        <div class="field" style="flex:1"><label>Monto por reserva</label><input id="a_price" type="number" min="1" step="0.01" inputmode="decimal" value="${am.price??""}" placeholder="1500"/></div>
+        <div class="field" style="flex:1"><label>Banco</label><input id="a_bank" maxlength="80" value="${esc(am.payBank||"")}" placeholder="Ej. BBVA"/></div>
+      </div>
+      <div class="field"><label>CLABE o número de cuenta</label><input id="a_account" inputmode="numeric" maxlength="24" value="${esc(am.payAccount||"")}" placeholder="18 dígitos si es CLABE"/></div>
+      <div class="field"><label>A nombre de</label><input id="a_holder" maxlength="80" value="${esc(am.payHolder||"")}" placeholder="Titular de la cuenta"/></div>
+      <div class="field"><label>Concepto</label><input id="a_concept" maxlength="30" value="${esc(am.payConcept||"")}" placeholder="Si lo dejas vacío, se usa el nombre de la amenidad"/>
+        <div class="muted" style="font-size:0.75rem;margin-top:0.25rem">Le agregamos el número de departamento para que sepas quién pagó.</div></div>
+    </div>
     <div class="field"><label>Días disponibles</label>
       <div id="a_days" style="display:flex;gap:0.375rem;flex-wrap:wrap">
         ${DAY_LABELS.map(([v,l])=>`<label style="display:flex;align-items:center;gap:0.3125rem;font-size:0.8125rem;border:1px solid var(--border);border-radius:0.5rem;padding:0.375rem 0.625rem;cursor:pointer"><input type="checkbox" value="${v}" ${sel.has(+v)?"checked":""}/> ${l}</label>`).join("")}
@@ -2148,8 +2208,9 @@ function amenityForm(am){
     $("#a_slot_f").style.display=mode()==="BLOCKS"?"":"none";
     $("#a_shared_f").style.display=mode()==="FULL_DAY"?"none":"";
     $("#a_cap_f").style.display=shared()?"":"none";
+    $("#a_pay_f").style.display=$("#a_pay").checked?"":"none";
   };
-  document.querySelectorAll('input[name="a_mode"]').forEach(x=>x.onchange=showLimits); $("#a_shared").onchange=showLimits; showLimits();
+  document.querySelectorAll('input[name="a_mode"]').forEach(x=>x.onchange=showLimits); $("#a_shared").onchange=showLimits; $("#a_pay").onchange=showLimits; showLimits();
   $("#a_save").onclick=async()=>{
     const name=$("#a_name").value.trim();
     if(!name){ toast("El nombre es obligatorio","err"); return; }
@@ -2157,7 +2218,11 @@ function amenityForm(am){
     if(!days.length){ toast("Selecciona al menos un día","err"); return; }
     if($("#a_close").value <= $("#a_open").value){ toast("El cierre debe ser después de la apertura","err"); return; }
     if(shared() && !(+$("#a_cap").value>=2)){ toast("Escribe cuántas reservas caben a la vez (2 o más)","err"); return; }
-    const data={ name, category:$("#a_cat").value.trim()||null, capacity:shared()?Math.floor(+$("#a_cap").value):1, slotMinutes:+$("#a_slot").value||60, bookingMode:mode(), openTime:$("#a_open").value, closeTime:$("#a_close").value, days };
+    const pays=$("#a_pay").checked, val=id=>$(id).value.trim();
+    if(pays && !(+val("#a_price")>0)){ toast("Escribe cuánto cuesta reservar","err"); $("#a_price").focus(); return; }
+    if(pays && !(val("#a_bank")&&val("#a_account")&&val("#a_holder"))){ toast("Completa el banco, la cuenta y a nombre de quién está","err"); return; }
+    const data={ requiresPayment:pays, price:val("#a_price")?+val("#a_price"):null, payBank:val("#a_bank")||null, payAccount:val("#a_account")||null, payHolder:val("#a_holder")||null, payConcept:val("#a_concept")||null,
+      name, category:$("#a_cat").value.trim()||null, capacity:shared()?Math.floor(+$("#a_cap").value):1, slotMinutes:+$("#a_slot").value||60, bookingMode:mode(), openTime:$("#a_open").value, closeTime:$("#a_close").value, days };
     $("#a_save").disabled=true;
     try{
       if(isEdit) await gql(M.updateAmenity,{i:{id:am.id,buildingId:S.building,...data}});
@@ -2202,6 +2267,7 @@ function calDay(ds){
         <strong>${esc(r.amenityName)}</strong><span class="code">${esc(resvHours(r))}</span>
       </div>
       <div class="muted" style="font-size:0.8125rem;margin-top:0.25rem">${esc(r.residentName)} · ${esc(r.towerName||"")} ${esc(r.unitNumber||"")}${r.createdByStaff?` · <span title="${esc(r.createdByStaff)}">reservada por la administración</span>`:""}</div>
+      ${r.payment?`<div style="margin-top:0.5rem;display:flex;align-items:center;justify-content:space-between;gap:0.5rem">${payBadge(r.payment)}<button class="btn btn-ghost btn-sm" onclick="openResvPayment('${r.id}')">Ver pago</button></div>`:""}
       <button class="btn btn-danger btn-sm" style="margin-top:0.5625rem" onclick="adminCancel('${r.id}',${esc(JSON.stringify(r.residentName))})">Cancelar reserva</button>
     </div>`).join("") : '<div class="muted">Sin reservas</div>';
   openModal(`Reservas · ${ds}`, body, `<button class="btn btn-ghost" onclick="closeModal()">Cerrar</button>`);
@@ -2370,12 +2436,15 @@ async function reserveForResident(){
        <div class="field" style="flex:1"><label>Fecha</label><input id="rv_date" type="date" min="${ymd}" value="${ymd}"/></div>
      </div>
      <div class="field"><label>Horario</label><div id="rv_slots" class="muted">Elige amenidad y fecha…</div></div>
+     <div id="rv_cost" class="muted" style="font-size:0.8125rem;margin-bottom:0.75rem"></div>
      <div class="field"><label>Invitados (opcional)</label><input id="rv_guests" type="number" min="0" max="50" placeholder="0"/></div>`,
     `<button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="rv_save" disabled>Reservar</button>`);
   let slot=null, until=null;
   const loadSlots=async()=>{
     slot=null; until=null; $("#rv_save").disabled=true;
     const a=$("#rv_am").value, d=$("#rv_date").value; if(!a||!d) return;
+    const cost=active.find(x=>x.id===a);
+    $("#rv_cost").textContent=cost.requiresPayment?`Cuesta ${MXNc(cost.price)}. Tiene un día para pagar o se libera el espacio. Si te paga aquí, márcala como pagada en "Pagos de reservas".`:"";
     $("#rv_slots").innerHTML=`<span class="muted">Cargando…</span>`;
     try{
       const r=(await gql(Q.getAmenityAvailability,{b:S.building,a,d})).getAmenityAvailability||[];
