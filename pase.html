@@ -118,7 +118,7 @@ function renderError(msg){
 function renderPass(p){
   const dept = [p.towerName, p.unitNumber ? ("Depto "+p.unitNumber) : ""].filter(Boolean).join(" · ");
   const st = STATES[p.state] || STATES.EXPIRED;
-  const when = p.validFrom === p.validUntil ? fmtDate(p.validFrom) : `${fmtDate(p.validFrom)} – ${fmtDate(p.validUntil)}`;
+  const when = p.validUntil === "2099-12-31" ? `Desde el ${fmtDate(p.validFrom)}, indefinido` : p.validFrom === p.validUntil ? fmtDate(p.validFrom) : `${fmtDate(p.validFrom)} – ${fmtDate(p.validUntil)}`;
   const group = p.kind === "GROUP", staff = p.kind === "STAFF";
   const entries = group
     ? "Mismo código para todos los invitados"
